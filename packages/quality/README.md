@@ -14,7 +14,7 @@ The judge. Pure rules over a snapshot: same model, same answer, no Blockbench im
 | `src/facts.ts` | What all rules share: cubes in world space, faces with their pixels as seen from outside, what is visible, colours in use |
 | `src/space.ts`, `pixels.ts`, `motion.ts` | Overlap and outlines, order and light in pixels, timing of clips |
 | `src/geometry.ts`, `texture.ts`, `animation.ts` | The rules |
-| `test/defects.ts` | 58 planted defects. Each must be found, on the right parts, and its clean pair must stay silent |
+| `test/defects.ts` | 60 planted defects. Each must be found, on the right parts, and its clean pair must stay silent |
 | `test/slop.ts` | Models built with the habits of generated work: dice noise, airbrush, stick limbs, everything keyed at once |
 | `test/calibration/` | How often each rule complains about models that people made |
 
@@ -38,6 +38,15 @@ glow 96%, bevel 91%, flat 99%.
 
 What calibration changed: "too little calm area" is gone, because vanilla would fail it too. Orphan pixels, tile seams, odd angles on mobs, many angles,
 plain symmetry, missing wind-up, sliding feet, parts passing through each other, soft curves and off-tick keys are notes.
+
+Later changes to the shape rules, measured again on 67 vanilla mobs and the same 148 blocks (81% and 77% without a complaint, before 81% and 73%):
+
+- `geo.budget` has one number per kind: 30 cubes for a block or item, 40 for a creature. Of the 148 blocks one has more. A detailed GeckoLib mod
+  (MCDoom) has 75 in the middle, so 40 is a question to answer in the brief, not a verdict. It points at no part and names only cubes that show
+  neither in the outline nor in relief.
+- `geo.silhouette_useless` spares whatever stands 1 px or more in front of what is behind it over at least 3 px²: slats, belts, eyes.
+- `geo.zfight` lists all pairs in one finding. While nothing is painted every patch from 0.1 px² counts; on a painted model those below 4 px² are notes. A folder in a block model is no bone.
+- `geo.subpixel` lets turned cubes and those that touch one sit between the pixels.
 
 **What these numbers do not show**
 

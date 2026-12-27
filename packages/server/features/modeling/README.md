@@ -13,6 +13,8 @@ snapshot -> Draft -> tool logic changes the draft -> change() -> modeling.apply 
 | `draft.ts` | the model as it should be, and the difference to the model as it is |
 | `build.ts`, `edit.ts` | what the two writing tools do to a draft |
 | `joints.ts` | where a part turns |
+| `chain.ts` | horns, tails and claws: a bent, tapering row of cubes |
+| `uv.ts` | what a new size does to the texture area |
 | `mirror.ts`, `names.ts` | the other side, and which name belongs to which side |
 | `snap.ts` | whole pixels, half-pixel positions, angles and bounds of the target |
 | `spec.ts` | a model as input for `bb_build` |
@@ -26,6 +28,15 @@ If the model changes between reading and writing, the plugin answers `stale` and
   thickness below its upper end and up to one pixel inside. Checked against 461 pivots of the vanilla presets that ship with
   Blockbench: 68% within one pixel, 83% within two. Most of the rest are pivots vanilla put at the origin or far away.
 - **A flat part on another one is a question.** Jaw, lid, ear or wing: the tool says that it cannot know the hinge edge.
+- **The parent is not always the neighbour.** A front leg inside `body` may touch only `chest`. Then the joint is found at the
+  chest, and the answer says that the leg hangs in the wrong bone. Up to one pixel away from its parent a part still belongs there.
+- **Bends close by overlap.** Two boxes that turn against each other meet in one corner on the outside of the bend; a thinner one
+  starts just inside the thicker one. Equal widths would flicker in the overlap, so one of them gets inflate -0.05 or -0.1.
+  The number asked for is the length of the cube, so that sizes stay whole; the overlap makes the curve a little shorter.
+- **Blocks bend as far as they like, in steps of 22.5 degrees.** Beyond 45 the box lies on its side and turns by the rest.
+- **One voice per subject.** The number of cubes and empty names are judged by the quality rules only. A name that Java cannot
+  use is changed and reported, never refused.
+- **`from` in bb_edit places a cube like bb_build does.** Its pivot comes along. A turned cube that only grows keeps its pivot.
 - **Entity angles snap to 2.5 degrees**, block angles to what 1.20.1 and 1.21.1 load. More than 11.25 degrees away, or a
   second axis, is refused instead of guessed.
 - **Mirroring again reshapes the twin and keeps the rest of it**, so one deliberate difference survives.
@@ -36,11 +47,12 @@ If the model changes between reading and writing, the plugin answers `stale` and
 
 - Nothing was loaded in Minecraft. Whether a model works in game is for the export feature.
 - No AI has used the tools on its own yet. The descriptions were tried by hand only.
-- `usual` cube counts for creatures (8 to 25) are a starting value, not a measurement of modern mods.
 - Meshes, texture meshes and armatures are moved and removed with their bone, but only locators were tested.
 
 ## Known limits
 
+- A chain bends in one plane. For a corkscrew horn use `bones` and turn them, or build two chains.
+- A step in thickness shows as a ledge on the inside of a gentle bend. Boxes cannot avoid it; bends of 30 to 45 degrees hide 1 px.
 - `bb_measure spec` covers bones and cubes. Render order, `rescale`, light emission and other settings the contract does not
   know are kept by copy and mirror, but not by a spec.
 - Two bones with the same name cannot be told apart in a spec: rename one first.

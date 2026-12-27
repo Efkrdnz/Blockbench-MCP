@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { FACES, makeRef, parseRef, resolveRef, ToolError, type Cube, type CubeFaceData, type FaceName, type Snapshot, type Vec3 } from '@bbmcp/contract';
+import { FACES, makeRef, parseRef, resolveRef, ToolError, type CubeFaceData, type FaceName, type Snapshot, type Vec3 } from '@bbmcp/contract';
 import type { BoneFields, Change, Creation, CubeFields, FaceFields, Update } from '../../../plugin/features/modeling/wire.ts';
 import { add, editorBox, map3, mirrorPlane, same, tidy } from './space.ts';
 import type { Part } from './joints.ts';
@@ -128,6 +128,16 @@ export class Draft {
 		const children = this.childrenOf(bone.uuid);
 		const own = children.filter((n) => n.kind === 'cube');
 		return own.length ? own : children.filter((n) => n.kind === 'bone').flatMap((child) => this.solids(child));
+	}
+	/** Do both sit under bones that are not turned against each other? Only then their numbers say whether they touch. */
+	comparable(cube: DraftCube, bone: DraftBone): boolean {
+		const above = (node: DraftNode) => {
+			const out: DraftBone[] = [];
+			for (let up = this.parentOf(node); up; up = this.parentOf(up)) out.push(up);
+			return out;
+		};
+		const [p, q] = [above(cube), above(bone)];
+		return [...p.filter((b) => !q.includes(b)), ...q.filter((b) => !p.includes(b))].every(({ rotation }) => rotation.every((v) => v === 0));
 	}
 	asPart = (cube: DraftCube): Part => ({ name: cube.name, box: editorBox(cube, this.snapshot.project.eulerOrder) });
 

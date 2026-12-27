@@ -1,9 +1,10 @@
 import { FACES, ToolError, type FaceName, type Snapshot, type Vec2, type Vec3, type Vec4 } from '@bbmcp/contract';
 import type { Change } from '../../../plugin/features/modeling/wire.ts';
+import { planChain } from './chain.ts';
 import { Draft, type DraftBone, type DraftCube, type DraftNode } from './draft.ts';
-import { findJoint, pickSupport, type Joint, type JointHint, type Part } from './joints.ts';
-import { mirrorPart, sideOf } from './mirror.ts';
-import { checkName, isCore, sided } from './names.ts';
+import { apart, findJoint, pickSupport, type Joint, type JointHint, type Part } from './joints.ts';
+import { mirrorPart, sideOf, twinOf } from './mirror.ts';
+import { isCore, plainName, sided } from './names.ts';
 import { boneAngles, checkBounds, cubeAngles, limitsOf, onGrid, Snaps, wholeSize, type Limits } from './snap.ts';
 import type { BuildInput } from './schema.ts';
 import { add, centreOf, map3, same, SIDE, sizeOf, subtract, tidy } from './space.ts';
@@ -12,32 +13,39 @@ export interface Plan {
 	change: Change;
 	snaps: Snaps;
 	lines: string[];
+	/** Worth saying once per project, not every time. */
+	once: string[];
 }
 
-export function planBuild(snapshot: Snapshot, input: BuildInput): Plan {
+export function planBuild(snapshot: Snapshot, asked: BuildInput): Plan {
 	const draft = new Draft(snapshot);
 	const limits = limitsOf(snapshot);
 	const snaps = new Snaps();
 	const lines: string[] = [];
-	const { exact, replace } = input;
-	if (!input.bones.length && !input.cubes.length) throw new ToolError('BAD_INPUT', 'Nothing to build: bones and cubes are empty.');
+	const { exact, replace } = asked;
+	if (!asked.bones.length && !asked.cubes.length && !asked.chain.length) throw new ToolError('BAD_INPUT', 'Nothing to build: bones, cubes and chain are empty.');
+	const input = exact ? asked : plainNames(asked, snaps);
+	const chains = input.chain.map((item) => planChain(item, limits, snapshot.project.eulerOrder, snaps));
+	const bones = [...input.bones, ...chains.flatMap((chain) => chain.bones)], cubes = [...input.cubes, ...chains.flatMap((chain) => chain.cubes)];
+	/** Worked out here, so nothing about it may be rounded. */
+	const worked = new Set<object>([...bones.slice(input.bones.length), ...cubes.slice(input.cubes.length)]);
+	lines.push(...chains.flatMap((chain) => chain.lines));
 
 	// 1. bones, still without joints
 	const places: { node: DraftNode; index: number }[] = [];
 	const named: DraftBone[] = [];
 	const joints: { bone: DraftBone; hint: JointHint }[] = [];
 	const mirrors: (DraftBone | DraftCube)[] = [];
-	for (const item of input.bones) {
+	for (const item of bones) {
 		if (named.some((bone) => bone.name === item.name)) throw new ToolError('BAD_INPUT', `Two bones are called "${item.name}".`, 'Every bone needs its own name.');
 		const old = draft.taken('bone', item.name) as DraftBone | undefined;
 		if (old && !replace) throw new ToolError('BAD_INPUT', `There already is a bone ${draft.ref(old)}.`, 'To add cubes put its handle in `bone`. To rebuild it pass replace: true. To change it use bb_edit.');
-		if (!old && !exact) checkName('bone', item.name);
 		const parent = parentFor(draft, item.parent, old);
 		const bone = old ?? draft.insert(draft.newBone({ name: item.name, parent }));
 		if (old && old.parent !== parent) draft.place(old, parent);
 		if (item.rotation || old) {
 			const asked = item.rotation ?? ([0, 0, 0] as Vec3);
-			bone.rotation = snaps.vector(draft.ref(bone), 'rotation', asked, boneAngles(item.name, asked, limits, exact));
+			bone.rotation = snaps.vector(draft.ref(bone), 'rotation', asked, boneAngles(item.name, asked, limits, exact || worked.has(item)));
 		}
 		if (item.visible !== undefined) bone.visible = item.visible;
 		if (item.export !== undefined) bone.export = item.export;
@@ -50,15 +58,15 @@ export function planBuild(snapshot: Snapshot, input: BuildInput): Plan {
 
 	// 2. cubes
 	const listed = new Set<string>();
-	for (const item of input.cubes) {
+	for (const item of cubes) {
+		const given = exact || worked.has(item);
 		const old = draft.taken('cube', item.name) as DraftCube | undefined;
 		if (old && (listed.has(old.uuid) || !replace) && !exact) {
 			throw new ToolError('BAD_INPUT', `There already is a cube ${draft.ref(old)}.`, listed.has(old.uuid) ? 'Every cube needs its own name.' : 'Change it with bb_edit, or rebuild it with replace: true.');
 		}
-		if (!old && !exact) checkName('cube', item.name);
 		const reuse = replace ? candidate(draft, item, listed, exact) : undefined;
 		const parent = parentFor(draft, item.bone, reuse);
-		const { from, size } = placeCube(draft, item, limits, snaps, exact);
+		const { from, size } = placeCube(draft, item, snaps, given);
 		const to = tidy(add(from, size));
 		const cube = reuse ?? draft.insert(draft.newCube({ name: item.name, parent, from, to }));
 		if (reuse) {
@@ -69,7 +77,7 @@ export function planBuild(snapshot: Snapshot, input: BuildInput): Plan {
 		}
 		const ref = draft.ref(cube);
 		const asked = item.rotation ?? ([0, 0, 0] as Vec3);
-		cube.rotation = snaps.vector(ref, 'rotation', asked, cubeAngles(item.name, asked, limits, exact));
+		cube.rotation = snaps.vector(ref, 'rotation', asked, cubeAngles(item.name, asked, limits, given));
 		cube.origin = item.pivot ? tidy(item.pivot) : tidy(centreOf(cube));
 		cube.inflate = item.inflate ?? 0;
 		if (item.box_uv !== undefined) cube.boxUv = item.box_uv;
@@ -86,6 +94,7 @@ export function planBuild(snapshot: Snapshot, input: BuildInput): Plan {
 		if (item.mirror) mirrors.push(cube);
 	}
 	if (replace) {
+		for (const { name, segments } of input.chain) dropOldTail(draft, name, segments.length);
 		for (const bone of named) for (const child of draft.childrenOf(bone.uuid)) if (child.kind === 'cube' && !listed.has(child.uuid)) draft.remove(child);
 	}
 
@@ -102,8 +111,42 @@ export function planBuild(snapshot: Snapshot, input: BuildInput): Plan {
 	}
 
 	for (const { node, index } of places.sort((a, b) => a.index - b.index)) draft.place(node, node.parent, index);
-	lines.push(...budget(draft, limits));
-	return { change: draft.change(input.label), snaps, lines };
+	const folders = bones.length && !limits.bones ? ['Bones are only folders in this format: they group cubes in the outliner and never turn.'] : [];
+	return { change: draft.change(input.label), snaps, lines, once: [...folders, ...outerFaces(draft)] };
+}
+
+/** Names as Java and the outliner like them, wherever this call mentions them. */
+function plainNames(input: BuildInput, snaps: Snaps): BuildInput {
+	const plain = new Map<string, string>();
+	const rename = <T extends { name: string }>(kind: 'bone' | 'cube') => (item: T): T => {
+		const name = plainName(kind, item.name, snaps);
+		plain.set(item.name, name);
+		return { ...item, name };
+	};
+	const out = { ...input, bones: input.bones.map(rename('bone')), cubes: input.cubes.map(rename('cube')), chain: input.chain.map(rename('cube')) };
+	const known = <T extends string | null | undefined>(ref: T) => (ref && plain.has(ref) ? (plain.get(ref) as T) : ref);
+	for (const item of out.bones) item.parent = known(item.parent);
+	for (const item of [...out.cubes, ...out.chain]) item.bone = known(item.bone);
+	for (const item of out.cubes) if (item.on) item.on = { ...item.on, cube: known(item.on.cube) };
+	return out;
+}
+/** A chain that is built again with fewer segments loses the rest. */
+function dropOldTail(draft: Draft, name: string, count: number): void {
+	for (let i = count + 1; ; i++) {
+		const old = [draft.taken('bone', `${name}_${i}`), draft.taken('cube', `${name}_${i}`)].filter((node) => !!node);
+		if (!old.length) return;
+		for (const node of old) if (draft.nodes.has(node.uuid)) draft.remove(node);
+	}
+}
+/** Which face of a left part looks outwards is mixed up again and again while painting. */
+export function outerFaces(draft: Draft): string[] {
+	const side = (node: DraftCube) => (sideOf(draft, node) === 'left' ? 'west' : 'east');
+	for (const cube of draft.cubes) {
+		if (sided(cube.name).side !== 'left') continue;
+		const twin = twinOf(draft, cube);
+		if (twin?.kind === 'cube' && side(cube) !== side(twin)) return [`Outer faces: ${side(cube)} on left parts, ${side(twin)} on right parts. The other one looks inwards.`];
+	}
+	return [];
 }
 
 type CubeInput = BuildInput['cubes'][number];
@@ -122,7 +165,7 @@ function candidate(draft: Draft, item: CubeInput, listed: Set<string>, exact: bo
 }
 
 /** Size first, then position: a side that had to be rounded keeps the middle of the cube where it was asked for. */
-function placeCube(draft: Draft, item: CubeInput, limits: Limits, snaps: Snaps, exact: boolean): { from: Vec3; size: Vec3 } {
+function placeCube(draft: Draft, item: CubeInput, snaps: Snaps, exact: boolean): { from: Vec3; size: Vec3 } {
 	if (!item.from === !item.on) throw new ToolError('BAD_INPUT', `"${item.name}" needs either \`from\` or \`on\`.`);
 	const known = draft.taken('cube', item.name);
 	const ref = known ? draft.ref(known) : item.name;
@@ -203,36 +246,58 @@ function readFaces(draft: Draft, cube: DraftCube, faces: NonNullable<CubeInput['
 
 /** What a bone can hang on: the cubes of the nearest bone above it, or else something bigger it touches. */
 export function supports(draft: Draft, bone: DraftBone): Part[] {
-	for (let up = draft.parentOf(bone); up; up = draft.parentOf(up)) {
-		const own = draft.childrenOf(up.uuid).filter((n) => n.kind === 'cube');
-		if (own.length) return own.map(draft.asPart);
-	}
-	if (isCore(bone.name)) return [];
-	const mine = draft.solids(bone).map(draft.asPart);
-	return pickSupport(mine, draft.cubes.filter((cube) => !draft.inside(cube, bone.uuid)).map(draft.asPart));
+	return holder(draft, bone).parts;
 }
-export function jointOf(draft: Draft, bone: DraftBone, hint: JointHint = 'auto'): Joint | null {
+/** `home`: the bone it really touches, when that is neither its parent nor further up. */
+function holder(draft: Draft, bone: DraftBone): { parts: Part[]; home?: DraftBone } {
+	const mine = draft.solids(bone).map(draft.asPart);
+	const elsewhere = () => {
+		const candidates = draft.cubes.filter((cube) => !draft.inside(cube, bone.uuid) && draft.comparable(cube, bone));
+		const [part] = pickSupport(mine, candidates.map(draft.asPart));
+		return { parts: part ? [part] : [], cube: candidates.find((cube) => cube.name === part?.name) };
+	};
+	for (let up = draft.parentOf(bone); up; up = draft.parentOf(up)) {
+		const own = draft.childrenOf(up.uuid).filter((n) => n.kind === 'cube').map(draft.asPart);
+		if (!own.length) continue;
+		// A hair's breadth from its parent it still belongs there, whatever else it brushes against.
+		if (!mine.length || apart(mine, own) <= 1) return { parts: own };
+		const { parts, cube } = elsewhere();
+		const home = cube && draft.parentOf(cube);
+		return home ? { parts, ...(draft.inside(bone, home.uuid) ? {} : { home }) } : { parts: own };
+	}
+	return { parts: isCore(bone.name) || !mine.length ? [] : elsewhere().parts };
+}
+export function jointOf(draft: Draft, bone: DraftBone, hint: JointHint = 'auto'): (Joint & { home?: string }) | null {
 	const own = draft.solids(bone);
-	return own.length ? findJoint(own.map(draft.asPart), supports(draft, bone), hint) : null;
+	if (!own.length) return null;
+	const { parts, home } = holder(draft, bone);
+	return { ...findJoint(own.map(draft.asPart), parts, hint), ...(home ? { home: home.name } : {}) };
+}
+/** Parts that hang on another bone than their parent, one line per place. */
+export function misplaced(draft: Draft, found: readonly { bone: DraftBone; home?: string }[]): string[] {
+	const by = new Map<string, DraftBone[]>();
+	for (const { bone, home } of found) if (home) by.set(home, [...(by.get(home) ?? []), bone]);
+	return [...by].map(([home, bones]) => `${bones.map((b) => b.name).join(', ')} ${bones.length > 1 ? 'touch' : 'touches'} ${home}, not ${draft.parentOf(bones[0])!.name}, and would stay behind when ${home} moves. If that is not meant, bb_edit with parent: "${home}".`);
 }
 
 export function settleJoints(draft: Draft, wanted: readonly { bone: DraftBone; hint: JointHint }[]): string[] {
-	const found: string[] = [], doubts: string[] = [], loose: string[] = [];
+	const found = new Map<string, string[]>(), doubts: string[] = [], loose: string[] = [], homes: { bone: DraftBone; home?: string }[] = [];
 	if (!draft.snapshot.project.boneRig) return [];
 	for (const { bone, hint } of wanted) {
-		const holder = !draft.childrenOf(bone.uuid).some((n) => n.kind === 'cube');
-		const joint = holder && !bone.parent && hint === 'auto' ? null : jointOf(draft, bone, hint);
+		const holds = !draft.childrenOf(bone.uuid).some((n) => n.kind === 'cube');
+		const joint = holds && !bone.parent && hint === 'auto' ? null : jointOf(draft, bone, hint);
 		if (!joint) {
 			// A holder such as `root` stands on the ground, an empty one inside turns with its parent.
 			bone.pivot = draft.parentOf(bone)?.pivot ?? [draft.plane, 0, draft.plane];
 			continue;
 		}
 		bone.pivot = joint.pivot;
-		found.push(`${bone.name} ${joint.pivot.join(',')} (${joint.why})`);
-		if (joint.doubt) doubts.push(`${bone.name}: ${joint.doubt}. If so, set joint, e.g. "back" or "front", with bb_edit.`);
+		homes.push({ bone, home: joint.home });
 		if (joint.gap) loose.push(`${bone.name} does not touch ${joint.on}, ${joint.gap} px apart.`);
+		else found.set(joint.why, [...(found.get(joint.why) ?? []), bone.name]);
+		if (joint.doubt) doubts.push(`${bone.name}: ${joint.doubt}. If so, set joint, e.g. "back" or "front", with bb_edit.`);
 	}
-	return [...(found.length ? [`Joints: ${found.join('; ')}`] : []), ...doubts, ...loose];
+	return [...(found.size ? [`Pivots: ${[...found].map(([why, names]) => `${names.join(', ')} (${why})`).join('; ')}.`] : []), ...misplaced(draft, homes), ...doubts, ...loose];
 }
 
 /** The most common mix-up: the creature looks at you, so its left is on your right. */
@@ -245,13 +310,4 @@ function sideMistakes(draft: Draft, limits: Limits, nodes: readonly (DraftBone |
 	const top = wrong.filter((node) => !wrong.some((outer) => outer !== node && draft.inside(node, outer.uuid)));
 	if (!top.length) return [];
 	return [`Sides look swapped: ${top.map((n) => `${n.name} is at ${sideOf(draft, n) === 'left' ? '-x' : '+x'}`).join(', ')}. The creature faces north, its own left is -x.`];
-}
-
-export function budget(draft: Draft, limits: Limits): string[] {
-	const count = draft.cubes.filter((cube) => cube.export).length;
-	const agreed = draft.snapshot.meta.brief?.limits?.cubes;
-	if (typeof agreed === 'number') return [`Cubes: ${count} of ${agreed} agreed in the brief.${count > agreed ? ' Too many: paint details instead of modelling them.' : ''}`];
-	if (!limits.usual) return [];
-	const { from, to, most, what } = limits.usual;
-	return [`Cubes: ${count} (a hand-made ${what} has ${from} to ${to}).${count > most ? ' Too many: merge or remove some, and paint details instead of modelling them.' : ''}`];
 }

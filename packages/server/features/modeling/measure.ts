@@ -1,5 +1,6 @@
 import { boneTransforms, cubeCorners, cubeTransform, ToolError, type Snapshot, type Vec3 } from '@bbmcp/contract';
-import { budget, jointOf, supports } from './build.ts';
+import { review } from '@bbmcp/quality';
+import { jointOf, misplaced, supports } from './build.ts';
 import { Draft, type DraftBone, type DraftCube, type DraftNode } from './draft.ts';
 import { offJoint } from './joints.ts';
 import { mirrorPose, mirrorShape, middle, sideOf, twinOf } from './mirror.ts';
@@ -44,16 +45,21 @@ export function proportions(snapshot: Snapshot, compare?: string): string {
 		`Whole model: ${by(size)} px (width x height x depth), ${size.map((v) => px(v / BLOCK)).join(' x ')} blocks, ${percent(size[1], PLAYER)} of a player's height.`,
 		`Lowest point y ${px(whole.min[1])}${Math.abs(whole.min[1]) > 0.05 && limits.bones ? ` (${whole.min[1] > 0 ? 'above' : 'below'} the ground)` : ''}, highest y ${px(whole.max[1])}. x ${px(whole.min[0])}..${px(whole.max[0])}, z ${px(whole.min[2])}..${px(whole.max[2])}.`,
 	];
-	const parts = groups(draft).map(({ name, cubes }) => ({ name, box: world.box(cubes)!, cubes }));
-	parts.sort((a, b) => volume(b.box) - volume(a.box));
-	lines.push('Parts, biggest first (share of the height):');
-	for (const { name, box, cubes } of parts.slice(0, 14)) {
-		lines.push(`  ${name}: ${by(boxSize(box))}, y ${px(box.min[1])}..${px(box.max[1])} (${percent(boxSize(box)[1], size[1])})${cubes.length > 1 ? `, ${cubes.length} cubes` : ''}`);
+	const parts = new Map<string, { bulk: number; names: string[] }>();
+	for (const { name, cubes } of groups(draft)) {
+		const box = world.box(cubes)!;
+		const text = `${by(boxSize(box))}, y ${px(box.min[1])}..${px(box.max[1])} (${percent(boxSize(box)[1], size[1])})${cubes.length > 1 ? `, ${cubes.length} cubes` : ''}`;
+		// Twins say the same, so they share a line.
+		const part = parts.get(text) ?? { bulk: volume(box), names: [] };
+		part.names.push(name);
+		parts.set(text, part);
 	}
-	if (parts.length > 14) lines.push(`  … ${parts.length - 14} smaller ones`);
+	const sorted = [...parts].sort(([, a], [, b]) => b.bulk - a.bulk);
+	lines.push('Parts, biggest first (share of the height):', ...sorted.slice(0, 14).map(([text, { names }]) => `  ${names.join(', ')}: ${text}`));
+	if (sorted.length > 14) lines.push(`  … ${sorted.length - 14} smaller ones`);
 
 	if (limits.bones || compare) {
-		const chosen = compare ? RULER.filter((v) => v.name === compare) : nearest(size, limits.usual?.what === 'creature');
+		const chosen = compare ? RULER.filter((v) => v.name === compare) : nearest(size, limits.creature);
 		if (compare && !chosen.length) throw new ToolError('NOT_FOUND', `The ruler has no "${compare}".`, `It knows: ${RULER.map((v) => v.name).join(', ')}.`);
 		const mine = { head: main(draft, /head|skull|face/i), body: main(draft, /body|torso|chest|belly/i), limb: main(draft, /leg|foot|thigh/i) };
 		lines.push('Next to vanilla (head height as share of the whole):');
@@ -62,7 +68,9 @@ export function proportions(snapshot: Snapshot, compare?: string): string {
 		show('yours', size, mine.head, mine.body, mine.limb, solid.length);
 		for (const v of chosen) show(v.name, v.size, v.head, v.body, v.limb, v.cubes);
 	}
-	lines.push(...budget(draft, limits));
+	// The number and its limit belong to one rule, which also reports it after a change.
+	const [much] = review(snapshot, { stage: 'final', rules: ['geo.budget'] }).findings;
+	lines.push(much ? `${much.message} ${much.fix}` : `${draft.cubes.filter((cube) => cube.export).length} cubes.`);
 	return lines.join('\n');
 }
 const volume = (box: Box) => boxSize(box).reduce((all, v) => all * Math.max(v, 0.1), 1);
@@ -88,7 +96,8 @@ function nearest(size: Vec3, creature: boolean): Vanilla[] {
 
 export function joints(snapshot: Snapshot, only: readonly DraftBone[] | null, draft = new Draft(snapshot)): string {
 	if (!snapshot.project.boneRig) return 'Bones are only folders in this format, they do not turn.';
-	const good: string[] = [], bad: string[] = [], free: string[] = [];
+	const good: string[] = [], bad: string[] = [], free: string[] = [], homes: { bone: DraftBone; home?: string }[] = [];
+	let fixable = false;
 	for (const bone of only ?? draft.bones) {
 		const joint = jointOf(draft, bone);
 		if (!joint) continue;
@@ -96,14 +105,16 @@ export function joints(snapshot: Snapshot, only: readonly DraftBone[] | null, dr
 			free.push(bone.name);
 			continue;
 		}
+		homes.push({ bone, home: joint.home });
 		const off = offJoint(bone.pivot, joint);
 		const place = `pivot ${bone.pivot.map(px).join(',')}`;
 		if (joint.gap) bad.push(`  ${draft.ref(bone)}: ${place}, but it does not touch ${joint.on} (${px(joint.gap)} px apart)`);
-		else if (off > 0) bad.push(`  ${draft.ref(bone)}: ${place} is ${px(off)} px away from where it meets ${joint.on}. Suggested: ${joint.pivot.map(px).join(',')} (${joint.why}${joint.doubt ? `; ${joint.doubt}` : ''})`);
+		else if (off > 0) fixable = !!bad.push(`  ${draft.ref(bone)}: ${place} is ${px(off)} px away from where it meets ${joint.on}. Suggested: ${joint.pivot.map(px).join(',')} (${joint.why}${joint.doubt ? `; ${joint.doubt}` : ''})`);
 		else good.push(bone.name);
 	}
 	return [
-		bad.length ? `Pivots that are not on a joint:\n${bad.join('\n')}\nbb_edit with joint: "auto" moves them there.` : 'Every pivot sits where its part meets the next one.',
+		bad.length ? `Pivots that are not on a joint:\n${bad.join('\n')}${fixable ? '\nbb_edit with joint: "auto" moves them there.' : ''}` : 'Every pivot sits where its part meets the next one.',
+		...misplaced(draft, homes),
 		...(good.length ? [`On the joint: ${good.join(', ')}.`] : []),
 		...(free.length ? [`Carry the rest or stand alone: ${free.join(', ')}.`] : []),
 	].join('\n');
