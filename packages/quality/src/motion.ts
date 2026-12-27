@@ -119,3 +119,73 @@ export function posed(facts: Facts, frame: MotionFrame): { matrices: Map<CubeFac
 export function lowest(cube: CubeFacts, matrix: ReturnType<typeof cubeTransform>): Vec3 {
 	return cubeCorners(cube.cube, matrix).reduce((low, corner) => (corner[1] < low[1] ? corner : low));
 }
+
+/** Parts that trail, blink or carry. They can be the fastest thing in a clip without being what hits. */
+const LOOSE = /^(tail|ears?|mane|hair|fur|fern|moss|lea(f|ves)|crest|whiskers?|cloth|cape|cloak|scarf|belt|straps?|feathers?|antennae?|eyes?|lids?|brows?)$/;
+const LEG = /^(legs?|foot|feet|paws?|hoof|hooves|shins?|toes?|calf|thighs?|knees?)$/;
+const KICK = /kick|stomp|trample|stamp|paw|claw|swipe|pounce|foot|leg/;
+/** `leftEar_01` is an ear, a forearm is not. */
+const words = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/).filter(Boolean);
+export interface Mover {
+	bone: Pick<Bone, 'ref' | 'name'>;
+	/** How far it moves its own far end when it is fastest. */
+	power: number;
+}
+/**
+ * The bone that carries the blow, and everything it hangs on, root first. Ears and tails whip around faster than the head they sit on, and legs only
+ * follow the body, so they count only when the clip is named after them. Of the rest it is the outermost bone that still adds a good part of the
+ * swing: the head with the tusks, not the jaw that opens a little.
+ */
+export function strikingChain<T extends Mover>(movers: readonly T[], parentOf: (ref: Ref) => Ref | null, clip: string): { striker: T; chain: T[] } | null {
+	const said = words(clip.replace(/^animation\./, ''));
+	const hits = ({ bone }: T) => words(bone.name).every((word) => !(LOOSE.test(word) && !said.includes(word)) && !(LEG.test(word) && !KICK.test(clip.toLowerCase())));
+	const able = movers.filter(hits).length ? movers.filter(hits) : movers;
+	const strong = able.filter((m) => m.power > 0 && m.power >= 0.35 * Math.max(...able.map((other) => other.power)));
+	const above = (ref: Ref) => {
+		const out: Ref[] = [];
+		for (let at = parentOf(ref); at; at = parentOf(at)) out.push(at);
+		return out;
+	};
+	const outer = strong.filter((m) => !strong.some((other) => other !== m && above(other.bone.ref).includes(m.bone.ref)));
+	if (!outer.length) return null;
+	const striker = outer.reduce((best, m) => (m.power > best.power ? m : best));
+	const line = [striker.bone.ref, ...above(striker.bone.ref)].reverse();
+	return { striker, chain: line.flatMap((ref) => movers.find((m) => m.bone.ref === ref) ?? []) };
+}
+
+export interface Stutter {
+	/** Frame on which it had come forward, and the one to which it drifted back before going on. */
+	from: number;
+	to: number;
+	/** Values along the strike on these frames. */
+	reached: number;
+	back: number;
+}
+/**
+ * Does a strike turn back half way and start again? Looks along the line of the fastest step, from the end of the wind-up to a few frames after the
+ * farthest point. Going back more than half of the swing is a second blow, and nobody's mistake.
+ */
+export function stutterOf(values: readonly Vec3[], least: number): Stutter | null {
+	const steps = values.slice(1).map((v, i) => v.map((x, k) => x - values[i][k]) as Vec3);
+	const speed = steps.map((step) => Math.hypot(...step));
+	const top = Math.max(...speed), axis = steps[speed.indexOf(top)];
+	if (!axis || top < 1e-6) return null;
+	const line = values.map((v) => v.reduce((sum, x, k) => sum + (x * axis[k]) / top, 0));
+	const range = Math.max(...line) - Math.min(...line);
+	// The way back can be faster than the blow. The blow is what comes first.
+	const [blow] = [1, -1].map((sign) => {
+		const along = line.map((x) => x * sign), end = along.indexOf(Math.max(...along));
+		const before = along.slice(0, end + 1);
+		return { along, end, start: before.lastIndexOf(Math.min(...before)) };
+	}).filter(({ along, start, end }) => along[end] - along[start] > range / 2).sort((a, b) => a.end - b.end);
+	const { along, start, end } = blow;
+	const size = along[end] - along[start], limit = Math.max(least, size * 0.03);
+	let peak = start, low = start, worst: Stutter | null = null;
+	for (let i = start; i < Math.min(values.length, end + 6); i++) {
+		const back = along[peak] - along[low];
+		if (back >= limit && back < size / 2 && along[i] - along[low] >= limit && back > (worst ? worst.reached - worst.back : 0)) worst = { from: peak, to: low, reached: along[peak], back: along[low] };
+		if (along[i] >= along[peak]) peak = low = i;
+		else if (along[i] < along[low]) low = i;
+	}
+	return worst;
+}

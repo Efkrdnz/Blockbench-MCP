@@ -58,8 +58,16 @@ export function parseViews(names: readonly string[], desk?: Desk): Request[] {
 		}
 		const angles = /^(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)$/.exec(name);
 		if (!angles || Math.abs(Number(angles[2])) > 90) throw new ToolError('BAD_INPUT', `There is no view "${name}".`, `${VIEW_HELP}.`);
-		return { name, direction: () => direction(name, Number(angles[1]), Number(angles[2])) };
+		const [yaw, pitch] = [Number(angles[1]), Number(angles[2])];
+		return { name, direction: () => direction(captionOf(yaw, pitch), yaw, pitch) };
 	});
+}
+/** What an angle means, for somebody who looks at the picture: 25/30 is "front +25° to left, 30° above". */
+export function captionOf(yaw: number, pitch: number): string {
+	const sides = ['front', 'left', 'back', 'right'];
+	const turn = ((yaw % 360) + 360) % 360, near = Math.round(turn / 90), off = turn - near * 90;
+	const side = `${sides[near % 4]}${off ? ` +${num(Math.abs(off))}\u00b0 to ${sides[(near + Math.sign(off) + 4) % 4]}` : ''}`;
+	return `${side}${pitch ? `, ${num(Math.abs(pitch))}\u00b0 ${pitch > 0 ? 'above' : 'below'}` : ''}`;
 }
 export const EYE_HEIGHT = 1.62 * 16;
 /** From a standing player's eyes, `distance` px in front of the nearest side. */
@@ -104,11 +112,11 @@ export interface Framing {
 }
 /**
  * One scale for all views. Cells of one row share a height that fits the model: empty paper costs as much as a picture.
- * `points` are what must be visible in each view.
+ * `points` are what must be visible in each view. `whole`: every texture pixel gets the same whole number of picture pixels.
  */
-export function frameSheet(directions: Direction[], points: (index: number) => Iterable<Vec3>, width: number, columns: number, square = false): Framing {
+export function frameSheet(directions: Direction[], points: (index: number) => Iterable<Vec3>, width: number, columns: number, square = false, whole = true): Framing {
 	const margin = Math.max(8, Math.min(32, Math.round(width * 0.07)));
-	const fitted = fit(directions.map((d, i) => ({ direction: d, points: [...points(i)] })), width, width, margin);
+	const fitted = fit(directions.map((d, i) => ({ direction: d, points: [...points(i)] })), width, width, margin, whole);
 	const heights: number[] = [];
 	for (let row = 0; row < fitted.length; row += columns) {
 		const tall = Math.max(...fitted.slice(row, row + columns).map((camera) => camera.tall));

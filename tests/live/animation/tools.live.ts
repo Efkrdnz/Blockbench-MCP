@@ -165,6 +165,55 @@ test('Molang, sounds and markers survive an edit', async () => {
 	expect(rig.bb.dialogs).toEqual([]);
 });
 
+test('a clip remembers its recipe: updates, edits by hand, undo, rename and the saved file', async () => {
+	const track = async (bone: string) => (await clips()).find((c) => c.name === 'misc.nod')!.keys.filter((key) => key.startsWith(`${bone} rotation`));
+	await rig.tool('bb_animate', nod());
+	const first = await clips();
+	// The same recipe again changes no key.
+	await rig.tool('bb_animate', { name: 'misc.nod', update: true });
+	expect(await clips()).toEqual(first);
+
+	const steps = (await history()).length;
+	const tail = await track('tail'), head = await track('head');
+	expect((await rig.tool('bb_animate', { name: 'misc.nod', update: true, poses: [{ t: 8, bones: { head: { rot: [-30, 0, 0] } } }] })).text).toMatch(/pose t8 changed/);
+	expect((await history()).length).toBe(steps + 1);
+	expect(await track('tail')).toEqual(tail);
+	expect(await track('head')).not.toEqual(head);
+
+	// Undo takes back the keys. The recipe that belongs to them is found again, so nothing counts as changed by hand.
+	await rig.bb.eval(() => void (Undo as any).undo());
+	expect(await track('head')).toEqual(head);
+	const recipe = (await rig.tool('bb_motion', { clip: 'misc.nod', recipe: true })).text;
+	expect(recipe).toMatch(/Recipe: .*"head~\w+":\{"rot":\[-24,0,0\]/);
+	expect(recipe).not.toMatch(/by hand/);
+
+	// The user moves a key and renames the bone. The AI hears about it, then works on something else, then on that very track.
+	await rig.user('Drag keyframe', () => {
+		const group = Group.all.find((g) => g.name === 'head')!;
+		(window as any).Animation.all.find((a: any) => a.name === 'misc.nod').getBoneAnimator(group).rotation[1].data_points[0].x = 17;
+		group.name = 'skull_bone';
+	});
+	expect((await rig.tool('bb_motion', { clip: 'misc.nod', recipe: true })).text).toMatch(/by hand since: skull_bone~\w+ rotation/);
+	expect((await rig.tool('bb_animate', { name: 'misc.nod', update: true, drag: [] })).text).toMatch(/left as it was: skull_bone~\w+ rotation/);
+	await rig.user('Name', () => void (Group.all.find((g) => g.name === 'skull_bone')!.name = 'head'));
+	await rig.tool('bb_context');
+	const mine = await track('head');
+	expect((await rig.tool('bb_animate', { name: 'misc.nod', update: true, drag: [{ bones: ['tail'], lag: 4 }] })).text).toMatch(/left as it was: head~\w+ rotation/);
+	expect(await track('head')).toEqual(mine);
+	const asks = await rig.attempt('bb_animate', { name: 'misc.nod', update: true, poses: [{ t: 8, bones: { head: { rot: [-12, 0, 0] } } }] });
+	expect(asks.envelope.error).toMatchObject({ code: 'CONFLICT' });
+	expect(await track('head')).toEqual(mine);
+	await rig.tool('bb_animate', { name: 'misc.nod', update: true, edits: 'drop', poses: [{ t: 8, bones: { head: { rot: [-12, 0, 0] } } }] });
+	expect(await track('head')).not.toEqual(mine);
+
+	// It lives in the .bbmodel, one entry per clip, and goes when the clip goes.
+	const notes = () => rig.bb.eval(() => Object.values((Project as any).bbmcp.ext.animation.recipes).map((list: any) => list.length)) as Promise<number[]>;
+	expect(await notes()).toEqual([3]);
+	await rig.tool('bb_keys', { clip: 'misc.nod', remove: true });
+	await rig.tool('bb_animate', nod({ name: 'misc.other' }));
+	expect(await notes()).toEqual([1]);
+});
+
 test('a block model says why it cannot move', async () => {
 	await rig.reset();
 	await rig.open('block');

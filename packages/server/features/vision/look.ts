@@ -1,5 +1,5 @@
 import type { Ref, Vec3 } from '@bbmcp/contract';
-import { defineTool, z, type ToolOutput } from '../../core/api.ts';
+import { defineTool, z, type Attachment, type ToolOutput } from '../../core/api.ts';
 import type { Direction } from './camera.ts';
 import { Image, mix, type Rgb } from './image.ts';
 import { addGhosts, buildScene, GHOSTS, scenePoints, unpainted, type Face, type GhostId, type Scene } from './scene.ts';
@@ -18,19 +18,23 @@ const DEFAULT_VIEWS: Record<Mode, string[]> = {
 	silhouette: ['front', 'left', 'front_left', 'top'],
 	uv: ['front_left', 'back_right'],
 	rig: ['left', 'front'],
-	game: ['35'],
+	game: ['front_left'],
 };
 export const COLUMNS = [1, 1, 2, 3, 2, 3, 3, 4, 4];
 export const CELL = [0, 720, 520, 384, 480, 384, 384, 300, 300];
 const LONGEST = 1568;
+/** One picture on its own may be larger. Beyond 2000 px clients refuse it. */
+const LARGEST = 1920;
+/** Bytes of a picture. */
+const HEAVIEST = 1_000_000;
 
 export const look = defineTool({
 	name: 'bb_look',
 	title: 'Look at the model',
 	description:
 		'Shows the model from several sides in one picture, without touching the user\'s view. Call it after every change that affects the shape, texture or pose, and judge what you see. '
-		+ 'show: textured (as in the game, light from above), unlit (true texture colours), clay (shape only, every cube edge drawn), silhouette (black shape: is it recognisable?), '
-		+ 'uv (texture sheet with every face marked, plus the texel grid on the model), rig (bones and pivots), game (real size on a 1080p screen from 16 and 32 blocks away, next to a player). '
+		+ 'show: textured (as in the game, lit from above, so sides are darker than their paint), unlit (true texture colours: judge colours with this one), clay (shape only, every cube edge drawn), silhouette (black shape: is it recognisable?), '
+		+ 'uv (texture sheet with every face marked, plus the texel grid on the model), rig (bones and pivots), game (real size on a 1080p screen from 16 and 32 blocks away, next to a player; views turn it, the eye stays at player height). '
 		+ 'All views of a sheet share one scale. Magenta stripes are two faces in the same place, which flicker in the game. Floor lines are 16 px (1 block) apart.',
 	scope: 'project',
 	effect: 'read',
@@ -45,7 +49,7 @@ export const look = defineTool({
 		tick: z.number().min(0).optional().describe('Which moment of the animation, 20 ticks = 1 s. Default 0'),
 		yaw: z.number().optional().describe('For one free view: 0 looks at the front, 90 at the model\'s own left side'),
 		pitch: z.number().min(-90).max(90).optional().describe('For one free view: 90 looks straight down'),
-		size: z.number().int().min(64).max(1024).optional().describe('Width of one view in picture pixels. Default 300 to 720, depending on how many there are'),
+		size: z.number().int().min(64).max(LARGEST).optional().describe(`Width of one view in picture pixels. Default 300 to 720, depending on how many there are. The whole sheet stays within ${LONGEST} px, one view alone within ${LARGEST}`),
 	},
 	async run(input, ctx): Promise<ToolOutput> {
 		const mode: Mode = input.show;
@@ -76,9 +80,15 @@ export const look = defineTool({
 		const seen = (view: string) => (partial ? `${view} (partial)` : view);
 
 		if (mode === 'game') {
+			const turned = names.flatMap((name) => ('user' === name || 'player' === name ? [] : parseViews([name]))).map((request) => ({ name: request.name, d: request.direction(bounds) })).filter(({ d }) => Math.abs(d.forward[1]) < 0.99);
+			const shown = turned.length ? turned.slice(0, 4) : parseViews(DEFAULT_VIEWS.game).map((request) => ({ name: request.name, d: request.direction(bounds) }));
+			const missing = names.filter((name) => !shown.some((view) => view.name === name));
+			const unused = (['highlight', 'focus', 'scale_with', 'size'] as const).filter((key) => input[key] !== undefined);
 			remember(ctx, take, 'sheet', [seen('game')]);
-			const image = drawGame(scene, input.yaw ?? 35);
-			text.push('Left: 16 blocks away, right: 32 blocks away, at true size on a 1080p screen; by day and at night. Below: the 16-block picture enlarged 4x. The figure is a player.');
+			const image = drawGame(scene, shown.map(({ name, d }) => ({ name, yaw: (Math.atan2(d.forward[0], d.forward[2]) * 180) / Math.PI })));
+			text.push(`${shown.length > 1 ? `One row each: ${shown.map(({ name }) => name).join(', ')}. ` : ''}Left: 16 blocks away, right: 32 blocks away, at true size on a 1080p screen; by day and at night. Below: the 16-block picture enlarged. The figure is a player.`);
+			if (missing.length) text.push(`Not shown: ${missing.join(', ')}. show "game" looks from the height of a player's eyes, from up to 4 sides.`);
+			if (unused.length) text.push(`${unused.join(', ')} ${unused.length > 1 ? 'do' : 'does'} nothing with show "game": it always shows the whole model at its real size.`);
 			return { text: text.join('\n'), images: [png(image, 'game')] };
 		}
 
@@ -94,17 +104,26 @@ export const look = defineTool({
 			text.push(`Outlined: ${groups.map(({ ref }, g) => `${g + 1} = ${ref}${[...highlight.values()].includes(g) ? '' : ' (nothing visible)'}`).join(', ')}.`);
 		}
 
-		const wanted = input.size ?? CELL[requests.length];
-		const columns = COLUMNS[requests.length];
-		const cell = Math.min(wanted, Math.floor((LONGEST - 2 * (columns - 1)) / columns));
 		const show: Show = mode === 'uv' ? 'checker' : mode === 'rig' ? 'clay' : mode;
 		const cubeColor = new Map(snapshot.cubes.map((cube, i) => [cube.ref, mark(i)]));
-		const drawn = drawSheet(scene, requests, {
-			show, cell, columns, square: input.size !== undefined, ghosts: input.scale_with, points: scenePoints(target), highlight, invisible: bare.parts,
+		const options = {
+			show, whole: input.size === undefined, ghosts: input.scale_with, points: [...scenePoints(target)], highlight, invisible: bare.parts,
 			fade: mode === 'rig' ? 0.45 : undefined,
 			colors: mode === 'uv' ? (face: Face) => cubeColor.get(scene.parts[face.part].ref) ?? INK : undefined,
-		});
-		if (cell !== wanted) text.push(`Views were drawn ${cell} px wide so that the sheet fits.`);
+		};
+		const wanted = input.size ?? CELL[requests.length];
+		let { cell, columns } = input.size ? sizeSheet(scene, requests, options, wanted) : { cell: Math.min(wanted, Math.floor((LONGEST + 2) / COLUMNS[requests.length]) - 2), columns: COLUMNS[requests.length] };
+		let drawn: View[], main: Attachment;
+		for (;;) {
+			drawn = drawSheet(scene, requests, { ...options, cell, columns });
+			const rows: Image[][] = [];
+			for (let i = 0; i < drawn.length; i += columns) rows.push(drawn.slice(i, i + columns).map(({ image }) => image));
+			if (mode === 'rig') text.push(drawRig(snapshot, scene, drawn));
+			main = png(sheet(rows), requests.map(({ name }) => name).join(', '));
+			if (mode === 'rig' || main.data.length <= HEAVIEST || cell < 600) break;
+			cell = Math.floor(cell * 0.85);
+		}
+		if (cell !== wanted) text.push(`Views were drawn ${cell} px wide instead of ${wanted}, so that the picture is not too large to be passed on.${requests.length > 1 ? ' Ask for fewer views to see each one larger.' : ''}`);
 
 		const scales = new Set(drawn.filter(({ camera }) => !camera.eye).map(({ camera }) => num(camera.scale)));
 		if (scales.size) text.push(`1 model px = ${[...scales].join(' or ')} picture px.`);
@@ -113,10 +132,12 @@ export const look = defineTool({
 		const fights = [...clashes].filter(([, count]) => count > 3).map(([pair]) => pair);
 		if (fights.length) text.push(`Faces in the same place (magenta, flickers in the game): ${list(fights, 6, '; ')}.`);
 
-		const rows: Image[][] = [];
-		for (let i = 0; i < drawn.length; i += columns) rows.push(drawn.slice(i, i + columns).map(({ image }) => image));
-		if (mode === 'rig') text.push(drawRig(snapshot, scene, drawn));
-		const images = [png(sheet(rows), requests.map(({ name }) => name).join(', '))];
+		// Once per session is enough.
+		if (mode === 'textured' && !ctx.session.data.has('vision')) {
+			ctx.session.data.set('vision', { light: true });
+			text.push('Light as in the game: top 100%, front and back 80%, left and right 60%, underside 50% of the painted brightness. show "unlit" has the true colours.');
+		}
+		const images = [main];
 		if (mode === 'uv') {
 			const atlas = drawAtlas(snapshot, scene, highlight, cubeColor);
 			images.unshift(...atlas.images);
@@ -131,7 +152,8 @@ export interface SheetOptions {
 	show: Show;
 	cell: number;
 	columns: number;
-	square?: boolean;
+	/** Texture pixels at a whole-number size. Off when somebody asks for a size of their own. */
+	whole?: boolean;
 	ghosts?: readonly GhostId[];
 	points: Iterable<Vec3>;
 	highlight?: Map<number, number>;
@@ -139,7 +161,7 @@ export interface SheetOptions {
 	fade?: number;
 	colors?: (face: Face) => Rgb;
 }
-export function drawSheet(scene: Scene, requests: Request[], options: SheetOptions): View[] {
+function planSheet(scene: Scene, requests: Request[], options: SheetOptions) {
 	const bounds = boundsOrThrow(scene);
 	const points = [...options.points];
 	const directions = requests.map((request) => request.direction(bounds));
@@ -150,24 +172,37 @@ export function drawSheet(scene: Scene, requests: Request[], options: SheetOptio
 		addGhosts(copy, options.ghosts, d.right, bounds);
 		return copy;
 	});
-	const { cameras, heights } = frameSheet(directions, (i) => [...points, ...(scenes[i] === scene ? [] : scenes[i].faces.slice(scene.faces.length).flatMap((face) => face.points))], options.cell, options.columns, options.square);
+	const { cameras, heights } = frameSheet(directions, (i) => [...points, ...(scenes[i] === scene ? [] : scenes[i].faces.slice(scene.faces.length).flatMap((face) => face.points))], options.cell, options.columns, false, options.whole);
+	const own = directions.map((d, i) => requests[i].fixed && userCamera(d, requests[i].fixed!, options.cell));
+	return { bounds, scenes, cameras: cameras.map((camera, i) => own[i]?.camera ?? camera), heights: heights.map((height, i) => own[i]?.height ?? height) };
+}
+/** Columns and width with which the views come closest to the size somebody asked for. */
+function sizeSheet(scene: Scene, requests: Request[], options: Omit<SheetOptions, 'cell' | 'columns'>, size: number): { cell: number; columns: number } {
+	const limit = requests.length === 1 ? LARGEST : LONGEST;
+	return requests.map((_request, i) => {
+		const columns = requests.length - i, cell = Math.min(size, Math.floor((limit + 2) / columns) - 2);
+		const { heights } = planSheet(scene, requests, { ...options, cell, columns });
+		let tall = -2;
+		for (let row = 0; row < heights.length; row += columns) tall += Math.max(...heights.slice(row, row + columns)) + 2;
+		return { columns, cell: tall > limit ? Math.floor((cell * limit) / tall) - 2 : cell };
+	}).reduce((best, plan) => (plan.cell > best.cell ? plan : best));
+}
+export function drawSheet(scene: Scene, requests: Request[], options: SheetOptions): View[] {
+	const { bounds, scenes, cameras, heights } = planSheet(scene, requests, options);
 	const background = backdrop(scene, options.show);
-	return directions.map((d, i) => {
-		const own = requests[i].fixed && userCamera(d, requests[i].fixed!, options.cell);
-		return drawView(scenes[i], own ? own.camera : cameras[i], {
-			show: options.show, width: options.cell, height: own ? own.height : heights[i], background, guides: options.show === 'silhouette' ? undefined : bounds,
-			highlight: options.highlight, invisible: options.invisible, fade: options.fade, colors: options.colors, label: options.cell >= 160,
-		});
-	});
+	return cameras.map((camera, i) => drawView(scenes[i], camera, {
+		show: options.show, width: options.cell, height: heights[i], background, guides: options.show === 'silhouette' ? undefined : bounds,
+		highlight: options.highlight, invisible: options.invisible, fade: options.fade, colors: options.colors, label: options.cell >= 160,
+	}));
 }
 
 const DAY = { sky: [150, 190, 235] as Rgb, ground: [118, 150, 84] as Rgb };
 /** 70 degrees field of view on a screen 1080 pixels high, the game's defaults. */
 const GAME_LENS = 540 / Math.tan((35 * Math.PI) / 180);
 
-function drawGame(scene: Scene, yaw: number): Image {
+function drawGame(scene: Scene, views: { name: string; yaw: number }[]): Image {
 	const bounds = boundsOrThrow(scene);
-	const shots = [256, 512].map((distance) => {
+	const shots = views.map(({ yaw }) => [256, 512].map((distance) => {
 		const direction: Direction = fromEyes('game', bounds, distance, yaw);
 		const copy: Scene = { ...scene, parts: [...scene.parts], faces: [...scene.faces] };
 		addGhosts(copy, ['player'], direction.right, bounds);
@@ -193,9 +228,15 @@ function drawGame(scene: Scene, yaw: number): Image {
 			}
 		}
 		return { day, night };
+	}));
+	const total = shots.reduce((sum, [near]) => sum + near.day.width + 2, 0);
+	const factor = Math.max(1, Math.min(4, Math.floor((views.length > 1 ? LONGEST : 1000) / total)));
+	const large = shots.map(([near], i) => {
+		const image = near.day.enlarge(factor);
+		if (views.length > 1) image.text(6, 6, views[i].name.replace(/_/g, ' '), INK);
+		return image;
 	});
-	const factor = Math.max(1, Math.min(4, Math.floor(1000 / shots[0].day.width)));
-	return sheet([[shots[0].day, shots[0].night, shots[1].day, shots[1].night], [shots[0].day.enlarge(factor)]]);
+	return sheet([...shots.map(([near, far]) => [near.day, near.night, far.day, far.night]), large]);
 }
 
 export function bareNotes(scene: Scene, { parts, faces }: ReturnType<typeof unpainted>): string[] {

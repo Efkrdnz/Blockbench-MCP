@@ -15,7 +15,8 @@ an old revision or any pose can be drawn from any side.
 | `view.ts` | one view with floor lines, edges, highlights |
 | `look.ts` `atlas.ts` `rig.ts` | `bb_look` and its uv and rig modes |
 | `compare.ts` | two revisions, difference in colour |
-| `filmstrip.ts` `motion.ts` | poses, arcs, speed chart |
+| `filmstrip.ts` `motion.ts` | poses, arcs, speed chart, laid out as large as 1568 x 1176 allows |
+| `gif.ts` | the clip as a moving picture for people: 5 hundredths of a second per tick, 255 colours, only what changed |
 | `packages/plugin/features/vision` | keeps old revisions, reads the user's camera and selection, hands over mesh triangles |
 
 ## For other features
@@ -30,6 +31,8 @@ an old revision or any pose can be drawn from any side.
 - Billboards are drawn as they stood when they were read, not turned towards each camera. Locators and other parts without a surface are not drawn.
 - Light is the fixed block light of the game (top 1, north and south 0.8, east and west 0.6, bottom 0.5), also for entities, whose light in the game is a
   little different. `unlit` shows the true colours.
+- Only the GIF is written to the disk, inside the project folder and never over a file without being told. The tool still counts as reading: it does not touch the model.
+- A single `bb_look` goes up to 1920 px, sheets to 1568, and no picture above 1 MB. Clients refuse pictures beyond 2000 px in long sessions.
 - Animated textures show their first frame. Particles, sounds and glow effects of mods are not shown.
 - The first look at a big model takes about half a second (200 cubes, four views).
 

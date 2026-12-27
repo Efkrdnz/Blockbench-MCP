@@ -53,7 +53,7 @@ export const VIEWS = {
 export type ViewName = keyof typeof VIEWS;
 
 /** Same scale for all parallel views, so that proportions can be compared across the sheet. */
-export function fit(views: { direction: Direction; points: Vec3[] }[], width: number, height: number, margin: number): Fitted[] {
+export function fit(views: { direction: Direction; points: Vec3[] }[], width: number, height: number, margin: number, whole = true): Fitted[] {
 	const measured = views.map(({ direction: d, points }) => {
 		const flat = points.map((p) => project({ ...d, scale: 1, cx: 0, cy: 0 }, p)).filter(([, , z]) => !d.eye || z > NEAR);
 		const xs = flat.map((p) => p[0]), ys = flat.map((p) => p[1]);
@@ -61,9 +61,9 @@ export function fit(views: { direction: Direction; points: Vec3[] }[], width: nu
 		const room = Math.min((width - 2 * margin) / Math.max(box.x2 - box.x1, 1e-3), (height - 2 * margin) / Math.max(box.y2 - box.y1, 1e-3));
 		return { d, box, room };
 	});
-	let shared = Math.min(MAX_SCALE, ...measured.filter(({ d }) => !d.eye).map(({ room }) => room));
+	let shared = Math.min(whole ? MAX_SCALE : MAX_SCALE * 4, ...measured.filter(({ d }) => !d.eye).map(({ room }) => room));
 	// Whole numbers keep every texture pixel the same size on the screen.
-	if (shared >= 3) shared = Math.floor(shared + 1e-6);
+	if (whole && shared >= 3) shared = Math.floor(shared + 1e-6);
 	return measured.map(({ d, box, room }) => {
 		const scale = d.eye ? room : shared;
 		const cx = width / 2 - ((box.x1 + box.x2) / 2) * scale, cy = height / 2 - ((box.y1 + box.y2) / 2) * scale;

@@ -1,7 +1,7 @@
 import type { Animation, Key, Matrix, Ref, Vec3 } from './contract.ts';
 import type { CubeFacts, Facts } from './facts.ts';
 import { names, num, plural } from './geometry.ts';
-import { clipFacts, inStep, lowest, posed, twins, type BoneMotion, type ClipFacts } from './motion.ts';
+import { clipFacts, inStep, lowest, posed, strikingChain, stutterOf, twins, type BoneMotion, type ClipFacts } from './motion.ts';
 import { boxOf, overlapDepth } from './space.ts';
 import type { Finding, Rule, Severity } from './types.ts';
 
@@ -81,11 +81,14 @@ interface Strike {
 	snap: number;
 	/** Speed of the whole figure in the last tick compared with the fastest. */
 	ending: number;
+	/** The striking bone and what it hangs on, as far as it moves. */
+	chain: BoneMotion[];
 }
-export function strikeOf(c: ClipFacts): Strike | null {
-	const swings = c.moving.filter((m) => Math.max(...m.turn.flat().map(Math.abs)) > 5);
-	if (!swings.length) return null;
-	const bone = swings.reduce((best, m) => (Math.max(...m.speed) > Math.max(...best.speed) ? m : best));
+export function strikeOf(c: ClipFacts, facts: Facts): Strike | null {
+	const movers = c.moving.map((m) => ({ ...m, power: Math.max(...m.turn.flat().map(Math.abs)) > 5 ? Math.max(...m.speed) : 0 }));
+	const found = strikingChain(movers, (ref) => facts.bones.get(ref)?.parent ?? null, c.clip.name);
+	if (!found) return null;
+	const { striker: bone, chain } = found;
 	const steps = bone.speed.length, peak = bone.speed.indexOf(Math.max(...bone.speed));
 	const way = bone.turn[peak + 1].map((v, i) => v - bone.turn[peak][i]) as Vec3;
 	const size = Math.hypot(...way) || 1;
@@ -94,21 +97,32 @@ export function strikeOf(c: ClipFacts): Strike | null {
 	while (from > 0 && along[from - 1] < along[from]) from--;
 	while (to < steps && along[to + 1] > along[to]) to++;
 	const degrees = along[to] - along[from];
-	const all = bone.speed.map((_v, i) => c.moving.reduce((sum, m) => sum + m.speed[i], 0));
-	const top = Math.max(...all);
-	return { bone, from, to, degrees, back: degrees ? (along[0] - along[from]) / degrees : 0, snap: top / (all.reduce((a, b) => a + b, 0) / steps), ending: all[steps - 1] / top };
+	const sum = (list: BoneMotion[]) => bone.speed.map((_v, i) => list.reduce((total, m) => total + m.speed[i], 0));
+	const hit = sum(chain), all = sum(c.moving);
+	return { bone, chain, from, to, degrees, back: degrees ? (along[0] - along[from]) / degrees : 0, snap: Math.max(...hit) / (hit.reduce((a, b) => a + b, 0) / steps), ending: all[steps - 1] / Math.max(...all) };
 }
 const attacks = (id: string, about: string, severity: Severity, judge: (c: ClipFacts, s: Strike, facts: Facts) => Finding | null | undefined | false) =>
 	each(id, about, severity, 'anim_polish', (c, facts) => {
 		// A looped "attack" is a state (aiming, firing), and a short held one is a pose. Neither needs a strike.
 		if (c.kind !== 'attack' || c.clip.loop === 'loop' || c.clip.length < (c.clip.loop === 'hold' ? 10 : 6)) return null;
-		const strike = strikeOf(c);
+		const strike = strikeOf(c, facts);
 		return strike && strike.degrees > 10 ? judge(c, strike, facts) : null;
 	});
-const even = attacks('anim.even_spacing', 'attacks at one constant speed', 'tell', ({ clip }, s) =>
-	s.snap < 1.3 && find('anim.even_spacing', 'tell', [clip.ref, s.bone.bone.ref], `${short(clip)} moves at the same speed from start to end: ${s.bone.bone.name} needs ${s.to - s.from} ticks for ${num(s.degrees, 0)} degrees. Nothing hits.`, {
+const even = attacks('anim.even_spacing', 'attacks at one constant speed, or with a strike that turns back half way', 'tell', (c, s) => turnsBack(c, s) ?? constant(c, s));
+const constant = ({ clip }: ClipFacts, s: Strike) =>
+	s.snap < 1.3 ? find('anim.even_spacing', 'tell', [clip.ref, s.bone.bone.ref], `${short(clip)} moves at the same speed from start to end: ${s.bone.bone.name} needs ${s.to - s.from} ticks for ${num(s.degrees, 0)} degrees. Nothing hits.`, {
 		measured: `fastest tick ${num(s.snap, 1)} times the average`, limit: '1.3', fix: 'Take 4 to 8 ticks to wind up, 1 to 3 ticks for the strike itself, hold 1 to 2 ticks, and 4 to 10 ticks to recover.',
-	}));
+	}) : null;
+/** One blow is one movement. Two strike poses in a row, or an overshoot before the follow-through, make the body lunge twice. */
+function turnsBack({ clip }: ClipFacts, s: Strike): Finding | null {
+	const found = s.chain.flatMap((m) => ([[m.shift, 0.5, 'px'], [m.turn, 2.5, 'degrees']] as const).flatMap(([values, least, unit]) => {
+		const stutter = stutterOf(values, least);
+		return stutter ? [{ m, unit, ...stutter, share: (stutter.reached - stutter.back) / least }] : [];
+	})).sort((a, b) => b.share - a.share)[0];
+	return found ? find('anim.even_spacing', 'tell', [clip.ref, found.m.bone.ref], `${short(clip)} strikes twice: ${found.m.bone.name} comes forward until tick ${found.from}, drifts back ${num(found.reached - found.back, 1)} ${found.unit} until tick ${found.to}, then starts again.`, {
+		fix: 'Make it one movement that speeds up until the blow lands: delete the keys in between, or give the strike poses before the hit no overshoot.',
+	}) : null;
+}
 const anticipation = attacks('anim.no_anticipation', 'attacks without a wind-up', 'note', ({ clip }, s) =>
 	s.back < 0.08 && s.from < 2 && find('anim.no_anticipation', 'note', [clip.ref, s.bone.bone.ref], `${short(clip)} strikes from tick ${s.from} without winding up: ${s.bone.bone.name} never moves the other way first.`, { fix: `Pull ${s.bone.bone.name} back by a fifth to a third of the swing for 3 to 6 ticks before the strike. The player needs it to react.` }));
 const settle = attacks('anim.no_settle', 'attacks that end in full motion', 'tell', ({ clip }, s) =>
