@@ -73,17 +73,30 @@ describe('bb_keys', () => {
 });
 
 describe('bb_motion', () => {
-	const look = (tracks: Animation['tracks'], length: number, loop: Animation['loop'] = 'once') => {
-		const clip = clipOf(tracks, length, loop);
-		return analyse(model, clip, motionOf(model, clip), playback).remarks.join('\n');
+	const look = (tracks: Animation['tracks'], length: number, loop: Animation['loop'] = 'once', name = 'clip', plan = {}) => {
+		const clip = clipOf(tracks, length, loop, name);
+		return analyse(model, clip, motionOf(model, clip), playback, plan).remarks.join('\n');
 	};
 	const robot = [body, head, jaw, tail].map((bone, i) => ({ bone, channel: 'rotation' as const, keys: [key(0, [0, 0, 0]), key(10, [25 + i, 0, 0]), key(20, [0, 0, 0])] }));
 	test('a robot is recognised', () => {
-		const said = look(robot, 20);
+		const said = look(robot, 20, 'once', 'attack.punch');
 		expect(said).toMatch(/exactly the same ticks/);
 		expect(said).toMatch(/extreme on the same tick/);
 		expect(said).toMatch(/No fast part/);
 		expect(said).toMatch(/without moving the other way/);
+	});
+	test('only an attack needs a wind-up and a fast part', () => {
+		expect(look(robot, 20, 'once', 'misc.bow')).not.toMatch(/fast part|other way/);
+		expect(look(robot, 20, 'once', 'misc.bow', { hit: { t: 10, bone: head } })).toMatch(/fast part/);
+	});
+	test('what hits is judged, not the quickest ear', () => {
+		const slowTail = { bone: tail, channel: 'rotation' as const, keys: Array.from({ length: 19 }, (_, t) => key(t, [0, t % 2 ? 30 : 0, 0])) };
+		expect(look([...bite.tracks.filter((track) => track.bone !== body), slowTail], 18, 'once', 'attack.bite')).not.toMatch(/fast part|strikes at/);
+	});
+	test('a strike that turns back half way', () => {
+		const lunge = (...z: [number, number][]) => look([{ bone: body, channel: 'position', keys: z.map(([t, v]) => key(t, [0, 0, v])) }, ...bite.tracks.filter((track) => track.bone !== body)], 24, 'once', 'attack.bite');
+		expect(lunge([0, 0], [4, 3], [8, -6.9], [10, -6], [12, -9], [24, 0])).toMatch(/Strikes twice: body.* until tick 8, drifts back 0.9 px until tick 10/);
+		expect(lunge([0, 0], [4, 3], [12, -9], [24, 0])).not.toMatch(/twice/);
 	});
 	test('a bite with wind-up, blow and recovery passes; only its feet, which nobody planted, are reported', () => {
 		const said = look(bite.tracks, 18).split('\n');
@@ -104,7 +117,10 @@ describe('bb_motion', () => {
 	test('sliding, sinking and unplayable keys', () => {
 		const slide = [{ bone: body, channel: 'position' as const, keys: [key(0, [0, 0, 0]), key(10, [0, 0, -5]), key(20, [0, 0, 0])] }];
 		expect(look(slide, 20)).toMatch(/slides on the floor/);
-		expect(look([{ bone: refOf(model, 'root'), channel: 'position', keys: [key(0, [0, 0, 0]), key(10, [0, -2, 0]), key(20, [0, 0, 0])] }], 20)).toMatch(/Sinks 2 px/);
+		// A lunge takes its feet along, and nobody has to be told.
+		expect(look([{ ...slide[0], keys: [key(0, [0, 0, 0]), key(4, [0, 0, -8]), key(14, [0, 0, 0])] }], 14)).not.toMatch(/slides/);
+		expect(look(slide, 20, 'once', 'clip', { feet: model.bones.filter((b) => b.name.endsWith('leg')).map((b) => b.ref) })).not.toMatch(/slides/);
+		expect(look([{ bone: refOf(model, 'root'), channel: 'position', keys: [key(0, [0, 0, 0]), key(10, [0, -2, 0]), key(20, [0, 0, 0])] }], 20)).toMatch(/Sinks into the floor: .* by 2 px/);
 		expect(look([{ bone: tail, channel: 'rotation', keys: [{ ...key(0, [0, 5, 0]), interp: 'step' }, key(10, [0, 0, 0])] }], 20)).toMatch(/loses on export/);
 	});
 });
@@ -121,6 +137,83 @@ describe('tools', () => {
 		const taken = await call('bb_animate', { ...input, name: bite.name });
 		expect(taken.error).toMatchObject({ code: 'BAD_INPUT' });
 		expect(taken.error!.next).toMatch(/replace: true/);
+	});
+	const nod = { name: 'attack.nod', length: 14, poses: [{ t: 4, role: 'windup', bones: { head: { rot: [12, 0, 0] } } }, { t: 7, role: 'strike', hit: true, bones: { head: { rot: [-25, 0, 0] }, jaw: { rot: [-20, 0, 0] } } }, { t: 14, role: 'recover', rest: true }], waves: [{ bone: 'tail', axis: 'y', amount: 5 }] };
+	/** A project in which `nod` was made before, with one track changed by hand since, or none. */
+	async function madeBefore(change?: (track: Animation['tracks'][number]) => void) {
+		const snapshot = creature();
+		const first = fakeRunner(feature, snapshot, write);
+		await first.run('bb_animate', nod);
+		const [sent] = (first.bridge.calls.find((c) => c.method === 'animation.write')!.params as any).clips;
+		const clip = clipOf(sent.tracks, 14, 'once', nod.name);
+		const touched = clip.tracks.find((track) => track.bone === head)!;
+		change?.(touched);
+		snapshot.animations = [...snapshot.animations, clip];
+		const again = fakeRunner(feature, snapshot, { ...write, 'animation.recipes': () => ({ recipes: { [clip.ref]: { ...sent.recipe, edited: change ? [{ bone: head, channel: 'rotation' }] : [] } } }) });
+		return { ...again, clip, recipe: sent.recipe, sent: () => (again.bridge.calls.find((c) => c.method === 'animation.write')?.params as any)?.clips[0] };
+	}
+	const byHand = (track: Animation['tracks'][number]) => void (track.keys[1] = key(4, [30, 0, 0]));
+	const trackOf = (clip: { tracks: Animation['tracks'] }, bone: string) => clip.tracks.find((track) => track.bone === bone);
+	test('the recipe goes along with the keys', async () => {
+		const { recipe } = await madeBefore();
+		expect(recipe.hit).toEqual({ t: 7, bone: jaw });
+		expect(Object.keys(recipe.input).sort()).toEqual(['poses', 'waves']);
+	});
+	test('an update needs only what is different', async () => {
+		const project = await madeBefore();
+		const answer = await project.run('bb_animate', { name: nod.name, update: true, poses: [{ t: 7, bones: { jaw: { rot: [-6, 0, 0], overshoot: 0 } } }, { t: 4, move_to: 5 }] });
+		expect(answer.text).toMatch(/Recipe: pose t7 changed, pose t4 moved to t5/);
+		const now = project.sent();
+		expect(now).toMatchObject({ length: 14, loop: 'once' });
+		expect(now.recipe.input.poses.map((p: any) => p.t)).toEqual([5, 7, 14]);
+		expect(now.recipe.input.poses[1]).toMatchObject({ role: 'strike', hit: true, bones: { [head]: { rot: [-25, 0, 0] }, [jaw]: { rot: [-6, 0, 0] } } });
+		expect(trackOf(now, tail)).toEqual(trackOf(project.clip, tail));
+		expect(trackOf(now, head)).not.toEqual(trackOf(project.clip, head));
+	});
+	test('taking out a pose, a bone, a layer; and mistakes', async () => {
+		const change = async (input: object) => {
+			const project = await madeBefore();
+			const { error } = await project.run('bb_animate', { name: nod.name, update: true, ...input });
+			return { error, input: project.sent()?.recipe.input };
+		};
+		expect((await change({ poses: [{ t: 4, remove: true }] })).input.poses).toHaveLength(2);
+		expect((await change({ poses: [{ t: 7, bones: { [jaw]: null } }] })).input.poses[1].bones).toEqual({ [head]: { rot: [-25, 0, 0] } });
+		expect((await change({ waves: [] })).input.waves).toEqual([]);
+		expect((await change({ poses: [{ t: 9, remove: true }] })).error?.next).toMatch(/t4 t7 t14/);
+		const { run: call } = fakeRunner(feature, creature(), write);
+		expect((await call('bb_animate', { name: bite.name, update: true })).error?.message).toMatch(/no recipe/);
+		expect((await call('bb_animate', { name: 'x' })).error?.message).toMatch(/length/);
+	});
+	test('changes by hand stay when nothing else is asked of that track, otherwise somebody has to choose', async () => {
+		const calm = { name: nod.name, update: true, waves: [{ bone: 'tail', axis: 'y', amount: 8 }] }, bolder = { name: nod.name, update: true, poses: [{ t: 7, bones: { head: { rot: [-40, 0, 0] } } }] };
+		const free = await madeBefore(byHand);
+		expect((await free.run('bb_animate', calm)).text).toMatch(/left as it was: head~b00002 rotation/);
+		expect(trackOf(free.sent(), head)).toEqual(trackOf(free.clip, head));
+		expect(free.sent().kept).toEqual([{ bone: head, channel: 'rotation' }]);
+
+		const asks = await madeBefore(byHand);
+		const { error } = await asks.run('bb_animate', bolder);
+		expect(error).toMatchObject({ code: 'CONFLICT' });
+		expect(error!.message).toMatch(/head~b00002 rotation/);
+		expect(asks.sent()).toBeUndefined();
+		const keeps = await madeBefore(byHand);
+		await keeps.run('bb_animate', { ...bolder, edits: 'keep' });
+		expect(trackOf(keeps.sent(), head)).toEqual(trackOf(keeps.clip, head));
+		const drops = await madeBefore(byHand);
+		expect((await drops.run('bb_animate', { ...bolder, edits: 'drop' })).text).toMatch(/dropped: head/);
+		expect(trackOf(drops.sent(), head)!.keys[1].v[0]).toBeCloseTo(12, 0);
+		// Writing the whole recipe again is no different.
+		const whole = await madeBefore(byHand);
+		expect((await whole.run('bb_animate', { ...nod, replace: true, poses: [{ ...nod.poses[0], t: 3 }, ...nod.poses.slice(1)] })).error?.code).toBe('CONFLICT');
+	});
+	test('answers begin with what is wrong and stay short', async () => {
+		const { run: call } = fakeRunner(feature, creature());
+		const { text } = await call('bb_motion', { clip: bite.name });
+		expect(text!.split('\n')[0]).toBe('Look at these:');
+		expect(text).not.toMatch(/keys \d/);
+		expect((await call('bb_motion', { clip: bite.name, detail: true })).text).toMatch(/jaw~b00003: .*keys 0 7 9/);
+		expect((await call('bb_motion', { clip: bite.name, bones: ['head'] })).text).not.toMatch(/jaw~b00003: turns/);
+		expect((await call('bb_motion', { clip: bite.name, recipe: true })).text).toMatch(/no recipe/);
 	});
 	test('wrong arguments are refused before anything is sent', async () => {
 		const { run: call, bridge } = fakeRunner(feature, creature(), write);

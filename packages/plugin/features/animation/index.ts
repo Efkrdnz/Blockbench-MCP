@@ -1,4 +1,5 @@
 import { ToolError, type Channel, type Key } from '@bbmcp/contract';
+import { keepRecipe, recipeNow, type Plan } from './recipes.ts';
 import { BBAnimation, defineFeature, defineMethod, toSeconds, toTicks } from '../../core/api.ts';
 
 interface ClipChange {
@@ -12,6 +13,10 @@ interface ClipChange {
 	clear?: boolean;
 	/** The complete keys of each track. An empty list removes the track. */
 	tracks?: { bone: string; channel: Channel; keys: Key[] }[];
+	/** What the keys were made from. Goes into the project notes. */
+	recipe?: Plan;
+	/** Tracks that were left as somebody else had made them, although the recipe says otherwise. */
+	kept?: { bone: string; channel: Channel }[];
 }
 
 const CHANNELS: Channel[] = ['rotation', 'position', 'scale'];
@@ -100,7 +105,22 @@ export default defineFeature({
 						return ctx.ref(clip);
 					});
 				});
+				const recipes = work.flatMap(({ change: { recipe, kept } }, i) => (recipe ? [{ ref: value[i], recipe, kept }] : []));
+				if (recipes.length) keepRecipe(ctx, recipes, label);
 				return { refs: value };
+			},
+		}),
+
+		/** What clips were made from, and which of their tracks were changed by hand since. */
+		'animation.recipes': defineMethod<object, unknown>({
+			mode: 'read',
+			project: true,
+			run(_params, ctx) {
+				const snapshot = ctx.snapshot();
+				return { recipes: Object.fromEntries(snapshot.animations.flatMap((clip) => {
+					const recipe = recipeNow(snapshot, clip);
+					return recipe ? [[clip.ref, recipe]] : [];
+				})) };
 			},
 		}),
 	},

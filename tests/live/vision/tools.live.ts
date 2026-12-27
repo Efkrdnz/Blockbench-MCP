@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { openRig, type Rig, type ToolAnswer } from '../harness/rig.ts';
 
@@ -210,6 +210,21 @@ test('compare: user edits, own edits, undo, textures, any two revisions', async 
 	// Another AI can look back as well.
 	const other = await rig.another();
 	expect((await other.tool('bb_compare', { from: 0, to: 1 })).images.length).toBe(1);
+});
+
+test('a clip becomes a GIF in the project folder', async () => {
+	await rig.open('creature');
+	const answer = await rig.tool('bb_filmstrip', { animation: 'animation.creature.bite', count: 12, gif: { path: 'previews/bite.gif', overwrite: true } });
+	keep('filmstrip-12', answer);
+	const [width, height] = size(answer.images[0]);
+	expect(width / height).toBeGreaterThan(1.1);
+	const path = /kB: (.*?\.gif)/.exec(answer.text)![1];
+	const gif = readFileSync(path);
+	writeFileSync('.cache/vision/bite.gif', gif);
+	expect(gif.subarray(0, 6).toString()).toBe('GIF89a');
+	expect(gif.readUInt16LE(6)).toBe(480);
+	expect(gif.at(-1)).toBe(0x3b);
+	expect((await rig.attempt('bb_filmstrip', { animation: 'animation.creature.bite', gif: { path: 'previews/bite.gif' } })).envelope.error).toMatchObject({ code: 'BAD_INPUT' });
 });
 
 test('planted flaws can be seen', async () => {

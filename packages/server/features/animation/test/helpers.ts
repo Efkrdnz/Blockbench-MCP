@@ -35,9 +35,9 @@ export function player(tracks: Composed['tracks'], loop: Animation['loop'] = 'on
 		return out;
 	};
 }
-export function clipOf(tracks: Composed['tracks'], length: number, loop: Animation['loop']): Animation {
+export function clipOf(tracks: Composed['tracks'], length: number, loop: Animation['loop'], name = 'clip'): Animation {
 	const uuid = 'c1c1c100-0000-0000-0000-000000000000';
-	return { kind: 'animation', ref: makeRef('clip', uuid), uuid, name: 'clip', length, loop, tracks };
+	return { kind: 'animation', ref: makeRef('clip', uuid), uuid, name, length, loop, tracks };
 }
 /** What core.motion would answer. */
 export function motionOf(snapshot: Snapshot, clip: Animation): Motion {

@@ -45,10 +45,56 @@ describe('poses', () => {
 		const head = refOf(model, 'head');
 		const keys = keysOf(make(model, { poses: swing }), head);
 		const blow = keys.findIndex((k) => k.easing === 'easeInQuad');
-		// 10% of the 35 degrees from +15 to -20.
-		expect(keys[blow]).toMatchObject({ t: 9, v: [-23.5, 0, 0] });
+		// 8% of the 35 degrees from +15 to -20.
+		expect(keys[blow]).toMatchObject({ t: 9, v: [-22.8, 0, 0] });
 		expect(keys[blow + 1]).toMatchObject({ t: 11, v: [-20, 0, 0] });
 		expect(keys[keys.length - 1]).toMatchObject({ t: 20, v: [0, 0, 0] });
+	});
+	test('overshoot is modest, can be set for one bone, and gives way to a pose that goes on', () => {
+		const model = creature(), head = refOf(model, 'head'), jaw = refOf(model, 'jaw');
+		const far = (poses: PoseInput[], bone = head) => Math.min(...keysOf(make(model, { poses }), bone).map((k) => k.v[0] as number));
+		const rest: PoseInput = { t: 20, role: 'recover', rest: true, overshoot: 0 };
+		expect(far([{ t: 6, role: 'strike', bones: { head: { rot: [-150, 0, 0] } } }, rest])).toBeCloseTo(-154, 1);
+		expect(far([{ t: 6, role: 'strike', overshoot: 0.1, bones: { head: { rot: [-100, 0, 0] } } }, rest])).toBeCloseTo(-110, 1);
+		const both = [{ t: 6, role: 'strike', bones: { head: { rot: [-20, 0, 0] }, jaw: { rot: [-20, 0, 0], overshoot: 0 } } }, rest] as PoseInput[];
+		expect([far(both), far(both, jaw)]).toEqual([-21.6, -20]);
+		expect(far([{ t: 6, role: 'strike', bones: { head: { rot: [-20, 0, 0] } } }, { t: 9, role: 'follow', bones: { head: { rot: [-22, 0, 0] } } }, rest])).toBe(-22);
+	});
+	test('strike poses in a row are one movement that only gets faster', () => {
+		const model = creature(), body = refOf(model, 'body'), at = (t: number, z: number, more = {}): PoseInput => ({ t, role: 'strike', bones: { body: { pos: [0, 0, z] } }, ...more });
+		const clip = (...poses: PoseInput[]) => make(model, { length: 30, poses: [{ t: 8, role: 'windup', bones: { body: { pos: [0, 0, 3] } } }, ...poses, { t: 30, role: 'recover', rest: true }] });
+		const speeds = (made: Composed) => { const curve = curveOf(keysOf(made, body, 'position')); return Array.from({ length: 8 }, (_, i) => curve(8 + i)[2] - curve(9 + i)[2]); };
+		const lunge = clip(at(12, -6), at(16, -9, { hit: true, overshoot: 0 }));
+		const steps = speeds(lunge);
+		for (const [i, step] of steps.entries()) if (i) expect(step, `tick ${9 + i}`).toBeGreaterThan(steps[i - 1] - 0.35);
+		expect(Math.min(...steps)).toBeGreaterThan(0);
+		expect(curveOf(keysOf(lunge, body, 'position'))(16)[2]).toBe(-9);
+		expect(lunge.snapped).toEqual([expect.objectContaining({ ref: body, asked: 12 })]);
+		// A point that fits an accelerating movement keeps its tick.
+		const fits = clip(at(12, 0.5), at(16, -9, { hit: true, overshoot: 0 }));
+		expect(curveOf(keysOf(fits, body, 'position'))(12)[2]).toBeCloseTo(0.5, 0);
+		expect(fits.snapped).toEqual([]);
+		// Two blows, or a stop in between, are left as they are.
+		for (const made of [clip(at(12, -6, { hit: true }), at(16, -9)), clip(at(12, -6, { hold: 1 }), at(16, -9))]) expect(curveOf(keysOf(made, body, 'position'))(12)[2]).toBe(-6);
+	});
+	test('the blow is carried by the head with the tusks, and it arrives on the tick', () => {
+		const model = creature(), head = refOf(model, 'head');
+		const charge = make(model, { overlap: 1, name: 'attack.charge', poses: [{ t: 6, role: 'windup', bones: { body: { pos: [0, 0, 3] }, head: { rot: [-10, 0, 0] } } }, { t: 12, hit: true, bones: { body: { pos: [0, 0, -9] }, head: { rot: [32, 0, 0] }, jaw: { rot: [-9, 0, 0] } } }, { t: 20, rest: true }] });
+		expect(charge.hit).toEqual({ t: 12, bone: head });
+		expect(ticksOf(charge, head)).toContain(12);
+		expect(ticksOf(charge, refOf(model, 'jaw'))).toContain(13);
+	});
+	test('a loop accepts its first pose again at the end', () => {
+		const model = creature(), head = (x: number) => ({ head: { rot: [x, 0, 0] as Vec3 } });
+		const loop = (...poses: PoseInput[]) => make(model, { loop: 'loop', poses });
+		const plain = loop({ t: 0, bones: head(5) }, { t: 10, bones: head(-5) });
+		const closed = loop({ t: 0, bones: head(5) }, { t: 10, bones: head(-5) }, { t: 20, bones: head(5) });
+		expect(closed.tracks).toEqual(plain.tracks);
+		expect(closed.notes).toEqual([expect.stringMatching(/tick 20 is the one at tick 0/)]);
+		expect(loop({ t: 10, bones: head(-5) }, { t: 20, bones: head(5) }).tracks).toEqual(plain.tracks);
+		expect(loop({ t: 0, rest: true }, { t: 10, bones: head(-5) }, { t: 20, rest: true }).tracks).toHaveLength(1);
+		expect(() => loop({ t: 0, bones: head(5) }, { t: 10, bones: head(-5) }, { t: 20, bones: head(9) })).toThrow(/tick 0 again.*head rot 9, 0, 0 against 5, 0, 0/);
+		expect(() => loop({ t: 0, bones: head(5) }, { t: 20, rest: true })).toThrow(/at rest against 5, 0, 0/);
 	});
 	test('a held pose keeps creeping the way it came', () => {
 		const model = creature();
@@ -75,7 +121,6 @@ describe('poses', () => {
 		const at = (poses: PoseInput[], more = {}) => () => make(model, { poses, ...more });
 		expect(at([{ t: 30, bones: {} }])).toThrow(/ends at 20/);
 		expect(at([{ t: 4 }, { t: 4 }])).toThrow(/Two poses/);
-		expect(at([{ t: 20 }], { loop: 'loop' })).toThrow(/tick 0 again/);
 		expect(at([{ t: 4, bones: { nose: { rot: [1, 0, 0] } } }])).toThrow(/No bone matches/);
 		expect(at([{ t: 4, bones: { head: { rot: [1, 0, 0], ease: 'bouncy' } } }])).toThrow(/no easing/);
 		expect(at([])).toThrow(/Nothing moves/);
@@ -134,6 +179,16 @@ describe('feet', () => {
 			expect(lows.filter((low) => low < 0.3).length).toBeGreaterThan(15);
 			expect(Math.max(...lows)).toBeGreaterThan(0.8);
 		}
+	});
+	test('a foot out of reach comes with numbers, and following any of them helps', () => {
+		const model = fox(), plan = (y: number, z: number, foot: number) => make(model, { length: 24, poses: [{ t: 8, bones: { body: { pos: [0, y, z] } }, feet: { left_back_leg: [0, 0, foot] } }, { t: 24, rest: true }] });
+		const [said] = plan(-1.5, 0, -6.5).warnings;
+		const [, away, lower, move, foot] = /stands ([\d.]+) px away.*lower \S+ by ([\d.]+) px.*pos \[-?[\d.]+, 0, (-?[\d.]+)\].*feet \[-?[\d.]+, 0, (-?[\d.]+)\]/.exec(said)!.map(Number);
+		expect(said).toMatch(/left_back_leg~\w+ reaches 7 px/);
+		expect(away).toBeGreaterThan(8);
+		for (const fixed of [plan(-1.5 - lower, 0, -6.5), plan(-1.5, move, -6.5), plan(-1.5, 0, foot)]) expect(fixed.warnings).toEqual([]);
+		const [, step, down] = /feet \[-?[\d.]+, 0, (-?[\d.]+)\] and lower \S+ by ([\d.]+) px/.exec(plan(0, 0, -7).warnings[0])!.map(Number);
+		expect(plan(-down, 0, step).warnings).toEqual([]);
 	});
 	test('six legs, and knees that point backwards', () => {
 		const names = ['a', 'b', 'c'].flatMap((row, i) => (['left', 'right'] as const).map((side) => ({ row, side, x: side === 'left' ? -3 : 3, z: i * 5 - 5 })));

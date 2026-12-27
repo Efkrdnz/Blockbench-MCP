@@ -286,9 +286,10 @@ export function drawGuides(image: Image, camera: Camera, bounds: Bounds, backgro
 function drawLabel({ image, camera }: View, background: Rgb): void {
 	const color = luminance(background) < 0.5 ? PAPER : INK;
 	const name = camera.name.replace(/_/g, ' ');
-	image.text(6, 6, name, color);
+	const size = textWidth(name) + 12 < image.width ? 2 : 1;
+	image.text(6, 6, name, color, size);
 	const arrow = frontArrow(camera);
-	if (arrow && textWidth(name) + textWidth(arrow) + 24 < image.width) image.text(image.width - textWidth(arrow) - 6, 6, arrow, color);
+	if (arrow && textWidth(name, size) + textWidth(arrow) + 24 < image.width) image.text(image.width - textWidth(arrow) - 6, 6, arrow, color);
 }
 
 /** Puts pictures into rows with thin lines between them. */

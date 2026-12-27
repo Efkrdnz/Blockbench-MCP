@@ -8,7 +8,10 @@
 reacts to those before it:
 
 1. **Poses** become keys: arrival by role, overshoot, settle, holds that creep, arcs. `overlap` and `lag` move bones apart. With a `hit`
-   the tip of the chain lands on that tick and the body arrives earlier.
+   the bone that carries the blow lands on that tick and the body arrives earlier. `strikingChain` in `packages/quality/src/motion.ts` picks that bone:
+   the outermost one that still adds a good part of the swing, never an ear, a tail or a leg unless the clip is named after it.
+   Strike poses in a row become one movement along the poses that only gets faster. A pose that would need the speed earlier is passed later, and the answer says when.
+   Nothing overshoots into a pose that goes on.
 2. **Waves**: breathing (in faster than out), sines, single flicks.
 3. **Walk** (`walk.ts`): the feet are planned first, then the body falls onto them.
 4. **Planted feet** (`feet.ts`): legs are solved so that soles stay on the floor. A tilted foot stands on its edge. Stiff legs slide into the
@@ -17,6 +20,16 @@ reacts to those before it:
 
 `keys.ts` then writes the fewest keys that stay within about a tenth of a pixel. Authored keys that nothing else touched are kept as they are, so that
 a person can go on editing them. Vanilla has no easings, so it gets straight pieces.
+
+## The recipe
+
+What `bb_animate` was given is kept in the project notes (`ext.animation.recipes`, by the clip's uuid, bones as handles), so `update: true` needs only what is different.
+`packages/plugin/features/animation/recipes.ts` stores it together with a fingerprint of every track as Blockbench holds it.
+
+- A track with another fingerprint was changed by hand, by `bb_keys` or by the user. It stays when the new recipe says the same about it as the old one. Otherwise the
+  call is refused with the list, and `edits` says keep or drop. `replace` follows the same rule.
+- Undo does not touch our notes. The last three recipes are kept, and the one that fits the clip best is used.
+- Feet and loose parts are worked out from the recipe, not from tracks that were kept. A big change by hand can leave them behind.
 
 ## What the game does differently from Blockbench
 
@@ -32,10 +45,10 @@ Read in the source of the GeckoLib plugin 4.2.5 and of GeckoLib 4 (branches 1.20
 
 ## Proof
 
-- `test/`: 63 tests without Blockbench.
+- `test/`: 76 tests without Blockbench.
 - `tests/live/animation/export.live.ts`: idle, walk and attack for a fox (GeckoLib) and a brute with knees (vanilla). Exported files are played by two small players that
   follow the games' rules (`players.ts`) and stay within 0.05° and 0.005 px of what Blockbench shows. Pictures of the clips land in `.cache/anim-*.png`.
-- `tests/live/animation/tools.live.ts`: undo and redo of whole clips, user edits, locks, the user's view, tick grid, Molang and sounds.
+- `tests/live/animation/tools.live.ts`: undo and redo of whole clips, recipes, user edits, locks, the user's view, tick grid, Molang and sounds.
 
 ## Not verified
 

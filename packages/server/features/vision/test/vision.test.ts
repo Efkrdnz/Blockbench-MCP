@@ -1,14 +1,17 @@
+import { readFileSync, rmSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 import type { FaceName, Snapshot, Vec3 } from '@bbmcp/contract';
 import { bone, cube, fixture, model } from '@bbmcp/contract/fixtures';
 import { fakeRunner, reply } from '@bbmcp/server/testing';
 import { describe, expect, test } from 'vitest';
 import { direction, fit, frontArrow, project, VIEWS, type ViewName } from '../camera.ts';
-import { columnsFor } from '../filmstrip.ts';
+import { arrange } from '../filmstrip.ts';
+import { encodeGif } from '../gif.ts';
 import { encodePng, hex, Image } from '../image.ts';
 import vision from '../index.ts';
 import { lanes, tellingFrames } from '../motion.ts';
-import { buildScene, scenePoints, type Scene } from '../scene.ts';
+import { buildScene, scenePoints, shadeOf, type Scene } from '../scene.ts';
+import { captionOf } from '../studio.ts';
 import { ALARM, drawView, INK, type Show, type View } from '../view.ts';
 
 /** Reads our own PNGs back. */
@@ -102,7 +105,139 @@ function countOf(image: Image, color: readonly number[]): number {
 	return count;
 }
 
+/** A GIF decoder of its own, written after the specification, so that the encoder is not measured by itself. */
+function readGif(bytes: Uint8Array): { width: number; height: number; loops: boolean; frames: { image: Image; delay: number }[] } {
+	const short = (i: number) => bytes[i] | (bytes[i + 1] << 8);
+	expect(Buffer.from(bytes.subarray(0, 6)).toString()).toBe('GIF89a');
+	const width = short(6), height = short(8), colors = 2 << (bytes[10] & 7);
+	const color = (i: number) => [...bytes.subarray(13 + i * 3, 16 + i * 3)] as [number, number, number];
+	const frames: { image: Image; delay: number }[] = [];
+	const canvas = new Image(width, height);
+	let at = 13 + colors * 3, delay = 0, hole = -1, loops = false;
+	const blocks = () => {
+		const out: number[] = [];
+		for (; bytes[at]; at += bytes[at] + 1) out.push(...bytes.subarray(at + 1, at + 1 + bytes[at]));
+		at++;
+		return out;
+	};
+	while (bytes[at] !== 0x3b) {
+		if (bytes[at] === 0x21) {
+			const kind = bytes[at + 1];
+			at += 2;
+			if (kind === 0xf9) [delay, hole] = [short(at + 2), bytes[at + 1] & 1 ? bytes[at + 4] : -1];
+			else loops = Buffer.from(bytes.subarray(at + 1, at + 12)).toString() === 'NETSCAPE2.0';
+			blocks();
+			continue;
+		}
+		expect(bytes[at]).toBe(0x2c);
+		const [x, y, w, h] = [1, 3, 5, 7].map((i) => short(at + i)), bits = bytes[at + 10];
+		at += 11;
+		const data = blocks(), pixels: number[] = [], clear = 1 << bits;
+		let table: number[][] = [], size = bits + 1, buffer = 0, filled = 0, last: number[] | null = null;
+		const reset = () => ((table = Array.from({ length: clear + 2 }, (_, i) => [i])), (size = bits + 1), (last = null));
+		reset();
+		for (const byte of data) {
+			buffer |= byte << filled;
+			filled += 8;
+			let done = false;
+			while (filled >= size) {
+				const code = buffer & ((1 << size) - 1);
+				buffer >>>= size;
+				filled -= size;
+				if (code === clear) {
+					reset();
+					continue;
+				}
+				if (code === clear + 1) {
+					done = true;
+					break;
+				}
+				const run: number[] = table[code] ?? [...last!, last![0]];
+				pixels.push(...run);
+				if (last && table.length < 4096) table.push([...last, run[0]]);
+				if (table.length === 1 << size && size < 12) size++;
+				last = run;
+			}
+			if (done) break;
+		}
+		expect(pixels).toHaveLength(w * h);
+		pixels.forEach((p, i) => p !== hole && canvas.set(x + (i % w), y + Math.floor(i / w), color(p)));
+		const image = new Image(width, height);
+		image.blit(canvas, 0, 0);
+		frames.push({ image, delay });
+	}
+	return { width, height, loops, frames };
+}
+
+describe('GIF', () => {
+	test('few colours come back exactly, still pictures included', () => {
+		const pictures = [0, 1, 2, 2, 3].map((k) => {
+			const image = new Image(37, 23, hex('#cfd5dd'));
+			image.rect(3 + 5 * k, 4, 9, 9, hex('#4c7a3e'));
+			image.set(5 + 5 * k, 6, hex('#ff2010'));
+			return image;
+		});
+		const gif = readGif(encodeGif(pictures, [5, 5, 10, 5, 60]));
+		expect([gif.width, gif.height, gif.loops]).toEqual([37, 23, true]);
+		expect(gif.frames.map((f) => f.delay)).toEqual([5, 5, 10, 5, 60]);
+		gif.frames.forEach((frame, i) => expect(frame.image).toEqual(pictures[i]));
+	});
+	test('thousands of colours and a full table: every pixel stays close', () => {
+		const noise = (seed: number) => {
+			const image = new Image(200, 150);
+			let v = seed;
+			for (let i = 0; i < image.data.length; i++) image.data[i] = 60 + (((v = (v * 1103515245 + 12345) >>> 0) >>> 16) % 100);
+			return image;
+		};
+		const pictures = [noise(1), noise(2)];
+		const { frames } = readGif(encodeGif(pictures, [5, 5]));
+		frames.forEach(({ image }, f) => {
+			let off = 0;
+			image.data.forEach((v, i) => (off += Math.abs(v - pictures[f].data[i])));
+			expect(off / image.data.length).toBeLessThan(9);
+		});
+	});
+});
+
+test('sides are as bright as Minecraft makes them', () => {
+	expect(([[0, 1, 0], [0, 0, -1], [0, 0, 1], [1, 0, 0], [-1, 0, 0], [0, -1, 0]] as Vec3[]).map(shadeOf)).toEqual([1, 0.8, 0.8, 0.6, 0.6, 0.5]);
+});
+test('a free angle is written so that one can read it', () => {
+	expect([captionOf(25, 30), captionOf(-40, 15), captionOf(180, 40), captionOf(215, -5), captionOf(0, 0), captionOf(70, 0)]).toEqual([
+		'front +25\u00b0 to left, 30\u00b0 above', 'front +40\u00b0 to right, 15\u00b0 above', 'back, 40\u00b0 above', 'back +35\u00b0 to right, 5\u00b0 below', 'front', 'left +20\u00b0 to front',
+	]);
+});
+
 describe('bb_look', () => {
+	test('light is explained once, true colours never need it', async () => {
+		const { run } = fakeRunner(vision, fixture('creature'));
+		expect((await run('bb_look', { show: 'unlit' })).text).not.toMatch(/Light as in the game/);
+		expect((await run('bb_look', {})).text).toMatch(/left and right 60%.*"unlit" has the true colours/);
+		expect((await run('bb_look', {})).text).not.toMatch(/Light as in the game/);
+	});
+	test('a size is honoured, or it says why not', async () => {
+		const { run } = fakeRunner(vision, fixture('creature'));
+		const wide = async (args: Record<string, unknown>) => { const { images, text } = await run('bb_look', args); return { width: images![0].width!, height: images![0].height!, bytes: images![0].data.length, text: text! }; };
+		const usual = await wide({ views: ['left', 'front_left'] }), large = await wide({ views: ['left', 'front_left'], size: 700 });
+		const scale = (text: string) => Number(/1 model px = ([\d.]+)/.exec(text)![1]);
+		expect(scale(large.text) / scale(usual.text)).toBeGreaterThan(1.2);
+		expect(large.text).not.toMatch(/instead of/);
+		const single = await wide({ views: ['35/20'], size: 1920 });
+		expect(single.width).toBe(1920);
+		expect(single.bytes).toBeLessThan(1_000_000);
+		expect((await wide({ size: 1500 })).text).toMatch(/px wide instead of 1500/);
+	});
+	test('game: views turn the model, and what does nothing is named', async () => {
+		const { run } = fakeRunner(vision, fixture('creature'));
+		const one = await run('bb_look', { show: 'game', views: ['front_left'] }), same = await run('bb_look', { show: 'game' });
+		expect(one.images![0].data).toEqual(same.images![0].data);
+		const two = await run('bb_look', { show: 'game', views: ['front_left', 'back_left', 'top'], size: 500, focus: ['head'] });
+		expect(two.images![0].height).toBeGreaterThan(one.images![0].height! / 2);
+		expect(two.images![0].data).not.toEqual(one.images![0].data);
+		expect(two.text).toMatch(/One row each: front_left, back_left\./);
+		expect(two.text).toMatch(/Not shown: top/);
+		expect(two.text).toMatch(/focus, size do nothing/);
+	});
 	test('records what was shown, for the stage gates', async () => {
 		const { run, runner } = fakeRunner(vision, fixture('creature'));
 		await run('bb_look', {});
@@ -225,8 +360,44 @@ describe('bb_filmstrip', () => {
 		still.motion = [{ ...motion, frames: [{ t: 0, bones: {} }] }];
 		expect((await fakeRunner(vision, still).run('bb_filmstrip')).text).toContain('Nothing moves');
 	});
-	test('no half-empty rows when it can be helped', () => {
-		expect([3, 4, 6, 8, 9, 10].map((n) => columnsFor(n, 4))).toEqual([3, 4, 3, 4, 3, 4]);
+	test('any number of poses, one view or two, makes a picture that is not scaled down', async () => {
+		const boar = [{ x: -20, y: -24, width: 44, height: 25 }, { x: -22, y: -26, width: 40, height: 33 }];
+		for (const extents of [boar, boar.slice(0, 1)]) {
+			for (const count of [3, 5, 8, 11, 15, 25]) {
+				const plan = arrange(extents, count, 282);
+				expect(plan.width).toBeLessThanOrEqual(1568);
+				expect(plan.height).toBeLessThanOrEqual(1176);
+				if (count > 4) expect(plan.width / plan.height, `${extents.length} views, ${count} poses`).toBeGreaterThan(1.1);
+				if (count > 4) expect(plan.width / plan.height, `${extents.length} views, ${count} poses`).toBeLessThan(2.1);
+				expect(plan.columns * Math.ceil(count / plan.columns)).toBeGreaterThanOrEqual(count);
+			}
+		}
+		// 14 poses from two sides used to be a column of 642 x 2980.
+		expect(arrange(boar, 15, 282).cells[0].width).toBeGreaterThan(210);
+		const asked = arrange(boar, 4, 282, 300);
+		expect([Math.round(asked.cells[0].width), asked.smaller]).toEqual([300, false]);
+		expect(arrange(boar, 24, 282, 800).smaller).toBe(true);
+		const { images } = await fakeRunner(vision, fixture('creature')).run('bb_filmstrip', { animation: clip.ref, count: 14 });
+		expect(images![0].width! / images![0].height!).toBeGreaterThan(1.2);
+	});
+	test('saves a GIF inside the project folder and never over another file', async () => {
+		const { run } = fakeRunner(vision, fixture('creature'));
+		const path = `.cache/test-${process.pid}.gif`;
+		try {
+			const answer = await run('bb_filmstrip', { animation: clip.ref, ticks: [0, 8], gif: { path, size: 200 } });
+			expect(answer.text).toMatch(/Saved a GIF of 19 pictures at 20 per second, 200 x \d+/);
+			const { frames, width } = readGif(readFileSync(path));
+			expect(width).toBe(200);
+			expect(frames.map(({ delay }) => delay)).toEqual([...Array(18).fill(5), 60]);
+			expect(frames[8].image.data).not.toEqual(frames[0].image.data);
+			expect((await run('bb_filmstrip', { animation: clip.ref, gif: { path } })).error).toMatchObject({ code: 'BAD_INPUT' });
+			expect((await run('bb_filmstrip', { animation: clip.ref, gif: { path: '../../x.gif' } })).error).toMatchObject({ code: 'BAD_INPUT' });
+			expect((await run('bb_filmstrip', { animation: clip.ref, gif: { path: 'x.png' } })).error).toMatchObject({ code: 'BAD_INPUT' });
+			const idle = await run('bb_filmstrip', { animation: 'animation.creature.idle', gif: { path, overwrite: true, view: 'left', size: 160 } });
+			expect(idle.text).toMatch(/GIF of 40 pictures/);
+		} finally {
+			rmSync(path, { force: true });
+		}
 	});
 });
 

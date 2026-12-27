@@ -1,24 +1,33 @@
 import { resolveRef, ToolError, type Vec3 } from '@bbmcp/contract';
-import { defineTool, z, type ToolOutput } from '../../core/api.ts';
-import { project, type Camera } from './camera.ts';
+import { defineTool, z, type ToolContext, type ToolOutput } from '../../core/api.ts';
+import { project, type Camera, type Direction } from './camera.ts';
+import { encodeGif } from './gif.ts';
 import { fitText, hex, Image, luminance, mix, textWidth, type Rgb } from './image.ts';
 import { list } from './look.ts';
 import { gap, lanes, lowest, tellingFrames, type Lane } from './motion.ts';
-import { buildScene, scenePoints } from './scene.ts';
-import { boundsOrThrow, current, frameSheet, num, parseViews, partsOf, png, remember, VIEW_HELP } from './studio.ts';
-import { backdrop, drawView, INK, mark, PAPER, sheet, type View } from './view.ts';
+import { buildScene, scenePoints, type Bounds, type Scene } from './scene.ts';
+import { boundsOrThrow, current, num, parseViews, partsOf, png, remember, VIEW_HELP } from './studio.ts';
+import { backdrop, drawView, INK, mark, PAPER, type Show, type View } from './view.ts';
 
 const GHOSTLY = hex('#2f80ff');
-const MOST_LANES = 10;
+const MOST_LANES = 8;
+/** What a client takes in without scaling it down, at 4:3. */
+const WIDEST = 1568, TALLEST = 1176;
+/** Between two moments, and between two views of one moment. */
+const GAP = 8, SEAM = 2;
+const MARGIN = 10;
+/** Pictures in a GIF. */
+const MOST_FRAMES = 400;
 
 export const filmstrip = defineTool({
 	name: 'bb_filmstrip',
 	title: 'Look at an animation',
 	description:
 		'Shows an animation as a row of poses from a camera that does not move, computed by Blockbench itself (easing, splines, Molang). The blue outline is the pose shown before. '
-		+ 'The arcs picture draws the path of the far end of the busiest bones, one dot per tick: dots close together are slow, far apart fast. '
+		+ 'With two views each moment is a block of both. The arcs picture draws the path of the far end of the busiest bones, one dot per tick: dots close together are slow, far apart fast. '
 		+ 'The timing chart has one lane per moving bone: bar height = speed of that bone\'s own movement, diamonds = keys. '
-		+ 'Look for: a wind-up before the action, one clearly fastest part, a settle at the end, bones that do not all start and stop together, feet that stay on the ground line.',
+		+ 'Look for: a wind-up before the action, one clearly fastest part, a settle at the end, bones that do not all start and stop together, feet that stay on the ground line. '
+		+ 'A person cannot see movement in a strip: pass gif to save the clip as a moving picture they can open, and tell them where it is.',
 	scope: 'project',
 	effect: 'read',
 	input: {
@@ -29,7 +38,16 @@ export const filmstrip = defineTool({
 		range: z.array(z.number().min(0)).length(2).optional().describe('Only this part of the animation: first and last tick'),
 		show: z.enum(['textured', 'clay', 'silhouette']).default('textured').describe('silhouette shows best whether each pose reads'),
 		focus: z.array(z.string()).min(1).optional().describe('Zoom in on these bones or cubes'),
-		size: z.number().int().min(96).max(480).optional().describe('Width of one pose. Default 260'),
+		size: z.number().int().min(96).max(800).optional().describe('Width of one pose. Default: as large as a picture of 1568 x 1176 allows, so fewer ticks or one view make them larger'),
+		gif: z
+			.object({
+				path: z.string().regex(/\.gif$/i, 'must end in .gif').describe('Where to save it inside the project folder, e.g. previews/bite.gif'),
+				view: z.string().default('front_left').describe('Any view except user'),
+				size: z.number().int().min(120).max(960).default(480).describe('Width in pixels'),
+				overwrite: z.boolean().default(false).describe('Replace a file that is already there'),
+			})
+			.optional()
+			.describe('Also save the clip, or the range, as an animated GIF at the speed of the game: 20 pictures per second, repeating. show and focus apply to it too'),
 	},
 	async run(input, ctx): Promise<ToolOutput> {
 		const { snapshot: rest } = await current(ctx);
@@ -56,71 +74,149 @@ export const filmstrip = defineTool({
 		const bounds = boundsOrThrow(...scenes);
 		const names = input.views ?? ['left', 'front_left'];
 		if (names.includes('user')) throw new ToolError('BAD_INPUT', 'The user\'s own view cannot be used for a filmstrip.', 'Pick a named view or "yaw/pitch".');
+		if (input.gif?.view === 'user') throw new ToolError('BAD_INPUT', 'The user\'s own view cannot be used for a GIF.', 'Pick a named view or "yaw/pitch".');
 		const directions = parseViews(names).map((request) => request.direction(bounds));
-		const cell = input.size ?? 260;
 		let points: Iterable<Vec3> = scenePoints(...scenes);
 		if (input.focus) {
 			const parts = partsOf(snapshot, input.focus);
 			points = scenes.flatMap((scene) => scene.faces.filter((face) => parts.some(({ covers }) => covers(scene.parts[face.part]))).flatMap((face) => face.points));
 		}
 		const framed = [...points];
-		const { cameras, heights } = frameSheet(directions, () => framed, cell, 1);
+		const extents = directions.map((d) => extentOf(d, framed));
+		const busy = [...all].sort((a, b) => b.travel - a.travel).slice(0, MOST_LANES);
+		const shown = all.filter((lane) => busy.includes(lane));
+		const moves = shown.length > 0 && times.length > 1;
+		const chartHeight = moves ? CHART.top + CHART.lane * shown.length + CHART.bottom : 0;
+		const plan = arrange(extents, picked.length + (moves ? 1 : 0), chartHeight && chartHeight + GAP, input.size);
+		const { cells, scale, columns, beside } = plan;
+		const cameras = directions.map((d, v) => cameraFor(d, extents[v], scale));
 		const background = backdrop(scenes[0], input.show);
 		const ink = luminance(background) < 0.5 ? PAPER : INK;
 
 		const draw = (index: number, v: number, fade?: number) =>
-			drawView(scenes[index], cameras[v], { show: input.show, width: cell, height: heights[v], background, guides: bounds, label: false, samples: 2, clashes: false, fade });
-		const columns = columnsFor(picked.length, Math.max(1, Math.floor(1100 / cell)));
-		const rows: Image[][] = [];
+			drawView(scenes[index], cameras[v], { show: input.show, width: cells[v].width, height: cells[v].height, background, guides: bounds, label: false, samples: 2, clashes: false, fade });
 		const isKey = new Set(keys.map(nearest));
-		for (let start = 0; start < picked.length; start += columns) {
-			const chunk = picked.slice(start, start + columns);
-			directions.forEach((_direction, v) => {
-				rows.push(chunk.map((index, k) => {
-					const view = draw(index, v);
-					const before = picked[start + k - 1];
-					if (before !== undefined) ghostOutline(view, draw(before, v));
-					if (v === 0) view.image.text(6, 6, `t${num(times[index])}${isKey.has(index) ? ' \u25c6' : ''}`, ink);
-					if (k === 0) view.image.text(6, view.image.height - 18, names[v].replace(/_/g, ' '), mix(ink, background, 0.35), 1);
-					return view.image;
-				}));
-			});
-		}
-
-		const busy = [...all].sort((a, b) => b.travel - a.travel).slice(0, MOST_LANES);
-		const shown = all.filter((lane) => busy.includes(lane));
 		const color = new Map(shown.map((lane, i) => [lane.ref, mark(i)]));
-		if (all.length && times.length > 1) {
-			const width = columns * cell + 2 * (columns - 1);
-			const arcs = arcsView(draw(0, 0, 0.55), cameras[0], shown.filter((lane) => busy.indexOf(lane) < 5), color, isKey, ink);
-			// Under a narrow strip the chart needs a row of its own.
-			const beside = width - cell - 2 >= 420;
-			const chart = timing(shown, times, picked, color, beside ? width - cell - 2 : Math.max(width, 420), beside ? arcs.height : 0);
-			rows.push(...(beside ? [[arcs, chart]] : [[arcs], [chart]]));
-		}
+		const blocks = picked.map((index, k) => directions.map((_direction, v) => {
+			const view = draw(index, v);
+			if (k) ghostOutline(view, draw(picked[k - 1], v));
+			if (v === 0) view.image.text(6, 6, `t${num(times[index])}${isKey.has(index) ? ' \u25c6' : ''}`, ink);
+			if (k === 0) view.image.text(6, view.image.height - 14, names[v].replace(/_/g, ' '), mix(ink, background, 0.35), 1);
+			return view.image;
+		}));
+		if (moves) blocks.push(directions.map((_direction, v) => arcsView(draw(0, v, 0.55), cameras[v], shown.filter((lane) => busy.indexOf(lane) < 5), color, isKey, v ? '' : 'arcs', ink)));
+		const picture = new Image(plan.width, plan.height, hex('#8b929c'));
+		blocks.forEach((block, i) => {
+			let x = (i % columns) * (plan.block.width + GAP), y = Math.floor(i / columns) * (plan.block.height + GAP);
+			for (const cell of block) {
+				picture.rect(x, y, beside ? cell.width : plan.block.width, beside ? plan.block.height : cell.height, background);
+				picture.blit(cell, x, y);
+				if (beside) x += cell.width + SEAM;
+				else y += cell.height + SEAM;
+			}
+		});
+		if (moves) picture.blit(timing(shown, times, picked, color, plan.width), 0, plan.height - chartHeight);
 
 		const low = lowest(snapshot, motion.frames);
 		const [deep, high] = [Math.min(...low), Math.max(...low)];
 		const text = [
 			`${clip.ref}: ${num(clip.length)} ticks (${num(clip.length / 20)} s), ${clip.loop}. ${all.length ? `${all.length} of ${snapshot.bones.length} bones move by themselves.` : 'Nothing moves.'}`,
 			`Poses at ticks ${picked.map((i) => `${num(times[i])}${isKey.has(i) ? '*' : ''}`).join(', ')} (* = has keys).`,
-			...shown.map((lane) => `  ${lane.ref}: fastest ${num(lane.peak)} px/tick at ${num(lane.peakAt)}, ${num(lane.travel)} px in all, keys ${lane.keys.length ? list(lane.keys.map(num), 12) : 'none'}`),
+			...busy.slice(0, 5).map((lane) => `  ${lane.ref}: fastest ${num(lane.peak)} px/tick at ${num(lane.peakAt)}, ${num(lane.travel)} px in all`),
 		];
-		if (all.length > shown.length) text.push(`  ${all.length - shown.length} calmer bones left out.`);
+		if (all.length > shown.length) text.push(`  The chart shows the ${shown.length} busiest bones.`);
+		if (input.size && plan.smaller) text.push(`Poses were drawn ${Math.max(...cells.map(({ width }) => width))} px wide so that the sheet fits. Fewer ticks or one view make them larger.`);
 		text.push(high - deep < 0.05 ? `Lowest point stays at y ${num(deep)}.` : `Lowest point: y ${num(deep)} at tick ${num(times[low.indexOf(deep)])}, up to y ${num(high)} at tick ${num(times[low.indexOf(high)])}.`);
 		if (loop && times.length > 2) text.push(`Last frame against first: ${num(gap(snapshot, motion.frames[0], motion.frames.at(-1)!))} px apart at most.`);
+		if (input.gif) text.push(await saveGif(ctx, input.gif, scenes, times, framed, { bounds, background, show: input.show, loop }));
 		remember(ctx, { snapshot }, 'filmstrip', [clip.ref, ...names]);
-		return { text: text.join('\n'), images: [png(sheet(rows), `${clip.name}: ${names.join(' and ')}`)] };
+		return { text: text.join('\n'), images: [png(picture, `${clip.name}: ${names.join(' and ')}`)] };
 	},
 });
 
-/** As many side by side as fit, but rather fewer than a half-empty last row. */
-export function columnsFor(count: number, most: number): number {
-	if (count <= most) return count;
-	const left = (columns: number) => Math.ceil(count / columns) * columns - count;
-	let best = most;
-	for (let columns = most - 1; columns >= Math.max(2, Math.floor(most * 0.75)); columns--) if (left(columns) < left(best)) best = columns;
-	return best;
+interface Extent {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+/** What a view covers at one picture pixel per model pixel. */
+function extentOf(d: Direction, points: readonly Vec3[]): Extent {
+	const flat = points.map((point) => project({ ...d, scale: 1, cx: 0, cy: 0 }, point));
+	const [x, y, right, low] = flat.reduce(([x1, y1, x2, y2], [px, py]) => [Math.min(x1, px), Math.min(y1, py), Math.max(x2, px), Math.max(y2, py)], [Infinity, Infinity, -Infinity, -Infinity]);
+	return { x, y, width: right - x, height: low - y };
+}
+const cellOf = ({ width, height }: Extent, scale: number) => ({ width: Math.max(72, Math.ceil(width * scale) + 2 * MARGIN), height: Math.max(48, Math.ceil(height * scale) + 2 * MARGIN) });
+function cameraFor(d: Direction, extent: Extent, scale: number): Camera {
+	const cell = cellOf(extent, scale);
+	return { ...d, scale, cx: Math.round((cell.width - extent.width * scale) / 2 - extent.x * scale), cy: Math.round((cell.height - extent.height * scale) / 2 - extent.y * scale) };
+}
+
+export interface Arrangement {
+	scale: number;
+	columns: number;
+	/** The views of one moment stand side by side instead of one above the other. */
+	beside: boolean;
+	cells: { width: number; height: number }[];
+	block: { width: number; height: number };
+	width: number;
+	height: number;
+	/** `size` did not fit. */
+	smaller: boolean;
+}
+/**
+ * The largest scale at which all moments fit into a picture between 4:3 and 16:9. A tall column of small poses is what a client scales down until
+ * nothing is left to see. `extra` is the height of the chart below.
+ */
+export function arrange(extents: Extent[], count: number, extra: number, size?: number): Arrangement {
+	const widest = Math.max(...extents.map(({ width }) => width), 1e-3), highest = Math.max(...extents.map(({ height }) => height), 1e-3);
+	const top = size ? (size - 2 * MARGIN) / widest : Math.min(40, 560 / widest, 560 / highest);
+	// Whoever asks for a size gets it as long as the picture stays whole for the client.
+	const tallest = size ? WIDEST : TALLEST;
+	for (let scale = top; ; scale *= 0.98) {
+		const cells = extents.map((extent) => cellOf(extent, scale));
+		let best: (Arrangement & { cost: number }) | undefined;
+		for (const beside of cells.length > 1 ? [false, true] : [false]) {
+			const [across, down] = [cells.map((c) => c.width), cells.map((c) => c.height)], seams = SEAM * (cells.length - 1);
+			const sum = (list: number[]) => list.reduce((a, b) => a + b, seams);
+			const block = beside ? { width: sum(across), height: Math.max(...down) } : { width: Math.max(...across), height: sum(down) };
+			for (let columns = 1; columns <= count; columns++) {
+				const rows = Math.ceil(count / columns);
+				const width = columns * (block.width + GAP) - GAP, height = rows * (block.height + GAP) - GAP + extra;
+				if (width > WIDEST || (height > tallest && scale > top / 50)) continue;
+				// Empty places cost as much as a shape that has to be scaled down.
+				const shape = width / height, cost = Math.abs(Math.log(shape / 1.5)) + (rows * columns - count) / count;
+				if (!best || cost < best.cost) best = { scale, columns, beside, cells, block, width: Math.max(width, extra ? 620 : 0), height, smaller: scale < top * 0.999, cost };
+			}
+		}
+		if (best) return best;
+	}
+}
+
+interface GifWish {
+	path: string;
+	view: string;
+	size: number;
+	overwrite: boolean;
+}
+async function saveGif(ctx: ToolContext, wish: GifWish, scenes: Scene[], times: number[], points: readonly Vec3[], look: { bounds: Bounds; background: Rgb; show: Show; loop: boolean }): Promise<string> {
+	if (scenes.length > MOST_FRAMES) throw new ToolError('BAD_INPUT', `${scenes.length} pictures are too many for one GIF.`, `Pass a range of at most ${MOST_FRAMES} ticks.`);
+	// Better to hear it before the work than after.
+	if (!wish.overwrite && (await ctx.files.exists(wish.path))) throw new ToolError('BAD_INPUT', `${wish.path} already exists.`, 'Pick another name, or pass overwrite: true in gif.');
+	const [d] = parseViews([wish.view]).map((request) => request.direction(look.bounds));
+	const extent = extentOf(d, points), scale = Math.min((wish.size - 2 * MARGIN) / extent.width, (wish.size - 2 * MARGIN) / extent.height);
+	const cell = { ...cellOf(extent, scale), width: wish.size };
+	const camera = cameraFor(d, extent, scale);
+	camera.cx += Math.round((wish.size - cellOf(extent, scale).width) / 2);
+	// The last picture of a loop is the first one again. A clip that ends stays for a moment, so that one sees where.
+	const last = look.loop && scenes.length > 2 ? scenes.length - 1 : scenes.length;
+	const frames = scenes.slice(0, last).map((scene) => drawView(scene, camera, { show: look.show, ...cell, background: look.background, guides: look.bounds, label: false, samples: 2, clashes: false }).image);
+	const at = (t: number) => Math.round((t - times[0]) * 5);
+	const delays = frames.map((_frame, i) => (i + 1 < times.length ? Math.max(2, at(times[i + 1]) - at(times[i])) : 5));
+	if (!look.loop) delays[delays.length - 1] = 60;
+	const data = encodeGif(frames, delays);
+	const path = await ctx.files.write(wish.path, data, { overwrite: wish.overwrite });
+	return `Saved a GIF of ${frames.length} pictures at 20 per second, ${cell.width} x ${cell.height}, ${Math.ceil(data.length / 1024)} kB: ${path}. Any browser plays it. Tell the user.`;
 }
 
 /** Outline of the pose shown before, where the current one does not cover it. */
@@ -137,7 +233,7 @@ function ghostOutline(view: View, before: View): void {
 	}
 }
 
-function arcsView(view: View, camera: Camera, shown: Lane[], colors: Map<string, Rgb>, keys: Set<number>, ink: Rgb): Image {
+function arcsView(view: View, camera: Camera, shown: Lane[], colors: Map<string, Rgb>, keys: Set<number>, title: string, ink: Rgb): Image {
 	const { image } = view;
 	for (const lane of shown) {
 		const color = colors.get(lane.ref)!;
@@ -148,29 +244,31 @@ function arcsView(view: View, camera: Camera, shown: Lane[], colors: Map<string,
 			image.disc(x, y, keys.has(i) ? 3 : 2, color);
 		});
 	}
-	image.text(6, 6, 'arcs', ink);
+	image.text(6, 6, title, ink);
 	return image;
 }
 
+const CHART = { top: 34, lane: 30, bottom: 6 };
 /** Speed per tick and bone. The same bars in every lane at the same time look mechanical, and here one sees it. */
-function timing(shown: Lane[], times: number[], picked: number[], colors: Map<string, Rgb>, width: number, atLeast: number): Image {
-	const top = 26, label = 132, end = 12;
-	const tall = Math.max(24, Math.min(44, Math.floor((atLeast - top - 6) / shown.length)));
-	const image = new Image(width, Math.max(atLeast, top + tall * shown.length + 6), PAPER);
+function timing(shown: Lane[], times: number[], picked: number[], colors: Map<string, Rgb>, width: number): Image {
+	const { top, lane: tall } = CHART;
+	// Large letters where there is room for them.
+	const size = width >= 1000 ? 2 : 1, label = size === 2 ? 220 : 132, end = 16;
+	const image = new Image(width, top + tall * shown.length + CHART.bottom, PAPER);
 	const soft = mix(PAPER, INK, 0.18), text = mix(PAPER, INK, 0.75);
 	const [from, to] = [times[0], times.at(-1)!];
 	const x = (t: number) => label + ((t - from) / (to - from)) * (width - label - end);
-	const step = [1, 2, 5, 10, 20, 50, 100].find((s) => (x(from + s) - x(from)) >= 34) ?? 200;
-	for (const i of picked) image.rect(x(times[i]) - 1, top - 4, 3, tall * shown.length + 6, soft);
+	const step = [1, 2, 5, 10, 20, 50, 100].find((s) => (x(from + s) - x(from)) >= 24 * size) ?? 200;
+	for (const i of picked) image.rect(x(times[i]) - 1, top - 6, 3, tall * shown.length + 8, soft);
 	for (let t = Math.ceil(from / step) * step; t <= to; t += step) {
-		image.rect(x(t), top - 6, 1, 6, text);
+		image.rect(x(t), top - 8, 1, 6, text);
 		const word = String(t);
-		image.text(Math.min(x(t) - textWidth(word, 1) / 2, width - textWidth(word, 1) - 1), 6, word, text, 1);
+		image.text(Math.min(x(t) - textWidth(word, size) / 2, width - textWidth(word, size) - 1), 8, word, text, size);
 	}
-	image.text(6, 5, 'ticks', text, 1);
+	image.text(6, 8, 'ticks', text, size);
 	shown.forEach((lane, row) => {
 		const color = colors.get(lane.ref)!;
-		const base = top + tall * (row + 1) - 8;
+		const base = top + tall * (row + 1) - 9;
 		image.rect(label, base, width - label - end, 1, soft);
 		lane.speed.forEach((speed, i) => {
 			const h = Math.round((speed / lane.peak) * (tall - 11));
@@ -181,8 +279,8 @@ function timing(shown: Lane[], times: number[], picked: number[], colors: Map<st
 			if (key < from || key > to) continue;
 			for (let k = 0; k < 4; k++) image.rect(x(key) - k, base + 1 + k, 2 * k + 1, 1, INK), image.rect(x(key) - k, base + 7 - k, 2 * k + 1, 1, INK);
 		}
-		image.text(6, base - 13, fitText(lane.name, label - 10, 1), color, 1);
-		image.text(6, base - 4, `max ${num(lane.peak)} px/t`, text, 1);
+		image.text(6, base - 5 - 7 * size, fitText(lane.name, label - 10, size), color, size);
+		image.text(6, base - 1, `max ${num(lane.peak)} px/t`, text, 1);
 	});
 	return image;
 }
