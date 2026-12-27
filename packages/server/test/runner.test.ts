@@ -119,3 +119,21 @@ test('long answers are cut, and say so', () => {
 	expect(text).toContain('characters left out');
 	expect(text.length).toBeLessThan(9000);
 });
+
+test('long values are cut by size too, and many keys become one line per track', () => {
+	const wide: Diff = { added: [], removed: [], changed: Array.from({ length: 20 }, (_, i) => ({ ref: `c~${i}`, uuid: `${i}`, kind: 'cube' as const, fields: Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((key) => [key, ['x'.repeat(80), 'y'.repeat(80)]])) as never })) };
+	const text = renderEnvelope({ ok: true, changed: wide });
+	expect(text.length).toBeLessThan(4600);
+	expect(text).toMatch(/… 1\d more lines left out/);
+	const key = { v: [0, 0, 0], interp: 'linear' };
+	const fields = { length: [20, 24], 'head~aaaaaa.rotation@0': [null, key], 'head~aaaaaa.rotation@5': [null, key], 'head~aaaaaa.rotation@9': [key, null], 'leg.l~bbbbbb.position@5': [key, key], 'leg.l~bbbbbb.position@6': [key, key] } as never;
+	const clip = renderEnvelope({ ok: true, changed: { added: [], removed: [], changed: [{ ref: 'walk~cccccc', uuid: 'c', kind: 'animation', fields }] } });
+	expect(clip).toContain('~ animation walk~cccccc: length 20 → 24; head~aaaaaa rotation: 2 keys added, 1 key removed; leg.l~bbbbbb position: 2 keys changed');
+});
+
+test('what the user does while the checks run is in the same answer', async () => {
+	const work = probe(async (_input, ctx) => (await ctx.call('x.go'), {}));
+	const late: ServerFeature = { id: 'late', tools: [], after: async (_call, ctx) => void (await ctx.call('x.look')) };
+	const envelope = await fakeRunner([work, late], fixture('creature'), { 'x.go': () => reply(1, { sync: { rev: 5, mine: moved } }), 'x.look': () => reply(1, { sync: { rev: 6, user: moved } }) }).run('bb_probe');
+	expect(envelope).toMatchObject({ rev: 6, changed: moved, userEdits: moved });
+});

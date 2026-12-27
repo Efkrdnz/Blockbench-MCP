@@ -185,7 +185,7 @@ function withUv(cube: Cube, change: CubeUv): Cube {
 	const faces = structuredClone(cube.faces);
 	const offset = change.offset ?? cube.uvOffset, mirrorUv = change.mirror ?? cube.mirrorUv;
 	if (cube.boxUv) {
-		const box = boxUvFaces(cube.to.map((v, i) => v - cube.from[i]) as Vec3, offset, mirrorUv);
+		const box = boxUvFaces(cube.to.map((v, i) => v - cube.from[i]) as Vec3, offset, mirrorUv, !!Format.box_uv_float_size);
 		for (const face of FACES) faces[face].uv = box[face];
 	} else for (const [face, uv] of Object.entries(change.faces ?? {})) faces[face as FaceName].uv = uv;
 	return { ...cube, uvOffset: offset, mirrorUv, faces };
@@ -705,8 +705,7 @@ function animate(ctx: MethodContext, picture: Picture, { frames, frametime, inte
 		// Blockbench and Minecraft count from 0.
 		...(list.length ? { frame_order_type: 'custom', frame_order: list.map((entry) => entry.replace(/^\d+/, (n) => String(Number(n) - 1))).join(' ') } : {}),
 	};
-	const before = JSON.stringify([texture.frame_interpolate, texture.frame_order_type, texture.frame_order]);
-	const { entry } = ctx.transact({ label: `Animate ${picture.name}`, textures: [texture] }, () => {
+	ctx.transact({ label: `Animate ${picture.name}`, textures: [texture] }, () => {
 		if (count !== sheet.frames) {
 			const height = sheet.height / sheet.frames;
 			redraw(texture, (source) => {
@@ -719,8 +718,7 @@ function animate(ctx: MethodContext, picture: Picture, { frames, frametime, inte
 		}
 		texture.extend(settings);
 	});
-	const hidden = !entry && before !== JSON.stringify([texture.frame_interpolate, texture.frame_order_type, texture.frame_order]);
-	return { ref: picture.ref, frames: texture.frameCount || 1, notUndoable: hidden, mcmeta: mcmetaOf(texture) };
+	return { ref: picture.ref, frames: texture.frameCount || 1, mcmeta: mcmetaOf(texture) };
 }
 const mcmetaOf = (texture: BB.Texture): unknown => ((texture.frameCount || 1) > 1 ? texture.getMCMetaContent() : null);
 

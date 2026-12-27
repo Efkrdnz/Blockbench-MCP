@@ -48,7 +48,7 @@ test('single slots, clearing, limits, and formats without display values', async
 	await rig.tool('bb_display', { fit: 'block', views: [] });
 	const answer = await rig.tool('bb_display', { slots: { gui: { rotation: [30, 45, 0] }, fixed: null }, views: ['gui'] });
 	expect(answer.text).toContain('gui: rotation 30, 45, 0');
-	expect(answer.text).not.toContain('fixed');
+	expect(answer.envelope.text).not.toContain('fixed');
 	expect((await rig.attempt('bb_display', { slots: { gui: { scale: [5, 5, 5] } } })).envelope.error!.code).toBe('TARGET_LIMIT');
 	await rig.reset();
 	await rig.open('creature');

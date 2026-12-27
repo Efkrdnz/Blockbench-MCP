@@ -82,9 +82,10 @@ export function headOf(item: ModelItem): ItemHead {
 
 /**
  * Flat list of comparable fields. Vectors stay whole, keyframes get a path such as `left_leg~1a2b3c.rotation@5`.
- * `index` is left out: inserting one node would mark every later sibling as changed.
+ * `index` is left out: inserting one node would mark every later sibling as changed. So are face textures where the
+ * whole model has one: they follow the texture list, and a new texture would mark every cube.
  */
-export function fieldsOf(item: ModelItem): Record<string, Json> {
+export function fieldsOf(item: ModelItem, singleTexture = false): Record<string, Json> {
 	switch (item.kind) {
 		case 'bone': {
 			const { name, parent, pivot, rotation, visible, export: exported } = item;
@@ -103,7 +104,7 @@ export function fieldsOf(item: ModelItem): Record<string, Json> {
 					out[`${face}.uv`] = data.uv;
 					out[`${face}.rotation`] = data.rotation;
 				}
-				out[`${face}.texture`] = data.texture;
+				if (!singleTexture) out[`${face}.texture`] = data.texture;
 				out[`${face}.enabled`] = data.enabled;
 				if (data.cullface) out[`${face}.cullface`] = data.cullface;
 				if (data.tint !== undefined) out[`${face}.tint`] = data.tint;
@@ -118,9 +119,11 @@ export function fieldsOf(item: ModelItem): Record<string, Json> {
 			return out;
 		}
 		case 'texture': {
-			const { name, width, height, uvWidth, uvHeight, renderMode, frameTime, layers } = item;
+			const { name, width, height, uvWidth, uvHeight, renderMode, frameTime, frameOrder, frameInterpolate, layers } = item;
 			const out: Record<string, Json> = { name, size: [width, height], uvSize: [uvWidth, uvHeight], renderMode };
 			if (frameTime !== undefined) out.frameTime = frameTime;
+			if (frameOrder) out.frameOrder = frameOrder;
+			if (frameInterpolate) out.frameInterpolate = true;
 			for (const layer of layers ?? []) {
 				const { uuid, ...rest } = layer;
 				out[`layer.${uuid.slice(0, 6)}`] = rest as unknown as Json;
@@ -167,10 +170,11 @@ function compareFields(before: Record<string, Json>, after: Record<string, Json>
 }
 
 function projectFields(snapshot: Snapshot): Record<string, Json> {
-	const { name, boxUv, uvWidth, uvHeight, format, javaBlockVersion } = snapshot.project;
+	const { name, boxUv, uvWidth, uvHeight, format, javaBlockVersion, display } = snapshot.project;
 	const { target, stage, brief, locks, palette, waivers, ext } = snapshot.meta;
 	const out: Record<string, Json> = { name, format, boxUv, uvSize: [uvWidth, uvHeight] };
 	if (javaBlockVersion) out.javaBlockVersion = javaBlockVersion;
+	for (const [slot, values] of Object.entries(display ?? {})) out[`display.${slot}`] = values as unknown as Json;
 	const meta = { target, stage, brief, locks, palette, waivers } as Record<string, unknown>;
 	for (const [key, value] of Object.entries(meta)) if (value !== undefined) out[key] = value as Json;
 	for (const [key, value] of Object.entries(ext ?? {})) out[`ext.${key}`] = value as Json;
@@ -206,6 +210,7 @@ function texturePixels(before: Snapshot, after: Snapshot, a: Texture, b: Texture
 
 export function diffSnapshots(before: Snapshot, after: Snapshot): Diff {
 	const diff = emptyDiff();
+	const single = before.project.singleTexture && after.project.singleTexture;
 	const old = new Map(allItems(before).map((item) => [item.uuid, item]));
 	for (const item of allItems(after)) {
 		const previous = old.get(item.uuid);
@@ -214,7 +219,7 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): Diff {
 			continue;
 		}
 		old.delete(item.uuid);
-		const fields = compareItems(fieldsOf(previous), fieldsOf(item));
+		const fields = compareItems(fieldsOf(previous, single), fieldsOf(item, single));
 		if (item.kind === 'texture') {
 			const pixels = texturePixels(before, after, previous as Texture, item);
 			if (pixels !== undefined) fields.pixels = [null, pixels];

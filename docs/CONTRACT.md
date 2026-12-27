@@ -1,4 +1,4 @@
-# Contract 1.0
+# Contract 1.1
 
 Frozen on 27 December 2026. The code is the contract: `packages/contract/src`, `packages/server/core/api.ts` and
 `packages/plugin/core/api.ts`. This page says what the types cannot.
@@ -121,3 +121,15 @@ error finding stands. Everything else is advice.
 
 `features/context`, `features/vision` and `features/modeling` hold thin first versions for the end-to-end test. Their owners
 replace them completely, keeping the tool names.
+
+## Changes since 1.0
+
+1.1 only adds: older plugins and servers still understand each other.
+
+- `project.display`: item display values. Edits in Blockbench's display mode are reported, and `transact` takes `displaySlots`.
+- `Texture.frameOrder`, `Texture.frameInterpolate` and `TextureLayer.hash`: play order, blending, and paint on hidden or covered layers count as changes.
+- In formats with one texture, `faces.*.texture` is no field of a cube any more: a new texture used to mark every cube, and one locked cube blocked it.
+- `boxUvFaces(size, offset, mirror, floats)`: vanilla Java entities read fractional sizes as they are, GeckoLib rounds them down.
+- GeckoLib targets: `interpolations` lists what the export keeps as clean keys (linear, catmullrom, step). Bezier is written as one key per tick. The easing `step` is not a hold and left the list.
+- `ActiveCall.project`: the project a call worked on, for user interfaces.
+- The answer is completed after the checks have run, so an edit the user makes meanwhile is in the same answer.

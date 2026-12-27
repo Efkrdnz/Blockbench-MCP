@@ -216,7 +216,10 @@ function pushTexture(bundle: Bundle, snapshot: Snapshot, ref: string, path: stri
 	if (read.width !== texture.width || !Buffer.from(read.rgba).equals(Buffer.from(pixels))) bundle.differences.push(`${ref}: the picture changed while it was written`);
 	bundle.checked.push(`${texture.width}x${texture.height} texture`);
 	const frames = texture.height / texture.width / (texture.uvHeight / texture.uvWidth);
-	if (frames > 1 && frames % 1 === 0) bundle.files.push({ path: `${path}.mcmeta`, data: toJson({ animation: { frametime: texture.frameTime ?? 1 } }), what: `${frames} frames` });
+	if (frames > 1 && frames % 1 === 0) {
+		const animation = { frametime: texture.frameTime ?? 1, ...(texture.frameInterpolate ? { interpolate: true } : {}), ...(texture.frameOrder ? { frames: texture.frameOrder } : {}) };
+		bundle.files.push({ path: `${path}.mcmeta`, data: toJson({ animation }), what: `${frames} frames` });
+	}
 }
 
 function starters(bundle: Bundle, at: ReturnType<typeof paths>, to: Destination, item: BlockModelJson): void {

@@ -132,6 +132,7 @@ export class Hub {
 		this.#clients.set(socket, client);
 		socket.on('message', (data, binary) => {
 			const message = read(socket, data as Buffer, binary);
+			if (message?.t === 'event' && message.name === 'client.name') client.name = String(message.data).slice(0, 80);
 			if (message?.t !== 'req') return;
 			const id = this.#next++;
 			this.#waiting.set(id, { client: socket, id: message.id, instance: message.instance ?? '' });

@@ -50,7 +50,9 @@ export class Link implements Bridge {
 	}
 	/** Shown to the user in Blockbench. The MCP client's name is only known after the handshake. */
 	rename(name: string): void {
+		if (name === this.#client.name) return;
 		this.#client.name = name;
+		if (this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(encode({ t: 'event', name: 'client.name', data: name }));
 	}
 
 	start(): void {

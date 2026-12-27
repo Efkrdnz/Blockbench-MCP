@@ -1,31 +1,11 @@
-import { ToolError, type Vec3 } from '@bbmcp/contract';
-import { BBAnimation, defineFeature, defineMethod, toTicks } from '../../core/api.ts';
+import { ToolError, type DisplayValues } from '@bbmcp/contract';
+import { BBAnimation, defineFeature, defineMethod, readDisplay, toTicks } from '../../core/api.ts';
 import { drawDisplay, type DisplayView } from './display.ts';
 
-export interface DisplayValues {
-	rotation: Vec3;
-	translation: Vec3;
-	/** Negative: mirrored. */
-	scale: Vec3;
-}
 type Slots = Record<string, Partial<DisplayValues> | null>;
 
 declare const DisplayMode: any;
 declare const DisplaySlot: new (id: string) => any;
-
-function readDisplay(): Record<string, DisplayValues> {
-	const out: Record<string, DisplayValues> = {};
-	for (const [id, slot] of Object.entries((Project as BB.Project).display_settings as Record<string, any>)) {
-		// A slot without values of its own is not written to the file.
-		if (!slot?.export?.()) continue;
-		out[id] = {
-			rotation: slot.rotation.slice(),
-			translation: slot.translation.slice(),
-			scale: slot.scale.map((v: number, i: number) => (slot.mirror[i] ? -v : v)),
-		};
-	}
-	return out;
-}
 
 /** Sound, particle and script keys of every animation, as the Bedrock format writes them. */
 function effects(): Record<string, object> {
@@ -87,7 +67,7 @@ export default defineFeature({
 			},
 		}),
 
-		'target.display': defineMethod<object, unknown>({ mode: 'read', project: true, run: () => ({ display: readDisplay() }) }),
+		'target.display': defineMethod<object, unknown>({ mode: 'read', project: true, run: (_params, ctx) => ({ display: readDisplay(ctx.project) }) }),
 
 		'target.setDisplay': defineMethod<{ slots: Slots; label: string }, unknown>({
 			mode: 'write',
@@ -97,17 +77,15 @@ export default defineFeature({
 				const unknown = ids.filter((id) => !DisplayMode.slots.includes(id));
 				if (unknown.length) throw new ToolError('BAD_INPUT', `Blockbench has no display slot ${unknown.join(', ')}.`);
 				const { display_settings: store } = ctx.project;
-				// Display values are not part of the model snapshot, so `ctx.transact` would see no change and drop the step.
-				Undo.initEdit({ display_slots: ids });
-				for (const [id, values] of Object.entries(slots)) {
-					store[id] ??= new DisplaySlot(id);
-					if (!values) store[id].default();
-					else store[id].extend({ ...values, ...(values.scale ? { mirror: values.scale.map((v) => v < 0) } : {}) });
-					store[id].update();
-				}
-				Undo.finishEdit(`AI: ${label}`);
-				ctx.project.saved = false;
-				return { display: readDisplay() };
+				ctx.transact({ label, displaySlots: ids }, () => {
+					for (const [id, values] of Object.entries(slots)) {
+						store[id] ??= new DisplaySlot(id);
+						if (!values) store[id].default();
+						else store[id].extend({ ...values, ...(values.scale ? { mirror: values.scale.map((v) => v < 0) } : {}) });
+						store[id].update();
+					}
+				});
+				return { display: readDisplay(ctx.project) };
 			},
 		}),
 
@@ -115,7 +93,7 @@ export default defineFeature({
 			mode: 'read',
 			project: true,
 			run({ views, size, lift, centred }, ctx) {
-				const display = readDisplay();
+				const display = readDisplay(ctx.project);
 				for (const view of views) ctx.attach({ mime: 'image/png', ...drawDisplay(view, display, { size, lift, centred }), label: LABELS[view] });
 				return {};
 			},

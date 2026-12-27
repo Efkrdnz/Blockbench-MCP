@@ -87,6 +87,8 @@ export interface TextureLayer {
 	blend: string;
 	offset: Vec2;
 	size: Vec2;
+	/** Fingerprint of the layer's own pixels, hidden or covered ones included. */
+	hash?: string;
 }
 
 export interface Texture {
@@ -102,6 +104,10 @@ export interface Texture {
 	uvHeight: number;
 	renderMode: string;
 	frameTime?: number;
+	/** Play order when it is not simply 0, 1, 2...: frame number, or frame number and ticks. */
+	frameOrder?: (number | { index: number; time: number })[];
+	/** Frames blend into each other. */
+	frameInterpolate?: boolean;
 	layers?: TextureLayer[];
 	/** Fingerprint of the visible pixels. */
 	hash: string;
@@ -217,6 +223,15 @@ export interface ProjectInfo {
 	javaBlockVersion?: string;
 	savePath?: string;
 	saved: boolean;
+	/** Item display values per slot, such as `gui`. Slots without values of their own are left out. */
+	display?: Record<string, DisplayValues>;
+}
+
+export interface DisplayValues {
+	rotation: Vec3;
+	translation: Vec3;
+	/** Negative: mirrored. */
+	scale: Vec3;
 }
 
 export interface Snapshot {

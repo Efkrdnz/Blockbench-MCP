@@ -3,10 +3,12 @@ import type { Diff, Envelope, Finding, ItemChange, ItemHead, Json, PixelChange }
 export interface RenderLimits {
 	/** Lines per diff block. */
 	lines: number;
+	/** Characters per diff block. */
+	block: number;
 	/** Characters for the tool's own text. */
 	text: number;
 }
-export const DEFAULT_LIMITS: RenderLimits = { lines: 24, text: 7000 };
+export const DEFAULT_LIMITS: RenderLimits = { lines: 24, block: 4000, text: 7000 };
 
 /** Turns an envelope into the text the AI reads. Everything that is cut says so. */
 export function renderEnvelope(envelope: Envelope, limits: RenderLimits = DEFAULT_LIMITS): string {
@@ -21,10 +23,10 @@ export function renderEnvelope(envelope: Envelope, limits: RenderLimits = DEFAUL
 	}
 	if (envelope.reset) out.push('Your picture of this model is out of date (Blockbench restarted or too much happened). Call bb_context before editing.');
 	if (envelope.text) out.push(cut(envelope.text, limits.text));
-	block(out, 'Changed by this call:', envelope.changed, limits.lines);
-	block(out, 'THE USER EDITED since your last call. Keep these changes and build on them:', envelope.userEdits, limits.lines);
-	block(out, 'Changed by another AI session:', envelope.peerEdits, limits.lines);
-	block(out, 'Changed outside the undo history (project settings, a reloaded file or another plugin):', envelope.externalEdits, limits.lines);
+	block(out, 'Changed by this call:', envelope.changed, limits);
+	block(out, 'THE USER EDITED since your last call. Keep these changes and build on them:', envelope.userEdits, limits);
+	block(out, 'Changed by another AI session:', envelope.peerEdits, limits);
+	block(out, 'Changed outside the undo history (project settings, a reloaded file or another plugin):', envelope.externalEdits, limits);
 	if (envelope.snapped?.length) {
 		out.push('Adjusted to fit the target:');
 		for (const snap of envelope.snapped.slice(0, limits.lines)) out.push(`  ${snap.ref} ${snap.field}: asked ${show(snap.asked)}, got ${show(snap.got)}`);
@@ -46,12 +48,17 @@ export function renderFinding(finding: Finding): string {
 	return `[${finding.severity}] ${finding.rule}${refs ? ` ${refs}` : ''}: ${finding.message}${numbers}${finding.fix ? ` Fix: ${finding.fix}` : ''}`;
 }
 
-function block(out: string[], title: string, diff: Diff | undefined, limit: number): void {
+function block(out: string[], title: string, diff: Diff | undefined, limits: RenderLimits): void {
 	if (!diff) return;
 	const lines = renderDiff(diff);
 	if (!lines.length) return;
-	out.push(title, ...lines.slice(0, limit).map((line) => `  ${line}`));
-	more(out, lines.length, limit);
+	let shown = 0;
+	for (let left = limits.block; shown < Math.min(lines.length, limits.lines); shown++) {
+		left -= lines[shown].length;
+		if (left < 0 && shown) break;
+	}
+	out.push(title, ...lines.slice(0, shown).map((line) => `  ${line}`));
+	more(out, lines.length, shown);
 }
 function more(out: string[], total: number, limit: number): void {
 	if (total > limit) out.push(`  … ${total - limit} more lines left out, see bb_changes`);
@@ -68,7 +75,9 @@ function renderHead(head: ItemHead): string {
 	return `${head.kind} ${head.ref}${head.parent ? ` in ${head.parent}` : ''}${head.note ? ` (${head.note})` : ''}`;
 }
 function renderFields(change: ItemChange): string {
-	const entries = Object.entries(change.fields);
+	const keys: string[] = [];
+	let entries = Object.entries(change.fields);
+	if (change.kind === 'animation') [keys[0], entries] = splitKeys(entries);
 	const shown = entries.slice(0, 8).map(([key, [from, to]]) => {
 		if (key === 'pixels') {
 			const { rect, count } = to as unknown as PixelChange;
@@ -79,7 +88,28 @@ function renderFields(change: ItemChange): string {
 		return `${key} ${show(from)} → ${show(to)}`;
 	});
 	if (entries.length > 8) shown.push(`${entries.length - 8} more fields`);
-	return shown.join('; ');
+	return [...shown, ...keys].filter(Boolean).join('; ');
+}
+/** Keyframes by the dozen say less than "head rotation: 4 keys changed". Few of them stay as they are. */
+function splitKeys(entries: [string, [Json, Json]][]): [string, [string, [Json, Json]][]] {
+	const tracks = new Map<string, { added: number; changed: number; removed: number }>();
+	const rest: typeof entries = [];
+	const isKey = ([path]: (typeof entries)[number]) => /\.(rotation|position|scale)@/.test(path);
+	if (entries.filter(isKey).length <= 4) return ['', entries];
+	for (const entry of entries) {
+		const [path, [from, to]] = entry;
+		const track = isKey(entry) && /^(.*)\.(rotation|position|scale)@/.exec(path);
+		if (!track) {
+			rest.push(entry);
+			continue;
+		}
+		const name = `${track[1]} ${track[2]}`;
+		const count = tracks.get(name) ?? { added: 0, changed: 0, removed: 0 };
+		count[from === null ? 'added' : to === null ? 'removed' : 'changed']++;
+		tracks.set(name, count);
+	}
+	const lines = [...tracks].map(([name, count]) => `${name}: ${Object.entries(count).filter(([, n]) => n).map(([what, n]) => `${n} ${n === 1 ? 'key' : 'keys'} ${what}`).join(', ')}`);
+	return [`${lines.slice(0, 16).join('; ')}${lines.length > 16 ? `; ${lines.length - 16} more tracks` : ''}`, rest];
 }
 
 function show(value: unknown): string {

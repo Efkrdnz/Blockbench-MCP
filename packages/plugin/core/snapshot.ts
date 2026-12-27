@@ -1,5 +1,5 @@
 import {
-	boxUvFaces, FACES, makeRef, type Animation as Clip, type Bone, type Channel, type Cube as CubeData, type CubeFaceData, type FaceName,
+	boxUvFaces, FACES, makeRef, type Animation as Clip, type Bone, type Channel, type Cube as CubeData, type CubeFaceData, type DisplayValues, type FaceName,
 	type Key, type KeyValue, type OtherNode, type Ref, type Snapshot, type Texture as Picture, type Vec2, type Vec3, type Vec4,
 } from '@bbmcp/contract';
 import { BBAnimation } from './globals.ts';
@@ -39,7 +39,22 @@ export interface CaptureOptions {
 	/** Keep the pixel buffers. Hashes are always computed. */
 	pixels?: boolean;
 	/** Reuse the hash and pixels of these textures instead of reading them again. */
-	trusted?: (texture: BB.Texture) => { hash: string; pixels?: Uint8Array } | undefined;
+	trusted?: (texture: BB.Texture) => { hash: string; pixels?: Uint8Array; layers?: Record<string, string | undefined> } | undefined;
+}
+
+function hashLayer(layer: any): string {
+	const { width, height } = layer.canvas;
+	return hashBytes(layer.ctx.getImageData(0, 0, width, height).data);
+}
+
+/** Item display values. A slot without values of its own is not written to the file, so it is left out. */
+export function readDisplay(project: BB.Project): Record<string, DisplayValues> {
+	const out: Record<string, DisplayValues> = {};
+	for (const [id, slot] of Object.entries((project.display_settings ?? {}) as Record<string, any>)) {
+		if (!slot?.export?.()) continue;
+		out[id] = { rotation: v3(slot.rotation), translation: v3(slot.translation), scale: v3(slot.scale.map((v: number, i: number) => (slot.mirror[i] ? -v : v))) };
+	}
+	return out;
 }
 
 /** Reads the project the user interface currently holds. */
@@ -88,7 +103,12 @@ export function capture(epoch: string, rev: number, options: CaptureOptions = {}
 			renderMode: texture.render_mode,
 			hash: known?.hash ?? hashBytes(data!),
 		};
-		if (texture.height > texture.width) out.frameTime = texture.frame_time;
+		if (texture.height > texture.width) {
+			out.frameTime = texture.frame_time;
+			const order = (texture.frameCount || 1) > 1 && texture.getAnimationFrameIndices();
+			if (order) out.frameOrder = order;
+			if (texture.frame_interpolate) out.frameInterpolate = true;
+		}
 		if (texture.layers_enabled) {
 			out.layers = texture.layers.map((layer: any) => ({
 				name: layer.name,
@@ -98,6 +118,7 @@ export function capture(epoch: string, rev: number, options: CaptureOptions = {}
 				blend: layer.blend_mode ?? 'default',
 				offset: [layer.offset[0], layer.offset[1]] as Vec2,
 				size: [layer.canvas.width, layer.canvas.height] as Vec2,
+				hash: known ? (known.layers?.[layer.uuid] ?? hashLayer(layer)) : hashLayer(layer),
 			}));
 		}
 		return out;
@@ -131,12 +152,16 @@ export function capture(epoch: string, rev: number, options: CaptureOptions = {}
 	};
 	if (Format.id === 'java_block') snapshot.project.javaBlockVersion = project.java_block_version;
 	if (project.save_path) snapshot.project.savePath = project.save_path;
+	if (Format.display_mode) {
+		const display = readDisplay(project);
+		if (Object.keys(display).length) snapshot.project.display = display;
+	}
 	if (options.pixels) snapshot.pixels = pixels;
 	return snapshot;
 }
 
 function describeCube(cube: BB.Cube, textures: Map<string, Ref>) {
-	const box = cube.box_uv ? boxUvFaces(cube.size() as Vec3, cube.uv_offset, cube.mirror_uv) : null;
+	const box = cube.box_uv ? boxUvFaces(cube.size() as Vec3, cube.uv_offset, cube.mirror_uv, !!Format.box_uv_float_size) : null;
 	const faces = {} as Record<FaceName, CubeFaceData>;
 	for (const name of FACES) {
 		const face = cube.faces[name];

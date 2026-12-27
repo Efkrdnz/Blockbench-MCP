@@ -79,7 +79,7 @@ export class Journal {
 				if (everything || textures?.includes(texture.uuid)) return undefined;
 				const old = state.shadow.textures.find((t) => t.uuid === texture.uuid);
 				if (!old || old.width !== texture.canvas.width || old.height !== texture.canvas.height) return undefined;
-				return { hash: old.hash, pixels: state.shadow.pixels![old.ref] };
+				return { hash: old.hash, pixels: state.shadow.pixels![old.ref], layers: Object.fromEntries((old.layers ?? []).map((layer) => [layer.uuid, layer.hash])) };
 			},
 		});
 	}

@@ -66,6 +66,8 @@ test('after the plugin restarts, old knowledge is declared void instead of silen
 		const { Plugins } = window as any;
 		const plugin = Plugins.all.find((p: any) => p.id === 'blockbench_mcp');
 		await plugin.reload();
+		// The line comes back a moment later. A call in between is answered with NO_BLOCKBENCH, which is right but not the point here.
+		while ((window as any).__bbmcp?.connection.state !== 'connected') await new Promise((resolve) => setTimeout(resolve, 20));
 	});
 	const answer = await rig.tool('bb_context');
 	expect(answer.envelope.reset).toBe(true);

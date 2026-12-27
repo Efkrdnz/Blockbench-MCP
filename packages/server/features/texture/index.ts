@@ -274,7 +274,7 @@ const manage = defineTool({
 			if (value.grids.length) lines.push(`legend ${JSON.stringify(value.legend)}, _ is empty`);
 			return { text: lines.join('\n'), images: files };
 		}
-		type Done = { ref: string; width?: number; height?: number; assigned?: number; layers?: string[]; frames?: number; mcmeta?: unknown; notUndoable?: boolean; count?: number; share?: number };
+		type Done = { ref: string; width?: number; height?: number; assigned?: number; layers?: string[]; frames?: number; mcmeta?: unknown; count?: number; share?: number };
 		const edit = async (extra: object, timeout?: number) => (await ctx.call<Done>('texture.edit', { action, texture, name, size, color, parts, ...extra }, timeout ? { timeout } : {})).value;
 		switch (action) {
 			case 'create': {
@@ -293,7 +293,7 @@ const manage = defineTool({
 				const { frames, frametime, order, interpolate } = input;
 				if (frames === undefined && frametime === undefined && order === undefined && interpolate === undefined) throw new ToolError('BAD_INPUT', 'animate needs frames, frametime, order or interpolate.');
 				const done = await edit({ animation: { frames, frametime, order, interpolate } });
-				return { text: [`${done.ref} has ${done.frames} frame${done.frames === 1 ? '' : 's'}. mcmeta: ${JSON.stringify(done.mcmeta)}`, ...(done.notUndoable ? ['The play order and blending are stored, but Blockbench MCP cannot undo them yet.'] : [])].join('\n') };
+				return { text: `${done.ref} has ${done.frames} frame${done.frames === 1 ? '' : 's'}. mcmeta: ${JSON.stringify(done.mcmeta)}` };
 			}
 			case 'glow': {
 				const done = await edit({ glow: { colors: need(input.colors, 'colors'), name } });

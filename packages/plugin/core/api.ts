@@ -73,6 +73,8 @@ export interface ActiveCall {
 	client: ClientInfo;
 	tool: string;
 	method: string;
+	/** uuid of the project it worked on. Known at the end, and only for methods that need one. */
+	project?: string;
 	ok?: boolean;
 	error?: string;
 	seen?: Seen;
@@ -95,5 +97,5 @@ export function defineFeature(feature: PluginFeature): PluginFeature {
 
 export { BBAnimation } from './globals.ts';
 export { createTexture, expectReload, settleTextures, texturesOf, writePixels, type NewTexture } from './textures.ts';
-export { toSeconds, toTicks, readPixels } from './snapshot.ts';
+export { readDisplay, toSeconds, toTicks, readPixels } from './snapshot.ts';
 export type { Attachment, ClientInfo, Entry, Journal, ProjectState, Transaction, TransactOptions };

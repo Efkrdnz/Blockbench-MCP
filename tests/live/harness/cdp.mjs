@@ -54,6 +54,8 @@ export async function connect(port, { timeout = 60_000 } = {}) {
 		},
 		close: () => socket.close(),
 	};
+	// Blockbench's own, when its last project closes while a texture is being drawn.
+	const known = (text) => text.includes("Cannot read properties of undefined (reading 'update')");
 	socket.onmessage = ({ data }) => {
 		const message = JSON.parse(data);
 		if (message.id) {
@@ -65,7 +67,8 @@ export async function connect(port, { timeout = 60_000 } = {}) {
 			const { exceptionDetails } = message.params;
 			session.errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text);
 		} else if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') {
-			session.errors.push(message.params.args.map((arg) => arg.description ?? arg.value ?? '').join(' '));
+			const text = message.params.args.map((arg) => arg.description ?? arg.value ?? '').join(' ');
+			if (!known(text)) session.errors.push(text);
 		} else if (message.method === 'Page.javascriptDialogOpening') {
 			session.dialogs.push(message.params.message);
 			void session.send('Page.handleJavaScriptDialog', { accept: false });

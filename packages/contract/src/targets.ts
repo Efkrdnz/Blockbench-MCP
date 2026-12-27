@@ -12,16 +12,19 @@ export const TARGET_IDS = [
 ] as const;
 export type TargetId = (typeof TARGET_IDS)[number];
 
-const TWENTY = [
-	'linear', 'step',
+const NAMES = [
+	'linear',
 	...['Quad', 'Cubic', 'Quart', 'Quint', 'Sine', 'Expo', 'Circ', 'Back', 'Elastic', 'Bounce'].flatMap((n) => [
 		`easeIn${n}`,
 		`easeOut${n}`,
 		`easeInOut${n}`,
 	]),
 ];
-/** Names the GeckoLib plugin 4.2.5 registers. */
-export const GECKOLIB_EASINGS: readonly string[] = TWENTY;
+/**
+ * Names the GeckoLib plugin 4.2.5 registers, without its `step`: that one is a staircase, with another number of stairs in
+ * Blockbench than in the game. A hold is `interp: 'step'`.
+ */
+export const GECKOLIB_EASINGS: readonly string[] = NAMES;
 
 export interface TargetProfile {
 	id: TargetId;
@@ -46,6 +49,7 @@ export interface TargetProfile {
 		/** Box UV formats read whole-pixel sizes. */
 		wholeSizes: boolean;
 	};
+	/** What the exported file keeps as clean keys. Everything else is written as one key per tick. */
 	interpolations: readonly string[];
 	easings: readonly string[];
 }
@@ -86,7 +90,7 @@ function gecko(kind: 'Entity' | 'Block' | 'Item' | 'Armor'): TargetProfile {
 		bones: true,
 		animation: true,
 		limits: FREE,
-		interpolations: ['linear', 'catmullrom', 'bezier', 'step'],
+		interpolations: ['linear', 'catmullrom', 'step'],
 		easings: GECKOLIB_EASINGS,
 	};
 }

@@ -4,8 +4,6 @@ import { t } from './text.ts';
 import { topSelection } from './view.ts';
 
 const SHOWN = 12;
-/** Core methods that concern no project. After every other one the caller knows everything up to that moment. */
-const NO_PROJECT = new Set(['core.ping', 'core.new', 'core.load', 'core.select']);
 
 interface Row {
 	rev: number;
@@ -81,7 +79,9 @@ export function installPanel(core: Core): () => void {
 		core.on('entry', later),
 		core.on('call', (next) => {
 			call = next;
-			if (next.phase === 'end' && Project && !NO_PROJECT.has(next.method)) told.set(Project, core.journal.of(Project).rev);
+			const project = next.phase === 'end' && next.project && ModelProject.all.find((p) => p.uuid === next.project);
+			// After a call on a project the caller knows everything up to that moment.
+			if (project) told.set(project, core.journal.of(project).rev);
 			later();
 		}),
 	);

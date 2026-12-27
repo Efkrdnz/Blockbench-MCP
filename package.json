@@ -19,6 +19,7 @@
     "test": "vitest run --config vitest.config.ts",
     "live": "node scripts/live.mjs",
     "bb": "node scripts/bb.mjs",
+    "installer": "node packages/installer/build.mjs",
     "fixtures": "node scripts/live.mjs --fixtures",
     "verify": "npm run check && npm test && npm run build && npm run live"
   },

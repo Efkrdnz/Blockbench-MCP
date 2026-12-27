@@ -1,11 +1,11 @@
 import type { Cube, CubeFaceData, FaceName, Vec2, Vec3, Vec4 } from './model.ts';
 
 /**
- * Box UV layout in UV units. Sizes are floored, as Minecraft and Blockbench do.
+ * Box UV layout in UV units. GeckoLib floors sizes; vanilla Java entities (`floats`) use them as they are.
  * Returns x1, y1, x2, y2 per face; reversed pairs mean the picture is mirrored on that axis.
  */
-export function boxUvFaces(size: Vec3, offset: Vec2, mirror = false): Record<FaceName, Vec4> {
-	const [x, y, z] = size.map((v) => Math.floor(Math.abs(v) + 1e-7));
+export function boxUvFaces(size: Vec3, offset: Vec2, mirror = false, floats = false): Record<FaceName, Vec4> {
+	const [x, y, z] = size.map((v) => (floats ? Math.abs(v) : Math.floor(Math.abs(v) + 1e-7)));
 	const [u, v] = offset;
 	const rect = (left: number, top: number, width: number, height: number): Vec4 => [
 		u + left,
@@ -29,8 +29,8 @@ export function boxUvFaces(size: Vec3, offset: Vec2, mirror = false): Record<Fac
 }
 
 /** Bitmap area a box UV cube occupies: width 2(x+z), height y+z. */
-export function boxUvSize(size: Vec3): Vec2 {
-	const [x, y, z] = size.map((v) => Math.floor(Math.abs(v) + 1e-7));
+export function boxUvSize(size: Vec3, floats = false): Vec2 {
+	const [x, y, z] = size.map((v) => (floats ? Math.abs(v) : Math.floor(Math.abs(v) + 1e-7)));
 	return [2 * (x + z), y + z];
 }
 

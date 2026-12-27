@@ -85,7 +85,8 @@ export interface CubeUv {
 }
 
 const boxSize = (cube: Cube): Vec2 => {
-	const faces = Object.values(boxUvFaces(cube.to.map((v, i) => v - cube.from[i]) as Vec3, [0, 0]));
+	// Rounded up, because some targets read fractional sizes as they are and others round them down.
+	const faces = Object.values(boxUvFaces(cube.to.map((v, i) => Math.ceil(v - cube.from[i] - 1e-4)) as Vec3, [0, 0]));
 	return [Math.max(...faces.map((f) => Math.max(f[0], f[2]))), Math.max(...faces.map((f) => Math.max(f[1], f[3])))];
 };
 

@@ -1,6 +1,5 @@
 import { ToolError, type Channel, type Key } from '@bbmcp/contract';
 import { BBAnimation, defineFeature, defineMethod, toSeconds, toTicks } from '../../core/api.ts';
-import { repairAnimationUndo } from './undo.ts';
 
 interface ClipChange {
 	/** An existing clip. Without it a new one is made. */
@@ -105,5 +104,4 @@ export default defineFeature({
 			},
 		}),
 	},
-	setup: () => repairAnimationUndo(),
 });

@@ -72,6 +72,9 @@ test('requests reach the window and binary answers come back', async () => {
 	const response = await client.request({ instance: 'window-1', method: 'x.echo', params: { a: 1 }, client: { id: 'forged' } } as never);
 	expect(response).toMatchObject({ ok: true, result: { got: { a: 1 }, client: { id: 'ai-1' } } });
 	expect((response as any).files[0].data).toEqual(new Uint8Array([1, 2, 3]));
+	// The name of the MCP client is known only after its handshake.
+	client.rename('Claude Code');
+	expect(await client.request({ instance: 'window-1', method: 'x.echo', params: 0 })).toMatchObject({ result: { client: { id: 'ai-1', name: 'Claude Code' } } });
 });
 
 test('a second server joins the first and takes over when it ends', async () => {

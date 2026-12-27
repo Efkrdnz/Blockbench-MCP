@@ -1,4 +1,4 @@
-import type { DisplayValues } from './index.ts';
+import type { DisplayValues } from '@bbmcp/contract';
 
 export type DisplayView = 'gui' | 'firstperson' | 'thirdperson' | 'ground';
 interface Options {

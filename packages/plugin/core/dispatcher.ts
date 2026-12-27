@@ -39,7 +39,7 @@ export class Dispatcher {
 	async #handle(request: Request): Promise<Response> {
 		const { journal, methods, onCall } = this.#options;
 		const client: ClientInfo = request.client ?? { id: 'unknown', name: 'unknown' };
-		const call = { id: request.id, client, tool: request.tool ?? request.method, method: request.method };
+		const call: Omit<ActiveCall, 'phase'> = { id: request.id, client, tool: request.tool ?? request.method, method: request.method };
 		onCall({ ...call, phase: 'start' });
 
 		let back: BB.Project | undefined;
@@ -53,6 +53,7 @@ export class Dispatcher {
 			const files: Attachment[] = [];
 			if (method.project) {
 				const project = this.#project(request.project);
+				call.project = project.uuid;
 				if (project !== Project) {
 					if (method.mode === 'read') await this.#idle();
 					back = (Project || undefined) as BB.Project | undefined;
@@ -66,7 +67,7 @@ export class Dispatcher {
 				sync = () => journal.sync(state, client, request.seen, from);
 				context = this.#context(request, client, project, files);
 			} else {
-				Object.assign(context, { client, tool: call.tool, attach: (file: Attachment) => files.push(file) });
+				Object.assign(context, { client, tool: request.tool ?? request.method, attach: (file: Attachment) => files.push(file) });
 			}
 			const result = await this.#options.asAi(() => method.run(request.params as never, context));
 			onCall({ ...call, phase: 'end', ok: true });

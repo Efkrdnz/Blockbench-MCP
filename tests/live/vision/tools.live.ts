@@ -217,13 +217,13 @@ test('planted flaws can be seen', async () => {
 	await rig.tool('bb_build', {
 		label: 'flaws', bones: [{ name: 'body', pivot: [0, 0, 0] }],
 		cubes: [
-			{ name: 'box', bone: 'body', from: [-4, 0, -4], size: [8, 8, 8], uv: [0, 0] },
+			{ name: 'crate', bone: 'body', from: [-4, 0, -4], size: [8, 8, 8], uv: [0, 0] },
 			{ name: 'belt', bone: 'body', from: [-3, 2, -4], size: [6, 2, 8], uv: [0, 16] },
 		],
 	});
 	const clay = await rig.tool('bb_look', { show: 'clay' });
 	keep('flaw-clash', clay);
-	expect(clay.text).toMatch(/Faces in the same place.*belt~\w+ and box~\w+/);
+	expect(clay.text).toMatch(/Faces in the same place.*belt~\w+ and crate~\w+/);
 	await rig.user('Paint', () => {
 		const t = new Texture({ name: 'skin.png' });
 		t.canvas.width = t.width = t.canvas.height = t.height = 32;

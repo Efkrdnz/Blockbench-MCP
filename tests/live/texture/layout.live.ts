@@ -98,23 +98,23 @@ test('project: a block texture fits the parts of a block like vanilla', async ()
 
 test('palette: ramps, letters, lock, and pixels that follow a changed ramp', async () => {
 	await rig.tool('bb_project', { action: 'new', name: 'colours', target: 'geckolib4.entity', texture_size: [32, 32] });
-	await rig.tool('bb_build', { label: 'cube', cubes: [{ name: 'box', from: [-4, 0, -4], size: [8, 8, 8] }] });
+	await rig.tool('bb_build', { label: 'cube', cubes: [{ name: 'crate', from: [-4, 0, -4], size: [8, 8, 8] }] });
 	const made = await rig.tool('bb_palette', { ramps: [{ name: 'bark', base: '#8a5a2b', shades: 4 }, { name: 'eye', colors: ['#3a1a08', '#f0b030'] }], lock: true });
 	writeFileSync('.cache/texture/palette.png', made.images[0].data);
 	expect(made.text).toMatch(/bark: a=#\w+ {2}b=#8a5a2b {2}c=#\w+ {2}d=#\w+/);
 	expect(made.text).toContain('eye: e=#3a1a08  f=#f0b030');
 	expect(made.text).not.toContain('check:');
 	await rig.tool('bb_texture', { action: 'create', name: 'colours' });
-	await rig.tool('bb_paint', { label: 'base', steps: [{ op: 'planes', on: 'box.all', ramp: 'bark' }, { op: 'grid', on: 'box.north', at: [1, 2], rows: ['ef..ef'] }, { op: 'shade', on: 'box.north', rect: [0, 7, 8, 1], by: -1 }] });
-	const refused = await rig.attempt('bb_paint', { label: 'pink', steps: [{ op: 'fill', on: 'box.up', color: '#ff00ff' }] });
+	await rig.tool('bb_paint', { label: 'base', steps: [{ op: 'planes', on: 'crate.all', ramp: 'bark' }, { op: 'grid', on: 'crate.north', at: [1, 2], rows: ['ef..ef'] }, { op: 'shade', on: 'crate.north', rect: [0, 7, 8, 1], by: -1 }] });
+	const refused = await rig.attempt('bb_paint', { label: 'pink', steps: [{ op: 'fill', on: 'crate.up', color: '#ff00ff' }] });
 	expect(refused.envelope.error!.message).toContain('not in the locked palette');
-	const grid = await rig.tool('bb_texture', { action: 'view', parts: ['box.north', 'box.up'], grid: true });
+	const grid = await rig.tool('bb_texture', { action: 'view', parts: ['crate.north', 'crate.up'], grid: true });
 	expect(grid.text).toContain('  befbbefb\n');
 	expect(grid.text).toContain('  aaaaaaaa');
 	expect(grid.text).toContain('  cccccccc');
 	const changed = await rig.tool('bb_palette', { ramps: [{ name: 'bark', base: '#4d7345', shades: 4 }] });
 	expect(changed.text).toMatch(/px repainted/);
-	const now = await rig.tool('bb_texture', { action: 'view', parts: ['box.north'], grid: true });
+	const now = await rig.tool('bb_texture', { action: 'view', parts: ['crate.north'], grid: true });
 	expect(now.text).toContain('  befbbefb\n');
 	expect(now.envelope.externalEdits).toBeUndefined();
 	// Stored in the project file, so it survives.

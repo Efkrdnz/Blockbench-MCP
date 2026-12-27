@@ -1,4 +1,4 @@
-import { BBAnimation } from '../../core/api.ts';
+import { BBAnimation } from './globals.ts';
 
 /**
  * Blockbench's undo restores an animation by laying the saved copy over the current one. Two things survive that should

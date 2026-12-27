@@ -6,6 +6,7 @@ import { Connection } from './connection.ts';
 import { Dispatcher } from './dispatcher.ts';
 import { Journal } from './journal.ts';
 import { installMeta, readMeta, writeMeta } from './meta.ts';
+import { repairAnimationUndo } from './undo.ts';
 import { expectReload, settleTextures, texturesOf } from './textures.ts';
 
 declare const __VERSION__: string;
@@ -20,6 +21,7 @@ function start(): () => void {
 	const listeners = { call: new Set<(call: ActiveCall) => void>(), connection: new Set<(status: ConnectionStatus) => void>() };
 
 	cleanup.push(installMeta());
+	cleanup.push(repairAnimationUndo());
 	cleanup.push(installSettings(() => connection.restart()));
 
 	const methods = new Map<string, Method>();

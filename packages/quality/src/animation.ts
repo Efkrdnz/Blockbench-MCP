@@ -29,7 +29,7 @@ const unsupported = each('anim.easing_unsupported', 'curves the target plays dif
 	// The export writes these out tick by tick, so they look right. They only stop being keys that somebody can edit.
 	if (curves.length) out.push(find('anim.easing_unsupported', 'note', [clip.ref], `${short(clip)}: ${plural(curves.length, 'key')} with ${names([...new Set(curves.map(({ key }) => (profile.interpolations.includes(key.interp) ? key.easing ?? 'a formula' : key.interp)))])}, which ${profile.label} does not have: ${list(curves)}. The export will write one key per tick there.`, { limit: profile.interpolations.join(', '), fix: 'Fine if the game code needs no clean keys. Otherwise use linear or catmullrom and add a key where the curve needs more shape.' }));
 	const easings = vanilla ? [] : keys.filter(({ key }) => key.easing && key.easing !== 'linear' && !profile.easings.includes(key.easing));
-	if (easings.length) out.push(find('anim.easing_unsupported', 'error', [clip.ref], `${short(clip)}: ${plural(easings.length, 'key')} with the easing ${names([...new Set(easings.map(({ key }) => key.easing!))])}, which ${profile.label} does not know: ${list(easings)}.`, { fix: 'Use one of the GeckoLib easings, such as easeInOutSine or easeOutQuad.' }));
+	if (easings.length) out.push(find('anim.easing_unsupported', 'error', [clip.ref], `${short(clip)}: ${plural(easings.length, 'key')} with the easing ${names([...new Set(easings.map(({ key }) => key.easing!))])}, which ${profile.label} does not know: ${list(easings)}.`, { fix: 'Use one of the GeckoLib easings, such as easeInOutSine or easeOutQuad. For a hold use the step interpolation.' }));
 	return out;
 });
 
