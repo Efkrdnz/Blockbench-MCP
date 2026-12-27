@@ -1,0 +1,157 @@
+import { apply, ToolError, type Ref } from '@bbmcp/contract';
+import { legOf, plant, type Leg } from './feet.ts';
+import type { Curve } from './keys.ts';
+import { round } from './keys.ts';
+import type { Rig } from './space.ts';
+import { SUB, type Stage } from './stage.ts';
+
+export type Gait = 'biped' | 'trot' | 'walk' | 'pace' | 'bound';
+export interface WalkPlan {
+	gait?: Gait;
+	legs: { bone: Ref; phase?: number }[];
+	knee?: 'forward' | 'back';
+	body?: Ref;
+	stride?: number;
+	lift?: number;
+	bob?: number;
+	sway?: number;
+	roll?: number;
+	yaw?: number;
+	arms: { bone: Ref; amount: number }[];
+	uneven?: number;
+	backwards?: boolean;
+}
+
+const TAU = Math.PI * 2;
+const frac = (x: number) => x - Math.floor(x);
+/** Share of the cycle a foot stays down. */
+const DUTY: Record<Gait, number> = { biped: 0.56, trot: 0.53, walk: 0.68, pace: 0.55, bound: 0.4 };
+/** When each foot lands: left back, left front, right back, right front. The small offsets keep pairs from landing as one. */
+const LANDS: Record<Exclude<Gait, 'biped'>, [number, number, number, number]> = {
+	trot: [0.5, 0.03, 0, 0.53],
+	walk: [0, 0.25, 0.5, 0.75],
+	pace: [0, 0.05, 0.5, 0.55],
+	bound: [0, 0.48, 0.07, 0.56],
+};
+
+export interface WalkReport {
+	gait: Gait;
+	stride: number;
+	/** Ground covered in one cycle, in blocks. */
+	blocks: number;
+	lands: { bone: Ref; tick: number; lifts: number }[];
+	dropped: number;
+	pulled: { bone: Ref; by: number }[];
+	legs: Leg[];
+	body: Ref;
+}
+
+/** Lowest common parent of the legs: moving it moves everything the legs carry. */
+function carrier(stage: Stage, legs: Leg[]): Ref {
+	const chains = legs.map((leg) => stage.rig.ancestors(leg.bone));
+	const shared = chains[0].find((ref) => chains.every((chain) => chain.includes(ref)));
+	if (!shared) throw new ToolError('BAD_INPUT', 'The legs have no common parent bone, so nothing can carry the weight.', 'Pass walk.body, or put the legs under one root bone.');
+	return shared;
+}
+
+/**
+ * One walk cycle on the spot. Feet are planned first: on the floor they move back at one constant speed, in the air
+ * they swing forward and start slowing down before they land. The body then sinks after each landing and rises over
+ * the standing leg, and the legs are solved so that the feet stay where they were planned.
+ */
+export function walk(stage: Stage, plan: WalkPlan): WalkReport {
+	const { rig, length: ticks } = stage;
+	if (!stage.loop) throw new ToolError('BAD_INPUT', 'A walk has to be a loop.', 'Set loop to "loop". One clip is one full cycle: every foot lands once.');
+	const legs = plan.legs.map(({ bone }) => {
+		const leg = legOf(rig, bone, plan.knee);
+		if (!leg) throw new ToolError('BAD_INPUT', `${bone} contains no visible cube, so it has no foot.`);
+		return leg;
+	});
+	if (legs.length < 2) throw new ToolError('BAD_INPUT', 'A walk needs at least two legs.', 'Pass walk.legs with the bones that hold the legs.');
+	const gait: Gait = plan.gait ?? (legs.length === 2 ? 'biped' : 'trot');
+	const duty = DUTY[gait];
+	const x = (leg: Leg) => leg.ground[0], z = (leg: Leg) => leg.ground[2];
+	const middle = legs.reduce((sum, leg) => sum + z(leg), 0) / legs.length;
+	const phases = legs.map((leg, i) => {
+		const own = plan.legs[i].phase;
+		if (own !== undefined) return own;
+		const right = x(leg) > 0;
+		if (gait === 'biped') return right ? 0.5 : 0;
+		if (legs.length === 4) return LANDS[gait][(right ? 2 : 0) + (z(leg) < middle ? 1 : 0)];
+		// Six or eight legs: neighbours take turns, both sides opposed.
+		const row = legs.filter((other) => x(other) > 0 === right && z(other) < z(leg)).length;
+		return frac((right ? 0.5 : 0) + row * 0.5 + row * 0.04);
+	});
+	const reach = Math.min(...legs.map((leg) => leg.reach));
+	// A long flat foot shovels the ground when it swings far.
+	const sole = Math.max(...legs.map((leg) => leg.depth));
+	const stride = plan.stride ?? round(reach * 0.95 * Math.min(1, (0.6 * reach) / sole), 1);
+	const lift = plan.lift ?? Math.max(1, round(reach * 0.22, 1));
+	const uneven = plan.uneven ?? 0;
+	const way = plan.backwards ? -1 : 1;
+
+	const paths = legs.map((leg, i): Curve => {
+		const weak = x(leg) > 0 ? 1 - uneven : 1;
+		const phase = phases[i] + (x(leg) > 0 ? uneven * 0.08 : 0);
+		return (t) => {
+			const u = frac(t / ticks - phase + 1e-9);
+			if (u < duty) return [0, 0, way * stride * (u / duty - 0.5)];
+			const w = (u - duty) / (1 - duty);
+			// Leaves and meets the ground at the speed of the ground, so the foot never brakes against it.
+			const slope = (stride * (1 - duty)) / duty;
+			const at = (2 * w ** 3 - 3 * w * w + 1) * 0.5 * stride + (w ** 3 - 2 * w * w + w) * slope - (3 * w * w - 2 * w ** 3) * 0.5 * stride + (w ** 3 - w * w) * slope;
+			return [0, lift * weak * Math.sin(Math.PI * w ** 0.82), way * at];
+		};
+	});
+
+	const body = plan.body ?? carrier(stage, legs);
+	const first = phases[legs.findIndex((leg) => x(leg) <= 0)] ?? phases[0];
+	const beats = gait === 'bound' ? 1 : 2;
+	const bob = plan.bob ?? Math.min(0.9, Math.max(0.3, reach * 0.06));
+	const upright = gait === 'biped';
+	const sway = plan.sway ?? (upright || gait === 'walk' ? Math.min(0.8, reach * 0.05) : 0.15);
+	const roll = plan.roll ?? (upright ? 2.5 : 1.5), yaw = plan.yaw ?? (upright ? 4 : 1.5);
+	/** Falls quickly onto the foot, rises slowly: 1 at the deepest point, just after a landing. */
+	const sink = (t: number) => {
+		const a = TAU * beats * (t / ticks - first - 0.11);
+		return Math.cos(a + 0.45 * Math.sin(a));
+	};
+	const side = (t: number, early = 0) => Math.cos(TAU * (t / ticks - first - duty / 2 + early));
+	let drop = 0;
+	const position: Curve = (t) => [-sway * side(t), -bob * sink(t) - drop, 0];
+	stage.add(body, 'position', position);
+	stage.add(body, 'rotation', (t) => [-(gait === 'bound' ? 4 : 1) * sink(t - 1), -yaw * Math.cos(TAU * (t / ticks - first)), -roll * side(t, 0.04)]);
+	for (const { bone, amount } of plan.arms) {
+		const right = apply(rig.world(bone), rig.bone(bone).pivot)[0] > 0;
+		const phase = first + (right ? 0.5 : 0) + 0.06;
+		stage.add(bone, 'rotation', (t) => {
+			const c = Math.cos(TAU * (t / ticks - phase));
+			// Arms reach further forward than back.
+			return [amount * (-c * 0.95 + 0.12), 0, 0];
+		});
+	}
+
+	const solve = () => legs.map((leg, i) => plant(stage, leg, paths[i]).reduce((most, pull, s) => (frac(s / SUB / ticks - phases[i]) < duty ? Math.max(most, pull) : most), 0));
+	let pulls = solve();
+	const carried = legs.every((leg) => rig.ancestors(leg.bone).includes(body));
+	if (carried && Math.max(...pulls) > 0.1) {
+		// The stride is longer than the legs reach from this height: real bodies ride lower then.
+		drop = Math.min(Math.max(...pulls), reach * 0.2);
+		const offsets = stage.at(body);
+		for (const offset of offsets) offset.position[1] -= drop;
+		pulls = solve();
+	}
+	return {
+		gait, stride, body, legs,
+		blocks: round(stride / duty / 16, 3),
+		lands: legs.map((leg, i) => ({ bone: leg.bone, tick: Math.round(frac(phases[i]) * ticks) % ticks, lifts: Math.round(frac(phases[i] + duty) * ticks) % ticks })),
+		dropped: round(drop, 2),
+		pulled: legs.map((leg, i) => ({ bone: leg.bone, by: round(pulls[i], 2) })).filter(({ by }) => by > 0.5),
+	};
+}
+
+/** Legs by name, the topmost bone of each: `left_leg`, `leg_front_right`, `hind_paw`. */
+export function findLegs(rig: Rig): Ref[] {
+	const named = rig.snapshot.bones.filter((bone) => /leg|paw|hoof|foot(?!er)|bacak/i.test(bone.name) && rig.cubes(bone.ref).length);
+	return named.filter((bone) => !rig.ancestors(bone.ref).some((ref) => named.some((other) => other.ref === ref))).map((bone) => bone.ref);
+}
