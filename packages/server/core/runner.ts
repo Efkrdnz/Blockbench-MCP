@@ -146,6 +146,11 @@ export class Runner {
 		const files = this.#files;
 		const bridge = this.#bridge;
 		let changes = 0;
+		/**
+		 * What the AI knew when this tool call began. Every request of the call is measured against it: if a tool reads the
+		 * model first and then writes, a user edit in between is still a conflict, because the AI has not been told yet.
+		 */
+		const known = new Map<string, Seen | undefined>();
 
 		const absorb = (uuid: string, sync: Sync) => {
 			session.seen.set(uuid, { epoch: sync.epoch, rev: sync.rev });
@@ -153,9 +158,10 @@ export class Runner {
 			collected.rev = sync.rev;
 			if (sync.reset) collected.reset = true;
 			if (sync.mine) collected.mine.push(sync.mine);
-			if (sync.user) collected.user.push(sync.user);
-			if (sync.external) collected.external.push(sync.external);
-			if (sync.peers) collected.peers.push(sync.peers);
+			// Same starting point every time, so the newest answer contains the earlier ones.
+			collected.user = sync.user ? [sync.user] : [];
+			collected.external = sync.external ? [sync.external] : [];
+			collected.peers = sync.peers ? [sync.peers] : [];
 			if (sync.mine && !isEmptyDiff(sync.mine)) changes++;
 		};
 		const project = () => this.#find(handle);
@@ -166,8 +172,11 @@ export class Runner {
 			const instance = target?.instance ?? options.instance ?? bridge.peers[0].instance;
 			let seen: Seen | undefined;
 			if (target) {
-				seen = session.seen.get(target.uuid);
-				if (rev !== undefined && changes === 0) seen = { epoch: seen?.epoch ?? target.epoch, rev };
+				if (!known.has(target.uuid)) {
+					const last = session.seen.get(target.uuid);
+					known.set(target.uuid, rev === undefined ? last : { epoch: last?.epoch ?? target.epoch, rev });
+				}
+				seen = known.get(target.uuid);
 			}
 			const response = await bridge.request({ instance, method, params, project: target?.uuid, seen, tool: tool.name }, options.timeout);
 			if (response.sync) absorb(target?.uuid ?? response.sync.project, response.sync);

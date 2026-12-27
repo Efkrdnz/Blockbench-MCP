@@ -5,7 +5,7 @@ export function checkDeclared(diff: Diff, before: Snapshot, named: readonly stri
 	const declared = new Set(named);
 	const known = new Set([...before.textures, ...before.animations].map((item) => item.uuid));
 	const stray = [...diff.changed, ...diff.removed].filter((item) => (item.kind === 'texture' || item.kind === 'animation') && known.has(item.uuid) && !declared.has(item.uuid));
-	// Deleting or renaming a bone changes the tracks that belong to it; the caller must name those animations too.
+	// Deleting an animated bone removes its tracks; the caller must name those animations too.
 	if (stray.length) throw new ToolError('INTERNAL', `The edit touched ${stray.map((item) => item.ref).join(', ')} without declaring it, so undo would not restore it.`);
 }
 

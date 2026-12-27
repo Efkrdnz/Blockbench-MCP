@@ -103,6 +103,7 @@ export default defineFeature({
 			async run({ path, name, content }) {
 				const before = new Set(ModelProject.all);
 				loadModelFile({ path, name, content });
+				if (Project && !before.has(Project)) expectReload(Texture.all.map((texture) => texture.uuid));
 				await settleTextures();
 				const project = Project as BB.Project;
 				if (!project || (before.has(project) && project.save_path !== path)) throw new ToolError('BAD_INPUT', `Blockbench could not open ${name}.`);
@@ -117,6 +118,19 @@ export default defineFeature({
 				const project = ModelProject.all.find((p) => p.uuid === uuid);
 				if (!project?.select()) throw new ToolError('NO_PROJECT', 'That project is not open any more.');
 				return {};
+			},
+		}),
+
+		/** Our notes in the project: brief, stage, waivers, palette, target, ext. `null` removes a field. */
+		'core.meta': defineMethod<{ patch: Record<string, unknown>; label: string }, unknown>({
+			mode: 'write',
+			project: true,
+			run({ patch, label }, ctx) {
+				const allowed = ['target', 'stage', 'brief', 'waivers', 'palette', 'ext'];
+				const unknown = Object.keys(patch).filter((key) => key !== 'locks' && !allowed.includes(key));
+				if (unknown.length) throw new ToolError('BAD_INPUT', `Unknown project notes: ${unknown.join(', ')}.`);
+				ctx.setMeta(Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value ?? undefined])), label);
+				return { meta: ctx.snapshot().meta };
 			},
 		}),
 

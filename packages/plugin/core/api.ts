@@ -16,7 +16,10 @@ export interface MethodContext {
 	transact<T>(options: TransactOptions, edit: () => T): Transaction<T>;
 	/** Our own notes in the project (brief, stage, palette, ext...). Not an undo step; locks are the user's and refused here. */
 	setMeta(patch: Partial<ProjectMeta>, label: string): void;
-	/** Writes down, in this AI's name, a change made without `transact`. Only for undo, redo and saving. */
+	/**
+	 * Writes down, in this AI's name, a change made without `transact`. Only for what the undo history cannot hold:
+	 * undo itself, saving, project settings such as name or java_block_version.
+	 */
 	record(label: string): void;
 	/** Handle, uuid or unique name to the live Blockbench object. Throw NOT_FOUND or AMBIGUOUS. */
 	node(ref: string): BB.Node;

@@ -128,6 +128,7 @@ function start(): () => void {
 	// A file's textures finish loading after the project is there. That is not an edit.
 	listen('load_project', () => {
 		const project = Project as BB.Project;
+		expectReload(Texture.all.map((texture) => texture.uuid));
 		void settleTextures().then(() => {
 			if (project && Project === project && journal.of(project).rev === 0) journal.rebase(project);
 		});

@@ -58,6 +58,16 @@ test('the newest revision is sent along, and an explicit one wins', async () => 
 	expect(bridge.calls.map((call) => call.seen?.rev)).toEqual([undefined, 5, 2]);
 });
 
+test('a tool that reads before it writes is still measured against what the AI knew', async () => {
+	let rev = 5;
+	const { run, bridge } = fakeRunner(probe(async (_input, ctx) => (await ctx.snapshot(), await ctx.call('x.go'), {})), fixture('creature'), { 'x.go': () => reply(1, { sync: { rev: ++rev, user: moved } }) });
+	await run('bb_probe');
+	const envelope = await run('bb_probe');
+	const second = bridge.calls.slice(2).map((call) => [call.method, call.seen?.rev]);
+	expect(second).toEqual([['core.snapshot', 6], ['x.go', 6]]);
+	expect(envelope.userEdits).toEqual(moved);
+});
+
 test('hooks: before can stop a call, after adds findings, and its failure changes nothing', async () => {
 	const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
 	const work = probe(async (_input, ctx) => (await ctx.call('x.go'), {}));
