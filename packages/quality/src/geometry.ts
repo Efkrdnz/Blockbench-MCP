@@ -179,7 +179,8 @@ const floating: Rule = {
 		const group = facts.cubes.map((_c, i) => i);
 		const root = (i: number): number => (group[i] === i ? i : (group[i] = root(group[i])));
 		const gap = (i: number, j: number) => -overlapDepth(boxes[i], boxes[j]);
-		for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (root(i) !== root(j) && gap(i, j) <= 0.3) group[root(i)] = root(j);
+		const apart = (a: CubeFacts, b: CubeFacts) => a.min.some((v, k) => v - b.max[k] > 0.3 || b.min[k] - a.max[k] > 0.3);
+		for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (root(i) !== root(j) && !apart(facts.cubes[i], facts.cubes[j]) && gap(i, j) <= 0.3) group[root(i)] = root(j);
 		const islands = new Map<number, number[]>();
 		boxes.forEach((_b, i) => islands.set(root(i), [...(islands.get(root(i)) ?? []), i]));
 		if (islands.size < 2) return [];

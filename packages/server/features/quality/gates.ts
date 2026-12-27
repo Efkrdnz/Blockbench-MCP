@@ -48,10 +48,12 @@ export async function requireOutline(ctx: ToolContext, before: string): Promise<
 	throw new ToolError('GATE', `You have not seen the silhouette of the current shape, so it is too early ${before}.`, 'Call bb_look with show "silhouette" from the front and the side. If a stranger could not name the thing, fix the big shapes first.');
 }
 
+/** What the target can load is the export's own business: it knows which target was asked for, and says it better. */
+const FIT = new Set(['geo.bounds', 'geo.odd_angle', 'rig.names']);
 /** Errors that stand in the way of an export. Judged as finished, whatever the stage says. */
 export async function standingErrors(ctx: ToolContext): Promise<Finding[]> {
 	const snapshot = await ctx.snapshot({ pixels: true });
-	return review(snapshot, { stage: 'final' }).findings.filter((finding) => finding.severity === 'error');
+	return review(snapshot, { stage: 'final' }).findings.filter((finding) => finding.severity === 'error' && !FIT.has(finding.rule));
 }
 export async function requireNoErrors(ctx: ToolContext): Promise<void> {
 	const errors = await standingErrors(ctx);

@@ -135,6 +135,8 @@ test('errors stop the export, tells do not, and only the user can let an error p
 	expect(bridge.snapshot.meta.waivers![0].reason).toContain('approved by the user');
 	expect((await run('bb_export')).ok).toBe(true);
 	expect((await bench(withDefect('geo.floating')).run('bb_export')).ok).toBe(true);
+	// Whether the game can load it is what the export itself checks, with its own words.
+	expect((await bench(withDefect('geo.bounds')).run('bb_export')).ok).toBe(true);
 	for (const name of ['creature', 'block', 'item'] as const) expect((await bench(fixture(name)).run('bb_export')).ok).toBe(true);
 });
 

@@ -18,20 +18,18 @@ const each = (id: string, about: string, severity: Severity, from: Rule['from'],
 	id, about, severity, from, area: 'animation', check: (facts) => clipsOf(facts).flatMap((c) => judge(c, facts) || []),
 });
 
-const unsupported = each('anim.easing_unsupported', 'keys the target cannot play', 'error', 'anim_block', ({ clip }, facts) => {
+const unsupported = each('anim.easing_unsupported', 'curves the target plays differently, or cannot play', 'error', 'anim_block', ({ clip }, facts) => {
 	const profile = facts.profile;
 	if (!profile?.animation) return null;
 	const out: Finding[] = [];
 	const keys = clip.tracks.flatMap((track) => track.keys.map((key) => ({ track, key })));
 	const list = (bad: typeof keys) => names(bad.map(({ track, key }) => `${boneName(facts, track.bone)} ${track.channel} at tick ${num(key.t)}`), 3);
-	const curves = keys.filter(({ key }) => !profile.interpolations.includes(key.interp));
-	if (curves.length) out.push(find('anim.easing_unsupported', 'error', [clip.ref], `${short(clip)}: ${plural(curves.length, 'key')} with ${names([...new Set(curves.map(({ key }) => key.interp))])} interpolation, which ${profile.label} cannot play: ${list(curves)}.`, { limit: profile.interpolations.join(', '), fix: 'Use linear or catmullrom, and add a key where the curve needs more shape.' }));
-	const easings = keys.filter(({ key }) => key.easing && key.easing !== 'linear' && !profile.easings.includes(key.easing));
-	if (easings.length) out.push(find('anim.easing_unsupported', 'error', [clip.ref], `${short(clip)}: ${plural(easings.length, 'key')} with the easing ${names([...new Set(easings.map(({ key }) => key.easing!))])}, which ${profile.label} does not know: ${list(easings)}.`, { fix: profile.easings.length ? 'Use one of the GeckoLib easings, such as easeInOutSine or easeOutQuad.' : 'Vanilla keyframes have no easing. Shape the move with extra keys.' }));
-	if (profile.format === 'modded_entity') {
-		const formulas = keys.filter(({ key }) => [...key.v, ...(key.post ?? [])].some((v) => typeof v === 'string'));
-		if (formulas.length) out.push(find('anim.easing_unsupported', 'error', [clip.ref], `${short(clip)}: ${plural(formulas.length, 'key')} with a formula: ${list(formulas)}. Vanilla keyframes hold only numbers.`, { fix: 'Replace the formula with keys.' }));
-	}
+	const vanilla = profile.format === 'modded_entity';
+	const curves = keys.filter(({ key }) => !profile.interpolations.includes(key.interp) || (vanilla && ((key.easing && key.easing !== 'linear') || [...key.v, ...(key.post ?? [])].some((v) => typeof v === 'string'))));
+	// The export writes these out tick by tick, so they look right. They only stop being keys that somebody can edit.
+	if (curves.length) out.push(find('anim.easing_unsupported', 'note', [clip.ref], `${short(clip)}: ${plural(curves.length, 'key')} with ${names([...new Set(curves.map(({ key }) => (profile.interpolations.includes(key.interp) ? key.easing ?? 'a formula' : key.interp)))])}, which ${profile.label} does not have: ${list(curves)}. The export will write one key per tick there.`, { limit: profile.interpolations.join(', '), fix: 'Fine if the game code needs no clean keys. Otherwise use linear or catmullrom and add a key where the curve needs more shape.' }));
+	const easings = vanilla ? [] : keys.filter(({ key }) => key.easing && key.easing !== 'linear' && !profile.easings.includes(key.easing));
+	if (easings.length) out.push(find('anim.easing_unsupported', 'error', [clip.ref], `${short(clip)}: ${plural(easings.length, 'key')} with the easing ${names([...new Set(easings.map(({ key }) => key.easing!))])}, which ${profile.label} does not know: ${list(easings)}.`, { fix: 'Use one of the GeckoLib easings, such as easeInOutSine or easeOutQuad.' }));
 	return out;
 });
 
