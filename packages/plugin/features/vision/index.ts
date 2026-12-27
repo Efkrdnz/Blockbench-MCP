@@ -23,16 +23,19 @@ export default defineFeature({
 				const { camera } = preview;
 				const { elements } = camera.matrixWorld;
 				const axis = (i: number) => [elements[i * 4], elements[i * 4 + 1], elements[i * 4 + 2]];
-				const selected: Ref[] = [...Group.all.filter((group) => group.selected), ...Outliner.selected].map((node: any) => ctx.ref(node));
+				// Selecting a bone also selects everything in it. Only what the user clicked is news.
+				const inside = (node: BB.Node): boolean => !!node.parent && node.parent !== 'root' && (Group.all as any[]).some((group) => group === node.parent && group.selected);
+				const selected: Ref[] = [...Group.all, ...Outliner.elements].filter((node) => node.selected && !inside(node)).map((node) => ctx.ref(node));
 				const animation = Modes.animate ? BBAnimation.selected : null;
 				return {
 					camera: {
-						eye: camera.position.toArray(), right: axis(0), up: axis(1), back: axis(2),
+						// Block models are drawn half a block away from their coordinates.
+						eye: camera.position.clone().sub(Canvas.scene.position).toArray(), right: axis(0), up: axis(1), back: axis(2),
 						width: preview.width, height: preview.height,
 						// Height of the view in model pixels, or the opening angle.
 						...(preview.isOrtho ? { tall: (camera.top - camera.bottom) / camera.zoom } : { fov: camera.fov, zoom: camera.zoom }),
 					},
-					selected: [...new Set(selected)],
+					selected,
 					...(animation ? { pose: { animation: ctx.ref(animation), tick: toTicks(Timeline.time) } } : {}),
 				};
 			},

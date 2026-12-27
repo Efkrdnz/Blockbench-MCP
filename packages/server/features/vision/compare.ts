@@ -3,6 +3,7 @@ import { defineTool, z, type ToolContext, type ToolOutput } from '../../core/api
 import { renderDiff } from '../../core/render.ts';
 import { VIEWS, type Camera } from './camera.ts';
 import { hex, Image, luminance, mix, textWidth, type Rgb } from './image.ts';
+import { zoomFor } from './atlas.ts';
 import { bareNotes } from './look.ts';
 import { bitmaps, buildScene, scenePoints, unpainted, type Bitmap, type Scene } from './scene.ts';
 import { boundsOrThrow, current, deskOf, frameSheet, num, parseViews, partsOf, png, recall, remember, VIEW_HELP, type Request, type Take } from './studio.ts';
@@ -151,7 +152,7 @@ function drawPairs(scenes: Scene[], requests: Request[], show: Show, cell: numbe
 	const { cameras, heights } = frameSheet(directions, () => points, cell, 1);
 	const background = backdrop(scenes[1].faces.length ? scenes[1] : scenes[0], show);
 	return requests.map((request, i) => {
-		const pictures = scenes.map((scene) => drawView(scene, cameras[i], { show, width: cell, height: heights[i], background, guides: bounds, label: false }));
+		const pictures = scenes.map((scene) => drawView(scene, cameras[i], { show, width: cell, height: heights[i], background, guides: show === 'silhouette' ? undefined : bounds, label: false }));
 		const marked = difference(pictures[0], pictures[1], background);
 		if (show !== 'clay') pictures.forEach((picture, k) => invisible[k].size && drawInvisible(picture, scenes[k], invisible[k]));
 		const cells = [pictures[0].image, pictures[1].image, marked.image];
@@ -191,23 +192,24 @@ function paintedTextures(before: Take, later: Take, diff: Diff): { image: Image;
 		const full = a.data.length / 4 / a.width;
 		const [x, y, w, h] = pixels.rect;
 		const left = Math.max(0, x - 2), top = Math.max(0, y - 2), right = Math.min(a.width, x + w + 2), bottom = Math.min(full, y + h + 2);
-		const zoom = Math.max(1, Math.min(24, Math.floor(360 / Math.max(right - left, bottom - top))));
+		const zoom = zoomFor(Math.max(right - left, bottom - top), 360, 24);
 		const cells = [0, 1, 2].map(() => new Image((right - left) * zoom, (bottom - top) * zoom));
 		const texel = (map: Bitmap, px: number, py: number): Rgb => {
 			const i = (py * map.width + px) * 4;
 			const paper: Rgb = (px + py) % 2 ? [218, 221, 226] : [201, 205, 211];
 			return mix(paper, [map.data[i], map.data[i + 1], map.data[i + 2]], map.data[i + 3] / 255);
 		};
-		for (let py = top; py < bottom; py++) {
-			for (let px = left; px < right; px++) {
+		for (let cy = 0; cy < cells[0].height; cy++) {
+			for (let cx = 0; cx < cells[0].width; cx++) {
+				const px = Math.min(right - 1, left + Math.floor(cx / zoom)), py = Math.min(bottom - 1, top + Math.floor(cy / zoom));
 				const [was, is] = [texel(a, px, py), texel(b, px, py)];
 				const i = (py * a.width + px) * 4;
 				const same = [0, 1, 2, 3].every((k) => a.data[i + k] === b.data[i + k]);
 				const grey = luminance(is) * 255;
 				const third = same ? mix([grey, grey, grey], PAPER, 0.65) : !b.data[i + 3] ? GONE : !a.data[i + 3] ? NEW : RECOLOURED;
-				[was, is, third].forEach((color, k) => cells[k].rect((px - left) * zoom, (py - top) * zoom, zoom, zoom, color));
+				[was, is, third].forEach((color, k) => cells[k].set(cx, cy, color));
 			}
 		}
-		return [{ image: sheet([cells]), note: `${change.ref}: ${pixels.count} px differ; shown x ${left} to ${right}, y ${top} to ${bottom}, 1 px = ${zoom} picture px.` }];
+		return [{ image: sheet([cells]), note: `${change.ref}: ${pixels.count} px differ; shown x ${left} to ${right}, y ${top} to ${bottom}, 1 px = ${num(zoom)} picture px.` }];
 	});
 }

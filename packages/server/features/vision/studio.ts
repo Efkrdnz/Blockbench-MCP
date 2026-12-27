@@ -91,7 +91,7 @@ export async function poseAt(ctx: ToolContext, animation: string, tick: number):
 	const take = await current(ctx);
 	const clip = resolveRef(take.snapshot.animations, animation, 'animation');
 	const { snapshot } = await current(ctx, [clip.ref]);
-	const frames = snapshot.motion![0].frames;
+	const { frames } = snapshot.motion!.find((m) => m.animation === clip.ref) ?? snapshot.motion![0];
 	const wanted = clip.loop === 'loop' && tick > clip.length && clip.length > 0 ? tick % clip.length : tick;
 	const frame = frames.reduce((best, f) => (Math.abs(f.t - wanted) < Math.abs(best.t - wanted) ? f : best));
 	return { take: { snapshot, meshes: take.meshes }, frame, ref: clip.ref };
@@ -119,8 +119,10 @@ export function frameSheet(directions: Direction[], points: (index: number) => I
 }
 
 /** The user's camera, scaled to a picture of the given width. */
-export function userCamera(at: Direction, desk: Desk['camera'], width: number): { camera: Camera; height: number } {
-	const height = Math.round(Math.min(width, Math.max(width * 0.4, (width * desk.height) / desk.width)));
+export function userCamera(
+	at: Direction, desk: Desk['camera'], width: number,
+	height = Math.round(Math.min(width, Math.max(width * 0.4, (width * desk.height) / desk.width))),
+): { camera: Camera; height: number } {
 	if (desk.fov !== undefined) return { height, camera: { ...at, scale: (height / 2 / Math.tan((desk.fov * Math.PI) / 360)) * (desk.zoom ?? 1), cx: width / 2, cy: height / 2 } };
 	const scale = height / desk.tall!;
 	const along = (axis: Vec3) => axis.reduce((sum, v, i) => sum + v * desk.eye[i], 0);

@@ -39,7 +39,7 @@ export const filmstrip = defineTool({
 		}
 		const clip = input.animation ? resolveRef(rest.animations, input.animation, 'animation') : rest.animations[0];
 		const { snapshot, meshes } = await current(ctx, [clip.ref]);
-		const full = snapshot.motion![0];
+		const full = snapshot.motion!.find((m) => m.animation === clip.ref) ?? snapshot.motion![0];
 		const [first, last] = input.range ?? [0, clip.length];
 		if (first > last || first > clip.length) throw new ToolError('BAD_INPUT', `The range ${first} to ${last} does not fit an animation of ${num(clip.length)} ticks.`);
 		const motion = { ...full, frames: full.frames.filter((frame) => frame.t >= first - 1e-6 && frame.t <= last + 1e-6) };
@@ -70,7 +70,7 @@ export const filmstrip = defineTool({
 
 		const draw = (index: number, v: number, fade?: number) =>
 			drawView(scenes[index], cameras[v], { show: input.show, width: cell, height: heights[v], background, guides: bounds, label: false, samples: 2, clashes: false, fade });
-		const columns = Math.max(1, Math.min(picked.length, Math.floor(1100 / cell)));
+		const columns = columnsFor(picked.length, Math.max(1, Math.floor(1100 / cell)));
 		const rows: Image[][] = [];
 		const isKey = new Set(keys.map(nearest));
 		for (let start = 0; start < picked.length; start += columns) {
@@ -113,6 +113,15 @@ export const filmstrip = defineTool({
 		return { text: text.join('\n'), images: [png(sheet(rows), `${clip.name}: ${names.join(' and ')}`)] };
 	},
 });
+
+/** As many side by side as fit, but rather fewer than a half-empty last row. */
+export function columnsFor(count: number, most: number): number {
+	if (count <= most) return count;
+	const left = (columns: number) => Math.ceil(count / columns) * columns - count;
+	let best = most;
+	for (let columns = most - 1; columns >= Math.max(2, Math.floor(most * 0.75)); columns--) if (left(columns) < left(best)) best = columns;
+	return best;
+}
 
 /** Outline of the pose shown before, where the current one does not cover it. */
 function ghostOutline(view: View, before: View): void {

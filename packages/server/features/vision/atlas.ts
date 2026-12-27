@@ -1,6 +1,6 @@
 import type { Ref, Snapshot, Vec2 } from '@bbmcp/contract';
 import type { Attachment } from '../../core/api.ts';
-import { hex, Image, textHeight, textWidth, type Rgb } from './image.ts';
+import { hex, Image, mix, textHeight, textWidth, type Rgb } from './image.ts';
 import type { Bitmap, Face, Scene } from './scene.ts';
 import { list } from './look.ts';
 import { png, num } from './studio.ts';
@@ -20,6 +20,11 @@ interface Area {
 const SIDE = { north: 'N', east: 'E', south: 'S', west: 'W', up: 'U', down: 'D' } as const;
 const GREY: [Rgb, Rgb] = [hex('#c9cdd3'), hex('#dadde2')];
 const ROOM = 800;
+
+/** Whole enlargement, or for big pictures a whole reduction: every second pixel, every third... */
+export function zoomFor(pixels: number, room: number, most: number): number {
+	return pixels <= room ? Math.min(most, Math.floor(room / pixels)) : 1 / Math.ceil(pixels / room);
+}
 
 /** The texture sheet, enlarged, with the outline of every cube face. The thick edge is the top of the face on the model. */
 export function drawAtlas(snapshot: Snapshot, scene: Scene, highlight: Map<number, number>, colors: Map<Ref, Rgb>): { images: Attachment[]; text: string[] } {
@@ -79,15 +84,15 @@ function drawSheet(bitmap: Bitmap | null, areas: Area[], width: number, height: 
 		right = Math.min(width, Math.ceil(Math.max(...chosen.map((a) => a.x2))) + 2);
 		bottom = Math.min(height, Math.ceil(Math.max(...chosen.map((a) => a.y2))) + 2);
 	}
-	const zoom = Math.max(1, Math.min(32, Math.floor(ROOM / Math.max(right - left, bottom - top))));
+	const zoom = zoomFor(Math.max(right - left, bottom - top), ROOM, 32);
 	const image = new Image((right - left) * zoom, (bottom - top) * zoom);
-	for (let y = top; y < bottom; y++) {
-		for (let x = left; x < right; x++) {
-			const [px, py] = [(x - left) * zoom, (y - top) * zoom];
-			image.rect(px, py, zoom, zoom, GREY[(x + y) % 2]);
+	for (let py = 0; py < image.height; py++) {
+		for (let px = 0; px < image.width; px++) {
+			const x = Math.min(right - 1, left + Math.floor(px / zoom)), y = Math.min(bottom - 1, top + Math.floor(py / zoom));
 			const i = (y * width + x) * 4;
-			if (bitmap && bitmap.data[i + 3]) image.rect(px, py, zoom, zoom, [bitmap.data[i], bitmap.data[i + 1], bitmap.data[i + 2]], bitmap.data[i + 3] / 255);
-			if ((owners.get(y * width + x)?.size ?? 0) > 1) for (let k = 0; k < zoom; k++) image.rect(px + k, py + ((k + zoom / 2) % zoom), Math.max(1, zoom / 6), Math.max(1, zoom / 6), ALARM);
+			const paper = GREY[(x + y) % 2];
+			image.set(px, py, bitmap?.data[i + 3] ? mix(paper, [bitmap.data[i], bitmap.data[i + 1], bitmap.data[i + 2]], bitmap.data[i + 3] / 255) : paper);
+			if ((owners.get(y * width + x)?.size ?? 0) > 1 && (px + py) % 8 < 3) image.set(px, py, ALARM);
 		}
 	}
 	const at = ([u, v]: Vec2): Vec2 => [(u - left) * zoom, (v - top) * zoom];
@@ -123,11 +128,15 @@ function drawSheet(bitmap: Bitmap | null, areas: Area[], width: number, height: 
 	say('Overlapping (magenta)', [...pairs].map(([codes, count]) => `${codes} ${count} px`));
 	say('Outside the texture', outside.map((area) => area.code));
 	say('Sharing one area', [...rectangles.values()].filter((group) => new Set(group.map((a) => a.cube)).size > 1).map((group) => group.map((a) => a.code).join(' = ')));
-	say('Texture pixels per model pixel not 1', areas.filter(wanted).flatMap((area) => {
+	const densities = areas.filter(wanted).map((area) => {
 		const { uv, points } = area.face;
-		const density = [1, 3].map((k) => Math.hypot(uv[k][0] - uv[0][0], uv[k][1] - uv[0][1]) / Math.hypot(...points[k].map((v, i) => v - points[0][i])));
-		return density.every((d) => Math.abs(d - 1) < 0.011) ? [] : [`${area.code} ${density.map(num).join('x')}`];
-	}));
+		return { area, size: [1, 3].map((k) => num(Math.round((Math.hypot(uv[k][0] - uv[0][0], uv[k][1] - uv[0][1]) / Math.hypot(...points[k].map((v, i) => v - points[0][i]))) * 50) / 50)).join('x') };
+	});
+	const votes = new Map<string, number>();
+	for (const { size } of densities) votes.set(size, (votes.get(size) ?? 0) + 1);
+	const [usual] = [...votes].sort((x, y) => y[1] - x[1])[0] ?? ['1x1'];
+	if (usual !== '1x1') notes.push(`Most faces have ${usual} texture pixels per model pixel.`);
+	say(`Pixels of another size than the usual ${usual}`, densities.filter(({ size }) => size !== usual).map(({ area, size }) => `${area.code} ${size}`));
 	if (bitmap) {
 		say('Nothing painted', areas.filter(wanted).filter((area) => {
 			let empty = true;
@@ -135,5 +144,5 @@ function drawSheet(bitmap: Bitmap | null, areas: Area[], width: number, height: 
 			return empty;
 		}).map((area) => area.code));
 	}
-	return { image, used: owners.size, notes, region: crop ? ` Shown: x ${left} to ${right}, y ${top} to ${bottom}, 1 px = ${zoom} picture px.` : ` 1 px = ${zoom} picture px.` };
+	return { image, used: owners.size, notes, region: crop ? ` Shown: x ${left} to ${right}, y ${top} to ${bottom}, 1 px = ${num(zoom)} picture px.` : ` 1 px = ${num(zoom)} picture px.` };
 }

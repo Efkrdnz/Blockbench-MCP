@@ -102,7 +102,7 @@ export interface View {
 export function drawView(scene: Scene, camera: Camera, options: ViewOptions): View {
 	const { show, width, height, background } = options;
 	const behind = new Image(width, height, background);
-	if (options.guides && show !== 'silhouette') drawGuides(behind, camera, options.guides, background);
+	if (options.guides) drawGuides(behind, camera, options.guides, background);
 	const samples = options.samples ?? (camera.straight && Number.isInteger(camera.scale) && !scene.faces.some(({ normal }) => normal.every((v) => Math.abs(v) < 0.999)) ? 1 : width * height > 120_000 ? 2 : 3);
 	const clashes = show === 'silhouette' || options.clashes === false ? 'off' : show === 'clay' || show === 'checker' ? 'always' : 'different';
 	const raster = rasterise(scene, camera, width, height, { paint: painter(show, scene, options.colors), background: behind, samples, clashes });

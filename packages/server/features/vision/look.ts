@@ -155,7 +155,7 @@ export function drawSheet(scene: Scene, requests: Request[], options: SheetOptio
 	return directions.map((d, i) => {
 		const own = requests[i].fixed && userCamera(d, requests[i].fixed!, options.cell);
 		return drawView(scenes[i], own ? own.camera : cameras[i], {
-			show: options.show, width: options.cell, height: own ? own.height : heights[i], background, guides: bounds,
+			show: options.show, width: options.cell, height: own ? own.height : heights[i], background, guides: options.show === 'silhouette' ? undefined : bounds,
 			highlight: options.highlight, invisible: options.invisible, fade: options.fade, colors: options.colors, label: options.cell >= 160,
 		});
 	});
