@@ -197,6 +197,45 @@ test('several textures, a film strip and turned faces in a block model', async (
 	expect(readFileSync(join(rig.folder, assets, 'lamp_block.png')).length).toBeGreaterThan(50);
 });
 
+test('play order and blending of an animated texture reach the .mcmeta', async () => {
+	mod('1.20.1');
+	await rig.open('block');
+	await rig.tool('bb_texture', { action: 'animate', frames: 3, frametime: 4, order: '1:20 2 3 2', interpolate: true });
+	expect((await rig.tool('bb_export')).text).toContain('block.png.mcmeta · 3 frames');
+	expect(JSON.parse(text('src/main/resources/assets/frogs/textures/block/block.png.mcmeta'))).toEqual({ animation: { frametime: 4, interpolate: true, frames: [{ index: 0, time: 20 }, 1, 2, 1] } });
+});
+
+/** The colour most pixels of the first texture have. */
+const mostUsed = async () => (await rig.tool('bb_texture', { action: 'view' })).text.match(/colours: (\S+)/)![1];
+
+test('a glow mask made with bb_texture lies where GeckoLib looks for it', async () => {
+	mod('1.21.1');
+	await rig.open('creature');
+	await rig.tool('bb_texture', { action: 'glow', colors: [await mostUsed()] });
+	const answer = await rig.tool('bb_export');
+	expect(answer.text).toContain('new AutoGlowingGeoLayer<>(this)');
+	expect(answer.text).not.toMatch(/left out: |another colour/);
+	const [base, mask] = ['creature', 'creature_glowmask'].map((name) => decodePng(readFileSync(join(rig.folder, `src/main/resources/assets/frogs/textures/entity/${name}.png`))));
+	expect([mask.width, mask.height]).toEqual([base.width, base.height]);
+	const lit = [...mask.rgba.keys()].filter((i) => i % 4 === 3 && mask.rgba[i]);
+	expect(lit.length).toBeGreaterThan(10);
+	expect(lit.every((i) => mask.rgba[i - 3] === base.rgba[i - 3])).toBe(true);
+});
+
+test('a glowing block: Blockbench opens the exported model and finds the bright faces on top', async () => {
+	mod('1.20.1');
+	await rig.open('block');
+	const before = (await snapshot()).cubes.length;
+	await rig.tool('bb_texture', { action: 'glow', colors: [await mostUsed()] });
+	const answer = await rig.tool('bb_export', { particle: 'minecraft:block/spruce_planks' });
+	expect(answer.text).toContain('equal to the model');
+	const json = text('src/main/resources/assets/frogs/models/block/block.json');
+	expect(JSON.parse(json).textures.particle).toBe('minecraft:block/spruce_planks');
+	await rig.reset();
+	await rig.bb.eval((content: string) => loadModelFile({ path: '/block.json', name: 'block.json', content }), json);
+	expect((await snapshot()).cubes.length).toBeGreaterThan(before);
+});
+
 test('a free angle set by the user is caught, not rounded away', async () => {
 	mod('1.20.1');
 	await rig.open('block');

@@ -1,15 +1,16 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Snapshot } from '@bbmcp/contract';
-import { fixture } from '@bbmcp/contract/fixtures';
+import { apply, makeRef, rotation, type Snapshot, type Vec3 } from '@bbmcp/contract';
+import { cube, fixture, model } from '@bbmcp/contract/fixtures';
 import { FakeBridge } from '@bbmcp/server/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { Runner } from '../../../core/runner.ts';
 import feature from '../index.ts';
-import { fitDisplay } from '../displayFit.ts';
+import { explain, fitDisplay, framing, holdOf, SIDES } from '../displayFit.ts';
 import { inspectMod } from '../mod.ts';
 import { className, constantName, resourceName, variableName } from '../names.ts';
+import { decodePng } from '../png.ts';
 import { fileAccess } from '../../../core/files.ts';
 import { awkward } from './models.ts';
 
@@ -208,6 +209,92 @@ describe('bb_export into a mod', () => {
 	});
 });
 
+/** A second picture of the same size that holds the first `count` pixels of the first one. */
+function addMask(model: Snapshot, name: string, count = 40): Snapshot {
+	const [base] = model.textures;
+	const uuid = '99999999-0000-4000-8000-000000000000';
+	const mask = { ...base, uuid, ref: makeRef(name, uuid), name, renderMode: 'emissive' };
+	const pixels = new Uint8Array(model.pixels![base.ref].length);
+	for (let at = 0, found = 0; at < pixels.length && found < count; at += 4) if (model.pixels![base.ref][at + 3]) {
+		pixels.set(model.pixels![base.ref].subarray(at, at + 4), at);
+		found++;
+	}
+	model.textures.push(mask);
+	model.pixels![mask.ref] = pixels;
+	return model;
+}
+
+describe('glow masks', () => {
+	test('a vanilla entity: beside the texture, with the layer to add, and not in place of the texture', async () => {
+		forge();
+		const model = addMask(awkward(), 'frog_eyes.png');
+		model.meta.target = 'vanilla_entity.1_20_1';
+		model.project.name = 'frog';
+		model.textures.reverse();
+		const answer = await session(model).run('bb_export');
+		expect(answer.error).toBeUndefined();
+		const pixels = (name: string) => Buffer.from(decodePng(readFileSync(join(root, `${ASSETS}/textures/entity/${name}.png`))).rgba);
+		expect(pixels('frog').equals(Buffer.from(model.pixels![model.textures[1].ref]))).toBe(true);
+		expect(pixels('frog_eyes').equals(Buffer.from(model.pixels![model.textures[0].ref]))).toBe(true);
+		expect(answer.text).toContain('RenderType.eyes(new ResourceLocation("frogs", "textures/entity/frog_eyes.png"))');
+		expect(answer.text).not.toMatch(/left out: |another colour/);
+		model.pixels![model.textures[0].ref][0] ^= 1;
+		model.pixels![model.textures[0].ref][3] = 255;
+		expect((await session(model).run('bb_export', { check_only: true })).text).toMatch(/1 of \d+ px in frog_eyes.* have another colour/);
+	});
+
+	test.each([[forge, '1_20_1', 'forge_data'], [neoforge, '1_21_1', 'neoforge_data']] as const)('a block: faces with shining pixels are drawn once more at full light', async (mod, version, key) => {
+		mod();
+		const { model, compiled } = block(`java_block.${version}`);
+		addMask(model, 'block_emissive.png');
+		const bench = session(model, { 'target.compile': () => ({ ...compiled, textures: model.textures.map((t, i) => ({ id: String(i), ref: t.ref, particle: false })) }) });
+		const answer = await bench.run('bb_export');
+		expect(answer.error).toBeUndefined();
+		const json = JSON.parse(read(`${ASSETS}/models/block/magma_lantern.json`));
+		expect(json.textures).toEqual({ 0: 'frogs:block/magma_lantern', 1: 'frogs:block/magma_lantern_emissive', particle: 'frogs:block/magma_lantern' });
+		expect(json.render_type).toBe('minecraft:cutout');
+		const bright = json.elements.filter((element: any) => element[key]);
+		expect(bright.length).toBeGreaterThan(0);
+		expect(bright.length).toBeLessThan(json.elements.length / 2);
+		for (const element of bright) {
+			expect(element[key].block_light).toBe(15);
+			const twin = json.elements.find((other: any) => !other[key] && String([other.from, other.to]) === String([element.from, element.to]));
+			for (const [side, face] of Object.entries<any>(element.faces)) expect({ ...face, texture: '#0' }).toEqual(twin.faces[side]);
+		}
+		expect(answer.text).toContain('equal to the model');
+	});
+
+	test('without Forge the picture is written and the answer says that nothing shines', async () => {
+		fabric();
+		const { model, compiled } = block('java_block.1_21_1');
+		addMask(model, 'block_emissive.png');
+		const answer = await session(model, { 'target.compile': () => compiled }).run('bb_export');
+		expect(answer.text).toContain('nothing shines yet');
+		expect(read(`${ASSETS}/textures/block/magma_lantern_emissive.png`)).toBeTruthy();
+		expect(JSON.parse(read(`${ASSETS}/models/block/magma_lantern.json`)).elements).toHaveLength(5);
+	});
+});
+
+test('breaking particles: chosen, remembered, and a warning when much of the texture is empty', async () => {
+	forge();
+	const { run, model } = block();
+	const particle = () => JSON.parse(read(`${ASSETS}/models/block/magma_lantern.json`)).textures.particle;
+	const pixels = model.pixels![model.textures[0].ref];
+	const clear = (share: number) => pixels.forEach((_v, i) => i % 4 === 3 && (pixels[i] = i / pixels.length < share ? 0 : 255));
+	clear(0.15);
+	expect((await run('bb_export')).text).not.toContain('Breaking particles');
+	clear(0.4);
+	expect((await run('bb_export')).text).toMatch(/Breaking particles .* 40% of it is transparent.*Pass particle/);
+	expect((await run('bb_export', { particle: 'block/spruce_planks' })).text).not.toContain('Breaking particles');
+	expect(particle()).toBe('minecraft:block/spruce_planks');
+	await run('bb_export');
+	expect(particle()).toBe('minecraft:block/spruce_planks');
+	await run('bb_export', { particle: model.textures[0].name });
+	expect(particle()).toBe('frogs:block/magma_lantern');
+	expect((await run('bb_export', { particle: 'minecraft:spruce' })).error!.next).toContain('minecraft:block/spruce_planks');
+	expect((await run('bb_export', { particle: 'nothing' })).error!.code).toBe('NOT_FOUND');
+});
+
 test('names', () => {
 	expect(resourceName('Bog Frog.png')).toBe('bog_frog');
 	expect(resourceName('BogFrogKing')).toBe('bog_frog_king');
@@ -218,13 +305,69 @@ test('names', () => {
 	expect(constantName('animation.bog_frog.idle', 'bog_frog')).toBe('IDLE');
 });
 
-test('display values: the fist closes at the grip, and a flat vanilla sword would get vanilla\'s own numbers', () => {
-	const model = fixture('item');
-	const values = fitDisplay(model, { style: 'handheld', grip: [8, 3, 8], size: 1, centred: false });
-	expect(values.thirdperson_righthand).toMatchObject({ rotation: [0, -90, 10], scale: [0.85, 0.85, 0.85] });
-	// Holding it further up moves it down by as much, along the blade.
-	const higher = fitDisplay(model, { style: 'handheld', grip: [8, 5, 8], size: 1, centred: false });
-	const moved = Math.hypot(...higher.thirdperson_righthand.translation!.map((v, i) => v - values.thirdperson_righthand.translation![i]));
-	expect(moved).toBeCloseTo(2 * 0.85, 1);
-	expect(values).not.toHaveProperty('thirdperson_lefthand');
+describe('display values', () => {
+	const fit = (options: object = {}, model = fixture('item')) => fitDisplay(model, { style: 'handheld', grip: [8, 3, 8], size: 1, centred: false, ...options });
+	const turned = (values: { rotation?: Vec3 }, v: Vec3) => apply(rotation(values.rotation!, 'XYZ'), v).map((n) => Math.round(n * 100) / 100 || 0);
+
+	test('the fist closes at the grip, and a flat vanilla sword would get vanilla\'s own numbers', () => {
+		const values = fit();
+		expect(values.thirdperson_righthand).toMatchObject({ rotation: [0, -90, 10], scale: [0.85, 0.85, 0.85] });
+		// Holding it further up moves it down by as much, along the blade.
+		const higher = fit({ grip: [8, 5, 8] });
+		const moved = Math.hypot(...higher.thirdperson_righthand.translation!.map((v, i) => v - values.thirdperson_righthand.translation![i]));
+		expect(moved).toBeCloseTo(2 * 0.85, 1);
+		expect(values).not.toHaveProperty('thirdperson_lefthand');
+	});
+
+	test('every side can be the edge: it ends up where vanilla has it, the blade stays', () => {
+		const vanilla = fit({ edge: 'west' });
+		for (const edge of ['east', 'north', 'south'] as const) {
+			const values = fit({ edge });
+			for (const slot of ['thirdperson_righthand', 'gui', 'fixed']) {
+				expect(turned(values[slot], [...SIDES[edge]])).toEqual(turned(vanilla[slot], [-1, 0, 0]));
+				expect(turned(values[slot], [0, 1, 0])).toEqual(turned(vanilla[slot], [0, 1, 0]));
+			}
+		}
+		expect(fit({ edge: 'east' }).thirdperson_righthand.rotation).toEqual([0, 90, -10]);
+	});
+
+	test('the edge is guessed from what stands out, a lying model is picked up', () => {
+		const at = (from: Vec3, to: Vec3) => cube(1, 'part', { from, to });
+		const axe = model({ cubes: [at([7.5, 0, 7.5], [8.5, 16, 8.5]), at([7.5, 11, 8.5], [8.5, 16, 13])] });
+		axe.project.format = 'java_block';
+		expect(holdOf(axe, { centred: false })).toMatchObject({ points: 'up', side: 'south', edge: [0, 0, 1] });
+		const lying = model({ cubes: [at([7.5, 7, -8], [8.5, 9, 12])] });
+		expect(holdOf(lying, { grip: [8, 8, 11], centred: false })).toMatchObject({ points: 'north', blade: [0, 0, -1] });
+	});
+
+	test.each([0.6, 1, 1.4, 1.8])('first person keeps the item in the picture at size %d', (size) => {
+		for (const edge of ['west', 'east', 'north', 'south'] as const) for (const yaw of [-20, 0, 25]) {
+			const text = framing(fixture('item'), fit({ size, edge, yaw }).firstperson_righthand, false);
+			expect(text).not.toContain('CUT');
+		}
+		expect(framing(fixture('item'), { ...fit().firstperson_righthand, translation: [14, 3, 0] }, false)).toContain('CUT OFF at the right');
+	});
+
+	test('the explanation tells the truth: moving a value moves the item that way', () => {
+		const item = fixture('item');
+		const values = fit().firstperson_righthand;
+		const text = explain('firstperson', values, holdOf(item, { centred: false }));
+		expect(text).toMatch(/translation: x right, y up, z nearer/);
+		expect(text).toContain('y west side left');
+		const more = values.rotation!.map((v, i) => v + (i === 1 ? 5 : 0)) as Vec3;
+		expect(turned({ rotation: more }, [-1, 0, 0])[0]).toBeLessThan(turned(values, [-1, 0, 0])[0]);
+		// The player's arm hangs down: what the numbers call z is up there.
+		expect(explain('thirdperson', fit().thirdperson_righthand, holdOf(item, { centred: false }))).toContain('translation: x outwards, y forward, z up');
+	});
+
+	test('bb_display shows what was asked for and refuses arguments that do nothing', async () => {
+		const item = fixture('item');
+		item.meta.target = 'java_block.1_20_1';
+		let display = {};
+		const { run } = session(item, { 'target.setDisplay': ({ slots }) => ({ display: (display = Object.fromEntries(Object.entries(slots).filter(([, v]) => v))) }), 'target.drawDisplay': () => ({}), 'target.display': () => ({ display }) });
+		expect((await run('bb_display', { edge: 'east' })).error!.message).toContain('fit');
+		const { text } = await run('bb_display', { fit: 'handheld', edge: 'east', views: ['firstperson'] });
+		expect(text).toMatch(/^Taken as: tip up, edge east\.\nfirstperson_righthand: .*\n  covers .*\n  more rotation: /);
+		expect(text!.match(/more rotation/g)).toHaveLength(1);
+	});
 });

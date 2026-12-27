@@ -1,5 +1,5 @@
 import type { TargetId } from '@bbmcp/contract';
-import type { Mappings, MinecraftVersion } from './mod.ts';
+import type { Loader, Mappings, MinecraftVersion } from './mod.ts';
 import { javaClasses } from './javaModel.ts';
 
 export type Kind = 'block' | 'item';
@@ -16,6 +16,7 @@ export interface Destination {
 	package: string;
 	minecraft: MinecraftVersion;
 	mappings: Mappings;
+	loader?: Loader;
 }
 
 const join = (...parts: string[]) => parts.filter((part) => part && part !== '.').join('/');
@@ -34,7 +35,11 @@ export function paths(target: TargetId, kind: Kind, to: Destination) {
 		blockstate: to.mod ? assets(`blockstates/${to.name}.json`) : join(to.folder, `${to.name}.blockstate.json`),
 		geo: assets(`geo/${group}/${to.name}.geo.json`),
 		animations: assets(`animations/${group}/${to.name}.animation.json`),
+		/** What the paths of the assets have in common. */
+		assets: to.mod ? join(to.folder, to.resources, 'assets', to.modId) : to.folder,
 		texture: (name: string) => assets(`textures/${group}/${name}.png`),
+		/** Path in Java code. */
+		textureFile: (name: string) => `textures/${group}/${name}.png`,
 		/** Path inside a model file. */
 		textureLink: (name: string) => `${to.modId}:${group}/${name}`,
 		javaModel: java(classes.model),

@@ -43,6 +43,30 @@ test('fit: pictures without touching the user\'s view, one undo step, values in 
 	expect((await rig.tool('bb_display', { views: [] })).text).toContain('thirdperson_righthand');
 });
 
+test('what is measured is what is drawn, at the size asked for', async () => {
+	await rig.open('item');
+	const answer = await rig.tool('bb_display', { fit: 'handheld', grip: [8, 3, 8], edge: 'east', yaw: 10, views: ['firstperson'], picture: 720 });
+	const drawn = await rig.bb.eval(async (data: string) => {
+		const image = new Image();
+		image.src = `data:image/png;base64,${data}`;
+		await image.decode();
+		const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+		const context = canvas.getContext('2d')!;
+		context.drawImage(image, 0, 0);
+		const { data: pixels } = context.getImageData(0, 0, image.width, image.height);
+		let left = image.width, right = 0, top = image.height;
+		for (let i = 0; i < pixels.length; i += 4) {
+			if (pixels[i] === pixels[0] && pixels[i + 1] === pixels[1] && pixels[i + 2] === pixels[2]) continue;
+			const x = (i / 4) % image.width;
+			[left, right, top] = [Math.min(left, x), Math.max(right, x + 1), Math.min(top, Math.floor(i / 4 / image.width))];
+		}
+		return { size: [image.width, image.height], covers: [left / image.width, right / image.width, top / image.height].map((v) => v * 100) };
+	}, answer.images[0].data.toString('base64'));
+	expect(drawn.size).toEqual([1280, 720]);
+	const told = /covers (\d+)-(\d+)% across, (\d+)-/.exec(answer.text)!.slice(1).map(Number);
+	told.forEach((value, i) => expect(Math.abs(value - drawn.covers[i])).toBeLessThan(2));
+});
+
 test('single slots, clearing, limits, and formats without display values', async () => {
 	await rig.open('block');
 	await rig.tool('bb_display', { fit: 'block', views: [] });

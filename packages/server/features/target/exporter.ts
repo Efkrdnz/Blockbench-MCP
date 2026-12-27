@@ -1,8 +1,9 @@
-import { TARGETS, type Animation, type Snapshot, type TargetId } from '@bbmcp/contract';
+import { resolveRef, TARGETS, ToolError, type Animation, type Snapshot, type TargetId } from '@bbmcp/contract';
 import { readBlockModel, type BlockModelJson, type DisplayJson } from './blockModel.ts';
 import { bakedKeys, boneOf, checkTracks, gameKeys, isExpression, LIMITS, type GameTrack, type Player } from './curves.ts';
 import { playGeoAnimations, writeGeoAnimations, type Effects, type GeoAnimationJson } from './geoAnimation.ts';
 import { readGeo, type GeoJson } from './geoModel.ts';
+import { glowMasks, mainTexture, maskNotes, overlay, shiningQuads } from './glow.ts';
 import { animationConstants, javaClasses, playJavaAnimations, readJavaModel, writeJavaAnimations, writeJavaModel } from './javaModel.ts';
 import { resourceName, unique } from './names.ts';
 import { paths, type Destination, type Kind } from './placement.ts';
@@ -24,8 +25,16 @@ export interface Bundle {
 	/** What was compared. */
 	checked: string[];
 	notes: string[];
-	/** One line of code that uses the result. */
+	/** What to write in the mod to use the result. */
 	usage: string[];
+}
+export interface BundleOptions {
+	target: TargetId;
+	kind: Kind;
+	to: Destination;
+	companions: boolean;
+	/** Texture of the breaking particles: a resource such as minecraft:block/stone, or a texture of the model. */
+	particle?: string;
 }
 /** What Blockbench's own exporter delivers. */
 export interface Compiled {
@@ -41,7 +50,7 @@ export function toJson(value: unknown): string {
 }
 
 /** `snapshot` needs pixels, and motion when the target has animations. */
-export function buildBundle(snapshot: Snapshot, compiled: Compiled, target: TargetId, kind: Kind, to: Destination, companions: boolean): Bundle {
+export function buildBundle(snapshot: Snapshot, compiled: Compiled, { target, kind, to, companions, particle }: BundleOptions): Bundle {
 	const bundle: Bundle = { files: [], differences: [], checked: [], notes: [], usage: [] };
 	const at = paths(target, kind, to);
 	const profile = TARGETS[target];
@@ -50,32 +59,62 @@ export function buildBundle(snapshot: Snapshot, compiled: Compiled, target: Targ
 	if (profile.format === 'java_block') {
 		const { model, textures } = compiled.block!;
 		const used = new Set(quads.map((quad) => quad.texture));
-		const links = nameTextures(bundle, snapshot, textures.filter((t) => used.has(t.ref) || t.particle).map((t) => t.ref), at, to.name);
+		const chosen = particleOf(snapshot, particle ?? textures.find((t) => t.particle)?.ref ?? textures.find((t) => used.has(t.ref))?.ref);
+		const links = nameTextures(bundle, snapshot, textures.map((t) => t.ref).filter((ref) => used.has(ref) || ref === chosen.ref), at, to.name);
+		const glows = glowMasks(snapshot).filter(({ base }) => used.has(base.ref));
+		for (const glow of glows) {
+			const name = `${links.get(glow.base.ref)!.split('/').at(-1)}_emissive`;
+			pushTexture(bundle, snapshot, glow.mask.ref, at.texture(name), 'glow mask');
+			links.set(glow.mask.ref, at.textureLink(name));
+			bundle.notes.push(...maskNotes(snapshot, glow));
+		}
 		const out: BlockModelJson = {};
 		if (model.parent) out.parent = model.parent;
 		// Without a parent a block has no idea how to lie in a hand.
 		else if (kind === 'block') out.parent = 'minecraft:block/block';
-		out.textures = Object.fromEntries(textures.filter((t) => links.has(t.ref)).map((t) => [t.id, links.get(t.ref)!]));
-		const particle = textures.find((t) => t.particle && links.has(t.ref)) ?? textures.find((t) => links.has(t.ref));
-		if (particle) out.textures.particle = links.get(particle.ref)!;
+		const lights = to.loader === 'forge' || to.loader === 'neoforge';
+		const shining = lights ? glows.flatMap((glow) => shiningQuads(snapshot, glow, quads)) : [];
+		const inModel = textures.filter((t) => links.has(t.ref) && (shining.length || used.has(t.ref) || t.ref === chosen.ref));
+		out.textures = Object.fromEntries(inModel.map((t) => [t.id, links.get(t.ref)!]));
+		if (chosen.link ?? chosen.ref) out.textures.particle = chosen.link ?? links.get(chosen.ref!)!;
+		if (kind === 'block') warnParticle(bundle, snapshot, chosen.ref);
 		const { textures: _textures, parent: _parent, ...rest } = model;
+		if (shining.length) {
+			const ids = new Map(textures.map((t) => [t.ref, t.id]));
+			const key = to.loader === 'neoforge' && to.minecraft !== '1.20.1' ? 'neoforge_data' : 'forge_data';
+			rest.elements = [...rest.elements!, ...glows.flatMap((glow) => overlay(snapshot, glow, rest.elements!, ids, key))];
+			// The mask is mostly empty: a solid model would draw that black.
+			rest.render_type ??= 'minecraft:cutout';
+			bundle.notes.push(`The glow mask lies over the model once more at full light (${key}), on ${shining.length} face${shining.length === 1 ? '' : 's'}.${kind === 'block' ? ' It lights nothing around it: for that add .lightLevel(state -> 7) to the block\'s properties.' : ''}`);
+		} else if (glows.length) {
+			bundle.notes.push(`The game's block and item models know no glow mask, so nothing shines yet. ${lights ? 'No face shows a pixel of it.' : `In a Forge or NeoForge mod the export lights these faces; elsewhere give the whole block light with ${to.mappings === 'yarn' ? '.luminance' : '.lightLevel'}(state -> 7).`}`);
+		}
 		const text = toJson({ ...out, ...rest });
-		bundle.files.push({ path: at.blockModel, data: text, what: `${kind} model` });
+		bundle.files.unshift({ path: at.blockModel, data: text, what: `${kind} model` });
 
 		const back = new Map([...links].map(([ref, link]) => [link, ref]));
 		const read = readBlockModel(JSON.parse(text)).map((quad) => ({ ...quad, texture: back.get(quad.texture!) }));
-		compare(bundle, quads, read);
+		compare(bundle, [...quads, ...shining], read);
 		if (kind === 'item' && !Object.keys(compiled.display).length) bundle.notes.push('No display values yet: the item will sit wrong in the hand and the inventory. Set them with bb_display.');
 		if (companions && kind === 'block') starters(bundle, at, to, { parent: `${to.modId}:block/${to.name}` });
-		if (kind === 'block' && [...used].some((ref) => hasHoles(snapshot, ref))) {
+		if (kind === 'block' && !rest.render_type && [...used].some((ref) => hasHoles(snapshot, ref))) {
 			bundle.notes.push(`The texture has transparent pixels. ${to.mappings === 'yarn' ? 'Register the block with BlockRenderLayerMap as cutout' : 'Add "render_type": "minecraft:cutout" to the model or set the cutout render type in code'}, otherwise they show up black.`);
 		}
 		return bundle;
 	}
 
-	const [texture] = snapshot.textures;
+	const texture = mainTexture(snapshot);
 	pushTexture(bundle, snapshot, texture.ref, at.texture(to.name));
-	const location = `"${to.modId}", "${to.name}"`;
+	const [glow] = glowMasks(snapshot);
+	if (glow) {
+		// GeckoLib looks for exactly this name beside the texture. The game itself has no rule, its own mobs use _eyes.
+		pushTexture(bundle, snapshot, glow.mask.ref, at.texture(to.name + MASK[profile.format]), 'glow mask');
+		bundle.notes.push(...maskNotes(snapshot, glow));
+	}
+	const identifier = (path: string) => {
+		const make = to.mappings === 'yarn' ? (to.minecraft === '1.20.1' ? 'new Identifier' : 'Identifier.of') : to.minecraft === '1.20.1' ? 'new ResourceLocation' : 'ResourceLocation.fromNamespaceAndPath';
+		return `${make}("${to.modId}", "${path}")`;
+	};
 
 	if (profile.format === 'geckolib_model') {
 		const geo = structuredClone(compiled.geo!);
@@ -91,22 +130,23 @@ export function buildBundle(snapshot: Snapshot, compiled: Compiled, target: Targ
 			const text = animate(bundle, snapshot, { write, play: (text) => playGeoAnimations(JSON.parse(text) as GeoAnimationJson, to.minecraft), expressions: true });
 			bundle.files.push({ path: at.animations, data: text, what: 'GeckoLib animations' });
 		}
+		const chosen = particleOf(snapshot, particle ?? texture.ref);
+		const particles = { particle: chosen.link ?? at.textureLink(to.name) };
 		if (target === 'geckolib4.item' || (target === 'geckolib4.block' && companions)) {
-			const item: BlockModelJson = { parent: 'builtin/entity' };
-			item.textures = { particle: at.textureLink(to.name) };
+			const item: BlockModelJson = { parent: 'builtin/entity', textures: particles };
 			if (Object.keys(compiled.display).length) item.display = compiled.display;
 			else bundle.notes.push('No display values yet: the item will sit wrong in the hand and the inventory. Set them with bb_display.');
 			bundle.files.push({ path: at.itemModel, data: toJson(item), what: 'item model with the display values' });
 			readBlockModel(item);
 		}
 		if (target === 'geckolib4.block' && companions) {
-			bundle.files.push({ path: at.blockModel, data: toJson({ textures: { particle: at.textureLink(to.name) } }), what: 'block model for the breaking particles', starter: true });
+			warnParticle(bundle, snapshot, chosen.ref);
+			bundle.files.push({ path: at.blockModel, data: toJson({ textures: particles }), what: 'block model for the breaking particles', starter: true });
 			bundle.files.push({ path: at.blockstate, data: toJson({ variants: { '': { model: `${to.modId}:block/${to.name}` } } }), what: 'blockstate', starter: true });
 		}
-		const maker = to.minecraft === '1.20.1' ? `new ResourceLocation(${location})` : `ResourceLocation.fromNamespaceAndPath(${location})`;
-		const id = to.mappings === 'yarn' ? maker.replace('ResourceLocation.fromNamespaceAndPath', 'Identifier.of').replace('ResourceLocation', 'Identifier') : maker;
 		if (at.group === 'armor') bundle.usage.push(`Files lie under geo/armor, animations/armor and textures/armor. Point your GeoModel at ${to.modId}:geo/armor/${to.name}.geo.json.`);
-		else bundle.usage.push(`new Defaulted${at.group[0].toUpperCase()}${at.group.slice(1)}GeoModel<>(${id}) finds all of them.`);
+		else bundle.usage.push(`new Defaulted${at.group[0].toUpperCase()}${at.group.slice(1)}GeoModel<>(${identifier(to.name)}) finds all of them.`);
+		if (glow) bundle.usage.push('Glow: addRenderLayer(new AutoGlowingGeoLayer<>(this)); in the constructor of the renderer.');
 		if (snapshot.animations.length) bundle.usage.push(`Animation names: ${snapshot.animations.map((a) => a.name).join(', ')}`);
 		return bundle;
 	}
@@ -126,7 +166,36 @@ export function buildBundle(snapshot: Snapshot, compiled: Compiled, target: Targ
 		if (snapshot.animations.some((animation) => animation.loop === 'once')) bundle.notes.push('The game holds the last frame of an animation that does not loop until its AnimationState is stopped.');
 	}
 	bundle.usage.unshift(`Register ${classes.model}.LAYER with ${classes.model}::${to.mappings === 'yarn' ? 'getTexturedModelData' : 'createBodyLayer'}, then build the model from context.${to.mappings === 'yarn' ? 'getPart' : 'bakeLayer'}(${classes.model}.LAYER) in the renderer.`);
+	if (glow) {
+		const link = identifier(at.textureFile(`${to.name}_eyes`));
+		bundle.usage.push(to.mappings === 'yarn'
+			? `Glow: addFeature(new EyesFeatureRenderer<>(this) { public RenderLayer getEyesTexture() { return RenderLayer.getEyes(${link}); } }); in the constructor of the renderer.`
+			: `Glow: addLayer(new EyesLayer<>(this) { public RenderType renderType() { return RenderType.eyes(${link}); } }); in the constructor of the renderer.`);
+	}
 	return bundle;
+}
+
+const MASK = { geckolib_model: '_glowmask', modded_entity: '_eyes', java_block: '_emissive' } as const;
+
+/** A resource of the game or another mod is taken as it is, everything else has to be a texture of the model. */
+function particleOf(snapshot: Snapshot, wanted: string | undefined): { link?: string; ref?: string } {
+	if (!wanted) return {};
+	if (/^([a-z0-9_.-]+:)?(block|item)\/[a-z0-9_./-]+$/.test(wanted) && !wanted.endsWith('.png')) return { link: wanted.includes(':') ? wanted : `minecraft:${wanted}` };
+	const named = snapshot.textures.find((texture) => texture.name === wanted || texture.name === `${wanted}.png`);
+	if (!named && wanted.includes(':')) throw new ToolError('BAD_INPUT', `"${wanted}" is not the name of a block or item texture.`, 'Write it like minecraft:block/spruce_planks, or name a texture of the model.');
+	return { ref: named?.ref ?? resolveRef(snapshot.textures, wanted, 'texture').ref };
+}
+
+/** Each particle shows a random quarter of the picture, empty pixels included. */
+function warnParticle(bundle: Bundle, snapshot: Snapshot, ref: string | undefined): void {
+	const texture = snapshot.textures.find((t) => t.ref === ref);
+	if (!texture) return;
+	// The game drops what is less than a tenth opaque. Of a film strip the first frame counts.
+	const pixels = snapshot.pixels![texture.ref].subarray(0, texture.width * Math.round(texture.width * (texture.uvHeight / texture.uvWidth)) * 4);
+	let empty = 0;
+	for (let at = 3; at < pixels.length; at += 4) if (pixels[at] < 26) empty++;
+	const share = empty / (pixels.length / 4);
+	if (share > 0.2) bundle.notes.push(`Breaking particles come from the whole of ${texture.ref}, and ${Math.round(share * 100)}% of it is transparent: many would be invisible. Pass particle, a vanilla texture of the same material such as minecraft:block/spruce_planks.`);
 }
 
 function compare(bundle: Bundle, model: ReturnType<typeof snapshotQuads>, file: ReturnType<typeof snapshotQuads>): void {
@@ -207,14 +276,14 @@ function nameTextures(bundle: Bundle, snapshot: Snapshot, refs: string[], at: Re
 	}));
 }
 
-function pushTexture(bundle: Bundle, snapshot: Snapshot, ref: string, path: string): void {
+function pushTexture(bundle: Bundle, snapshot: Snapshot, ref: string, path: string, what = 'texture'): void {
 	const texture = snapshot.textures.find((t) => t.ref === ref)!;
 	const pixels = snapshot.pixels![ref];
 	const data = encodePng(pixels, texture.width, texture.height);
-	bundle.files.push({ path, data, what: 'texture' });
+	bundle.files.push({ path, data, what });
 	const read = decodePng(data);
 	if (read.width !== texture.width || !Buffer.from(read.rgba).equals(Buffer.from(pixels))) bundle.differences.push(`${ref}: the picture changed while it was written`);
-	bundle.checked.push(`${texture.width}x${texture.height} texture`);
+	bundle.checked.push(`${texture.width}x${texture.height} ${what}`);
 	const frames = texture.height / texture.width / (texture.uvHeight / texture.uvWidth);
 	if (frames > 1 && frames % 1 === 0) {
 		const animation = { frametime: texture.frameTime ?? 1, ...(texture.frameInterpolate ? { interpolate: true } : {}), ...(texture.frameOrder ? { frames: texture.frameOrder } : {}) };

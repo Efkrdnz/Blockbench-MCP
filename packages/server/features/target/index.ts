@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative } from 'node:path';
-import { TARGETS, ToolError, type Snapshot, type TargetId, type Vec3 } from '@bbmcp/contract';
+import { TARGETS, ToolError, type Snapshot, type TargetId } from '@bbmcp/contract';
 import { target as targetId, vec3 } from '@bbmcp/contract/schemas';
 import { defineFeature, defineTool, z, type ToolContext } from '../../core/api.ts';
 import { DISPLAY_SLOTS, type DisplayJson } from './blockModel.ts';
-import { fitDisplay, GECKO_LIFT } from './displayFit.ts';
+import { explain, fitDisplay, framing, GECKO_LIFT, holdOf, SIDES, type Side } from './displayFit.ts';
 import { buildBundle, type Compiled, type OutputFile } from './exporter.ts';
 import { describeProblem, limitProblems } from './limits.ts';
 import { inspectMod, MAPPINGS, MINECRAFT, type Mappings, type MinecraftVersion, type ModProject } from './mod.ts';
 import { isModId, isResourceName, resourceName } from './names.ts';
 import { paths, type Destination, type Kind } from './placement.ts';
+import { exportedCubes } from './quads.ts';
 
 /** Kept in the .bbmodel, so that the next export needs no arguments. */
 interface Settings {
@@ -20,6 +21,7 @@ interface Settings {
 	minecraft?: MinecraftVersion;
 	mappings?: Mappings;
 	package?: string;
+	particle?: string;
 	/** Fingerprints of the files as we wrote them. A file that still has its fingerprint may be replaced without asking. */
 	written?: Record<string, string>;
 }
@@ -35,7 +37,7 @@ const where = {
 	mappings: z.enum(MAPPINGS).optional().describe('Names used in Java classes. Read from the build files when left out'),
 	package: z.string().regex(/^[a-z_][\w]*(\.[a-z_][\w]*)*$/i, 'must be a Java package').optional().describe('Vanilla entities: package of the model class. Default: <package of the mod>.client.model'),
 };
-type Where = { [K in keyof typeof where]?: z.infer<(typeof where)[K]> };
+type Where = { [K in keyof typeof where]?: z.infer<(typeof where)[K]> } & { particle?: string };
 
 function merge(stored: Settings, input: Where): Settings {
 	const out: Settings = { ...stored };
@@ -55,6 +57,7 @@ function merge(stored: Settings, input: Where): Settings {
 	if (input.minecraft) out.minecraft = input.minecraft;
 	if (input.mappings) out.mappings = input.mappings;
 	if (input.package) out.package = input.package;
+	if (input.particle) out.particle = input.particle;
 	return out;
 }
 
@@ -95,6 +98,7 @@ async function destination(ctx: ToolContext, snapshot: Snapshot, target: TargetI
 			package: own ?? 'com.example.client.model',
 			minecraft,
 			mappings: settings.mappings ?? mod?.mappings ?? 'mojmap',
+			loader: mod?.loader,
 		},
 	};
 }
@@ -138,15 +142,16 @@ const target = defineTool({
 		const { limits } = profile;
 		lines.push([
 			profile.boxUv ? 'box UV' : 'per-face UV',
-			profile.singleTexture ? 'one texture' : 'several textures',
+			profile.singleTexture ? 'one texture and a glow mask for it' : 'several textures',
 			profile.bones ? 'bones' : 'no bones',
 			limits.bounds ? `corners within ${limits.bounds.min[0]}..${limits.bounds.max[0]}` : '',
 			limits.cubeAngles ? `cube angles ${limits.cubeAngles.join(', ')}${limits.singleAxis ? ' around one axis' : ''}` : 'free angles',
 			profile.animation ? `animation: ${profile.format === 'geckolib_model' ? 'linear, step, catmullrom and all GeckoLib easings' : 'linear and catmullrom'}, everything else is written as one key per tick` : 'no animation in the file',
 		].filter(Boolean).join(' · '));
 
-		const problems = limitProblems(snapshot, profile);
-		lines.push(problems.length ? 'Does not fit yet:' : 'Everything in the model fits.', ...problems.map((problem) => `  ${describeProblem(problem)}`));
+		const problems = exportedCubes(snapshot).length ? limitProblems(snapshot, profile) : [];
+		if (!exportedCubes(snapshot).length) lines.push('The model is still empty.');
+		else lines.push(problems.length ? 'Does not fit yet:' : 'Everything in the model fits.', ...problems.map((problem) => `  ${describeProblem(problem)}`));
 
 		// Where files go is an extra: a project may have a target long before there is a mod.
 		try {
@@ -174,7 +179,7 @@ const exporter = defineTool({
 	name: 'bb_export',
 	title: 'Export for the game',
 	description: [
-		'Writes everything the game needs for the project\'s target into the mod: block or item model, GeckoLib model and animations, or Java model and animation classes, plus the texture.',
+		'Writes everything the game needs for the project\'s target into the mod: block or item model, GeckoLib model and animations, or Java model and animation classes, plus the texture and its glow mask. Says which lines of code the mod needs.',
 		'Before anything is written, the files are read back the way Minecraft or GeckoLib reads them and compared with the model: every face, its piece of the texture, every bone, every animated channel at every tick. If something differs, nothing is written and you are told what.',
 		'Files that someone changed by hand since the last export are left alone unless overwrite is set. check_only does it all except writing.',
 	].join('\n'),
@@ -182,6 +187,7 @@ const exporter = defineTool({
 	effect: 'write',
 	input: {
 		...where,
+		particle: z.string().max(200).optional().describe('Blocks and items: texture of the breaking particles, e.g. minecraft:block/spruce_planks, or a texture of the model. Remembered. Default: the model\'s own'),
 		check_only: z.boolean().default(false).describe('Compare and list the files, write nothing'),
 		companions: z.boolean().default(false).describe('Blocks: also write a simple blockstate and item model if the mod has none'),
 		overwrite: z.boolean().default(false).describe('Replace files that were changed by hand or come from elsewhere. Only when the user agrees'),
@@ -204,7 +210,10 @@ const exporter = defineTool({
 			compiled.geo = (await ctx.call<{ model: NonNullable<Compiled['geo']> }>('target.compile', { what: 'geo' })).value.model;
 			if (snapshot.animations.some((animation) => animation.effects)) compiled.effects = (await ctx.call<{ effects: NonNullable<Compiled['effects']> }>('target.compile', { what: 'effects' })).value.effects;
 		}
-		const bundle = buildBundle(snapshot, compiled, id, settings.kind ?? 'block', to, companions);
+		if (input.particle && !/^java_block|block$|item$/.test(id)) throw new ToolError('BAD_INPUT', `particle is for blocks and items, not for ${id}.`);
+		if (input.particle && id === 'geckolib4.block' && !companions) throw new ToolError('BAD_INPUT', 'The particle texture stands in the block model, which is written only with companions: true.');
+		const kind = settings.kind ?? 'block';
+		const bundle = buildBundle(snapshot, compiled, { target: id, kind, to, companions, particle: settings.particle });
 
 		const { differences } = bundle;
 		const list = [...differences.slice(0, 12).map((line) => `  ${line}`), ...(differences.length > 12 ? [`  … ${differences.length - 12} more`] : [])].join('\n');
@@ -226,10 +235,7 @@ const exporter = defineTool({
 			throw new ToolError('CONFLICT', `These files were changed by hand or come from elsewhere: ${blocked.join(', ')}. Nothing was written.`, 'Ask the user whether they may be replaced, then pass overwrite: true. Or pick another name.');
 		}
 
-		const lines: string[] = [];
-		const mark = ({ key, file, same }: (typeof plan)[number]) => `  ${key} · ${file.what}${same ? ' · unchanged' : ''}`;
-		if (check_only) lines.push('Nothing written. An export would write:', ...plan.map(mark));
-		else {
+		if (!check_only) {
 			const fresh: Record<string, string> = { ...written };
 			for (const { file, key, same } of plan) {
 				if (!same) {
@@ -239,27 +245,34 @@ const exporter = defineTool({
 				fresh[key] = fingerprint(file.data);
 			}
 			await remember(ctx, snapshot, { ...settings, written: fresh }, 'Export');
-			lines.push('Written:', ...plan.map(mark));
 		}
+		const lines = [differences.length
+			? `${check_only ? 'Nothing written' : 'Written on request'}, DIFFERENT IN THE GAME:\n${list}`
+			: `${check_only ? 'Nothing written, this was a check' : 'Written'}. Read back for ${to.minecraft} and equal to the model: ${bundle.checked.join(', ')}.`];
 		if (blocked.length) lines.push(`Changed by hand, an export would stop at: ${blocked.join(', ')}`);
+		// The folder once, not on every line.
+		const assets = `${short(ctx, paths(id, kind, to).assets)}/`;
+		const inAssets = plan.some(({ key }) => key.startsWith(assets));
+		if (inAssets) lines.push(assets);
+		lines.push(...plan.map(({ key, file, same }) => `  ${inAssets && key.startsWith(assets) ? key.slice(assets.length) : key} · ${file.what}${same ? ' · unchanged' : ''}`));
 		if (kept.length) lines.push(`Already there, left as they are: ${kept.join(', ')}`);
-		lines.push(differences.length ? `DIFFERENT IN THE GAME, written on request:\n${list}` : `Read back for ${to.minecraft} and equal to the model: ${bundle.checked.join(', ')}.`);
-		for (const text of [...problems.map(describeProblem), ...bundle.notes]) lines.push(`Note: ${text}`);
-		if (!check_only && bundle.usage.length) lines.push('In the mod:', ...bundle.usage.map((line) => `  ${line}`));
+		if (bundle.usage.length) lines.push('In the mod:', ...bundle.usage.map((line) => `  ${line}`));
+		for (const text of [...bundle.notes, ...problems.map((problem) => describeProblem(problem).replace('[note] ', ''))]) lines.push(`Note: ${text}`);
 		if (!to.mod) lines.push('These are loose files. In the mod they belong under src/main/resources/assets/<mod id>, Java classes under src/main/java.');
 		return { text: lines.join('\n') };
 	},
 });
 
 const slotValues = z.object({ rotation: vec3.optional(), translation: vec3.optional(), scale: vec3.optional() });
-const VIEWS = ['gui', 'firstperson', 'thirdperson', 'ground'] as const;
+const VIEWS = { gui: 'gui', firstperson: 'firstperson_righthand', thirdperson: 'thirdperson_righthand', ground: 'ground' } as const;
+type View = keyof typeof VIEWS;
 
 const display = defineTool({
 	name: 'bb_display',
 	title: 'How an item sits in hand and inventory',
 	description: [
-		'Sets the display values of an item or block model and shows the result: inventory slot, first person, third person, on the ground.',
-		'fit works them out from the model\'s real size. handheld: a sword, tool or staff that stands upright in the project; pass grip, the point where the fist closes. block: like a vanilla block.',
+		'Sets the display values of an item or block model and shows the result: inventory slot, first person, third person, dropped on the ground. Says for each slot which value moves what, and in first person how much of the screen the item covers.',
+		'fit works all slots out from the model\'s real size. handheld: a sword, tool or staff, blade pointing up in the project; pass grip, the point where the fist closes, and edge, the side that strikes. First person is chosen so that the item stays in the picture. block: like a vanilla block.',
 		'slots sets single values, in degrees, pixels and factors; null clears a slot. Left-hand slots are normally left empty, the game mirrors the right hand.',
 		'Without fit and slots it only shows the current state.',
 	].join('\n'),
@@ -268,22 +281,28 @@ const display = defineTool({
 	input: {
 		fit: z.enum(['handheld', 'block']).optional().describe('Work out all slots'),
 		grip: vec3.optional().describe('handheld: point in model coordinates where the fist closes. Default: a little above the lower end'),
+		edge: z.enum(Object.keys(SIDES) as [Side, ...Side[]]).optional().describe('handheld: side of the model with the cutting edge, axe head or hook. It faces down and forward in the hand. Default: the side that stands out furthest from the grip'),
+		yaw: z.number().min(-90).max(90).optional().describe('handheld, first person: degrees around the blade on top of the fit. More shows more of the flat side, less more of the edge'),
 		size: z.number().min(0.1).max(4).default(1).describe('Size in the hand. 1: a model pixel is as large as a pixel of a vanilla sword'),
 		slots: z.partialRecord(z.enum(DISPLAY_SLOTS), slotValues.nullable()).optional().describe('Single slots, applied after fit'),
-		views: z.array(z.enum(VIEWS)).max(4).default(['gui', 'firstperson', 'thirdperson']).describe('Pictures to return'),
+		views: z.array(z.enum(Object.keys(VIEWS) as [View, ...View[]])).max(4).default(['gui', 'firstperson', 'thirdperson']).describe('Pictures to return'),
+		picture: z.number().int().min(160).max(1024).default(400).describe('Height of each picture in pixels'),
 	},
-	async run({ fit, grip, size, slots, views }, ctx) {
+	async run({ fit, grip, edge, yaw, size, slots, views, picture }, ctx) {
 		const snapshot = await ctx.snapshot();
 		const { format } = snapshot.project;
 		const centred = format === 'geckolib_model';
 		if (format !== 'java_block' && !['geckolib4.item', 'geckolib4.block'].includes(snapshot.meta.target ?? '')) {
 			throw new ToolError('TARGET_LIMIT', 'Only block, item and GeckoLib item or block models have display values.');
 		}
+		if (fit !== 'handheld' && (grip || edge || yaw !== undefined)) throw new ToolError('BAD_INPUT', 'grip, edge and yaw belong to fit: "handheld".');
+		const cubes = exportedCubes(snapshot).length;
+		if (fit && !cubes) throw new ToolError('BAD_INPUT', 'There is no cube to fit yet.');
 		const change: Record<string, DisplayJson | null> = {};
 		if (fit) {
 			// Old left-hand values would no longer match.
 			for (const slot of ['thirdperson_lefthand', 'firstperson_lefthand']) change[slot] = null;
-			Object.assign(change, fitDisplay(snapshot, { style: fit, grip: grip as Vec3 | undefined, size, centred }));
+			Object.assign(change, fitDisplay(snapshot, { style: fit, grip, edge, yaw, size, centred }));
 		}
 		for (const [slot, values] of Object.entries(slots ?? {})) {
 			if (values?.translation?.some((v) => Math.abs(v) > 80) || values?.scale?.some((v) => Math.abs(v) > 4)) {
@@ -294,9 +313,23 @@ const display = defineTool({
 		let current: Record<string, DisplayJson>;
 		if (Object.keys(change).length) current = (await ctx.call<{ display: typeof current }>('target.setDisplay', { slots: change, label: fit ? `Display values, ${fit}` : 'Display values' })).value.display;
 		else current = (await ctx.call<{ display: typeof current }>('target.display')).value.display;
-		const lines = Object.entries(current).map(([slot, v]) => `${slot}: rotation ${v.rotation!.join(', ')} · translation ${v.translation!.join(', ')} · scale ${v.scale!.join(', ')}`);
-		const images = views.length ? (await ctx.call('target.drawDisplay', { views, size: 320, lift: GECKO_LIFT, centred })).files : [];
-		return { text: lines.length ? lines.join('\n') : 'No display values: the game shows the model at full size, unturned.', images, next: 'Judge the pictures. Adjust with slots or another grip.' };
+
+		const lines: string[] = [];
+		const hold = cubes ? holdOf(snapshot, { grip, edge, centred }) : null;
+		if (fit === 'handheld' && hold) lines.push(`Taken as: tip ${hold.points}, edge ${hold.side}${edge ? '' : ' (a guess: pass edge if another side strikes)'}.`);
+		// What was asked for comes first and with its explanation, the rest only as numbers.
+		const shown = new Map(views.map((view) => [VIEWS[view] as string, view]));
+		for (const slot of [...shown.keys(), ...Object.keys(current).filter((slot) => !shown.has(slot))]) {
+			const values = current[slot], view = shown.get(slot);
+			if (!values) continue;
+			lines.push(`${slot}: rotation ${values.rotation!.join(', ')} · translation ${values.translation!.join(', ')} · scale ${[...new Set(values.scale)].length === 1 ? values.scale![0] : values.scale!.join(', ')}`);
+			if (!hold || !view) continue;
+			if (view === 'firstperson') lines.push(`  ${framing(snapshot, values, centred)}`);
+			if (view !== 'ground') lines.push(`  ${explain(view, values, hold)}`);
+		}
+		if (!Object.keys(current).length) lines.push('No display values: the game shows the model at full size, unturned.');
+		const images = views.length ? (await ctx.call('target.drawDisplay', { views, size: picture, lift: GECKO_LIFT, centred })).files : [];
+		return { text: lines.join('\n'), images, next: images.length ? `Judge the pictures. Change single values with slots${fit === 'handheld' ? ', or fit again with another grip, edge or yaw' : ''}.` : undefined };
 	},
 });
 

@@ -1,4 +1,5 @@
-import type { DisplayValues } from '@bbmcp/contract';
+import type { DisplayValues, Matrix } from '@bbmcp/contract';
+import { CHAIN, EYE, groundHeight, PLAYER } from './stage.ts';
 
 export type DisplayView = 'gui' | 'firstperson' | 'thirdperson' | 'ground';
 interface Options {
@@ -15,8 +16,7 @@ const rad = (degrees: number) => (degrees * Math.PI) / 180;
 
 /**
  * Shows the item where the game puts it, in a scene of its own: the user's view, mode and selection are not touched.
- * The chains of moves are the game's: item in hand 0.56 / -0.52 / -0.72 blocks from the eye; in third person on the
- * right arm of a player who holds something.
+ * The chains of moves in stage.ts are the game's.
  */
 export function drawDisplay(view: DisplayView, display: Record<string, DisplayValues>, options: Options): { data: Uint8Array; width: number; height: number } {
 	const scene = new THREE.Scene();
@@ -32,49 +32,34 @@ export function drawDisplay(view: DisplayView, display: Record<string, DisplayVa
 		camera = new THREE.OrthographicCamera(-9, 9, 9, -9, 0.1, 800);
 		camera.position.z = 400;
 	} else if (view === 'firstperson') {
-		item.position.set(0.56 * 16, -0.52 * 16, -0.72 * 16);
+		put(item, CHAIN.firstperson);
 		scene.add(item);
-		camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 800);
+		camera = new THREE.PerspectiveCamera(EYE.fov, EYE.aspect, 0.1, 800);
 	} else if (view === 'ground') {
-		item.position.y = 4;
-		scene.add(item);
-		const block = box([-24, -16, -24], [48, 16, 48], spare);
-		scene.add(block);
-		camera = new THREE.PerspectiveCamera(35, 1, 0.1, 800);
-		camera.position.set(-22, 26, -44);
-		camera.lookAt(0, 3, 0);
+		item.position.y = groundHeight((display[SLOT.ground] ?? NONE).scale[1]);
+		scene.add(item, box([-24, -16, -24], [48, 16, 48], spare));
+		camera = closeUp(item, [-0.4, 0.45, -0.8]);
 	} else {
-		// Entity models are built upside down, 1.501 blocks above the ground.
 		const player = new THREE.Group();
 		player.scale.set(-1, -1, 1);
-		player.position.y = 24.016;
+		player.position.y = PLAYER.height;
 		const part = (at: [number, number, number], from: [number, number, number], size: [number, number, number], turn = 0) => {
 			const group = new THREE.Group();
 			group.position.set(...at);
-			group.rotation.x = turn;
+			group.rotation.x = rad(turn);
 			group.add(box(from, size, spare));
 			player.add(group);
-			return group;
 		};
 		part([0, 0, 0], [-4, -8, -4], [8, 8, 8]);
 		part([0, 0, 0], [-4, 0, -2], [8, 12, 4]);
 		part([5, 2, 0], [-1, -2, -2], [4, 12, 4]);
 		part([-1.9, 12, 0], [-2, 0, -2], [4, 12, 4]);
 		part([1.9, 12, 0], [-2, 0, -2], [4, 12, 4]);
-		const arm = part([-5, 2, 0], [-3, -2, -2], [4, 12, 4], -Math.PI / 10);
-		const hand = new THREE.Group();
-		hand.rotation.x = -Math.PI / 2;
-		const turned = new THREE.Group();
-		turned.rotation.y = Math.PI;
-		item.position.set(1, 2, -10);
-		turned.add(item);
-		hand.add(turned);
-		arm.add(hand);
-		scene.add(player);
-		camera = new THREE.PerspectiveCamera(35, 1, 0.1, 800);
-		// The player looks north; seen from the front, on the side of the right hand.
-		camera.position.set(52, 30, -58);
-		camera.lookAt(3, 17, -4);
+		part(PLAYER.shoulder, [-3, -2, -2], [4, 12, 4], PLAYER.armTurn);
+		put(item, CHAIN.thirdperson);
+		scene.add(player, item);
+		// The player looks north; seen from their right and a little from the front.
+		camera = closeUp(item, [0.86, 0.22, -0.46]);
 	}
 	camera.updateProjectionMatrix();
 
@@ -92,6 +77,20 @@ export function drawDisplay(view: DisplayView, display: Record<string, DisplayVa
 		renderer.setClearColor(0x000000, 0);
 		for (const thing of spare) thing.dispose();
 	}
+}
+
+function put(object: any, m: Matrix) {
+	object.matrixAutoUpdate = false;
+	object.matrix.set(...m, 0, 0, 0, 1);
+}
+/** A camera on that side of the item, as near as it can be and still show all of it. */
+function closeUp(item: any, from: [number, number, number]) {
+	item.updateMatrixWorld(true);
+	const ball = new THREE.Box3().setFromObject(item).getBoundingSphere(new THREE.Sphere());
+	const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 800);
+	camera.position.set(...from).normalize().multiplyScalar(Math.max(ball.radius * 1.15, 6) / Math.sin(rad(17.5))).add(ball.center);
+	camera.lookAt(ball.center);
+	return camera;
 }
 
 /** The model with a slot's values applied: moved, turned, scaled, then centred. */

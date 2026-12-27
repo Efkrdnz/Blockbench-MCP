@@ -3,12 +3,16 @@
 One file puts everything on the user's computer: the server, a paired copy of the plugin, and the entry in Claude Code
 and Codex. Owned by session 7.
 
-    node packages/installer/build.mjs
+    npm run installer
 
-| File in `dist/` | For |
+builds the server and the plugin from the current sources and writes both files to `packages/installer/dist/`:
+
+| File | For |
 | --- | --- |
 | `Install-Blockbench-MCP.cmd` | Windows: double-click, press Enter. Works without Node (fetches its own copy, checksum pinned). |
 | `blockbench-mcp.mjs` | Anywhere with Node 20 or newer: `node blockbench-mcp.mjs [install\|doctor\|uninstall]` |
+
+Options of both: `--yes` (do not ask), `--no-geckolib` (leave that plugin alone), `--no-start` (do not open Blockbench at the end).
 
 Both hold the program as plain text, so anyone can read what they start. Nothing is downloaded except Node when it is
 missing, and the GeckoLib plugin from Blockbench's own store when it is missing.
@@ -25,7 +29,8 @@ missing, and the GeckoLib plugin from Blockbench's own store when it is missing.
    it changes `~/.claude.json` and keeps the old file beside it. Settings the user added to the entry stay.
 5. Opens Blockbench and asks the installed server, the way an AI program would, whether it is connected.
 
-Running it again updates and repairs. With Blockbench open and connected only the files are exchanged.
+Running it again updates and repairs. With Blockbench open and connected only the files are exchanged,
+and Blockbench uses the new plugin from its next start.
 
 `doctor` checks Node, Blockbench, the files, the pairing, both AI programs and the connection, and names a fix for each.
 

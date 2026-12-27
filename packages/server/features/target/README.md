@@ -25,6 +25,26 @@ Differences worth knowing, found in the sources of both versions and handled her
 
 Files changed by hand since the last export are never replaced without `overwrite`. Starter files are written once.
 
+## Glow
+
+A picture called `*_glowmask`, `*_eyes` or `*_emissive`, or one with Blockbench's emissive mode, is a glow mask as long as it
+lies on no face. `bb_texture glow` makes them.
+
+| Target | File | What shows it |
+| --- | --- | --- |
+| `geckolib4.*` | `<texture>_glowmask.png` beside the texture | `AutoGlowingGeoLayer`, which finds it by this name |
+| `vanilla_entity.*` | `<texture>_eyes.png` | `EyesLayer`, in Yarn `EyesFeatureRenderer`; adds its colour, so black shows nothing |
+| `java_block.*`, Forge and NeoForge | `<texture>_emissive.png` | the export: faces with shining pixels are written a second time with the mask and `forge_data` / `neoforge_data` light 15 |
+| `java_block.*`, elsewhere | the same | nothing. The game has no such thing, and the answer says so |
+
+## Display values
+
+`fit: handheld` starts from vanilla's `item/handheld` values: the fist closes at the same place, the blade points the same way,
+and the edge lies where an axe has its own. `edge` names that side of the model; without it the side that stands out furthest
+from the grip is taken. In first person the item then leans back and moves in, as little as needed, until nothing leaves the
+picture at the sides or the top. `stage.ts` in the plugin half holds the game's own chain of moves for both the picture and
+the measuring.
+
 ## Not verified here
 
 Nothing below was run in a real game; the checks follow the published sources.
@@ -33,6 +53,7 @@ Nothing below was run in a real game; the checks follow the published sources.
 - The Java classes compiled against Minecraft itself. They compile and run against stand-ins for the classes they use
   (`test/stubs.ts`), for both versions and both sets of names.
 - The poses of `bb_display` in the hand of a real player. The picture follows the game's own steps without its shading.
+- The glow layers and the bright faces. Names and keys follow the GeckoLib 4 wiki and the Forge and NeoForge documentation.
 - Expressions (Molang) in animations: only the game can evaluate them. The export lists the channels.
 - GeckoLib 5.
 
