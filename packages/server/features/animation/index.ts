@@ -1,0 +1,239 @@
+import { resolveRef, ToolError, type Animation, type Snapshot } from '@bbmcp/contract';
+import { vec3 } from '@bbmcp/contract/schemas';
+import { defineFeature, defineTool, z, type ToolContext } from '../../core/api.ts';
+import { analyse, describe, table } from './analyse.ts';
+import { compose, ROLES, type ClipInput } from './compose.ts';
+import { edit, OPS, type Op } from './edit.ts';
+import { playbackOf, round } from './keys.ts';
+
+const ticks = z.number().int().min(0).max(1200);
+const clipNamed = (snapshot: Snapshot, ref: string) => resolveRef(snapshot.animations, ref, 'clip');
+
+/** Vanilla exports use the clip's name as the name of a Java constant. */
+function checkName(name: string, vanilla: boolean): void {
+	if (vanilla && !/^[A-Za-z_]\w*$/.test(name)) throw new ToolError('TARGET_LIMIT', `"${name}" cannot be the name of a Java constant.`, 'Use letters, digits and underscores, e.g. WALK or attack_bite.');
+}
+
+/** Reads the finished clip back out of Blockbench and says what it does. */
+async function measured(ctx: ToolContext, ref: string, lines = 24): Promise<string[]> {
+	const snapshot = await ctx.snapshot({ motion: [ref] });
+	const clip = clipNamed(snapshot, ref);
+	const motion = snapshot.motion?.[0];
+	if (!motion) return [];
+	const report = analyse(snapshot, clip, motion, playbackOf(snapshot));
+	return [`Measured in Blockbench, ${clip.length} ticks, ${clip.loop}:`, ...describe(report, lines), ...(report.remarks.length ? ['Look at these:', ...report.remarks.map((remark) => `- ${remark}`)] : ['Nothing stands out.'])];
+}
+
+const pose = z.object({
+	t: ticks.describe('Tick on which the pose is reached'),
+	role: z.enum(ROLES).optional().describe('What the pose is for. Sets how it is reached: windup soft, strike accelerating with 10% overshoot, follow braking, recover soft with a small overshoot'),
+	bones: z
+		.record(z.string(), z.object({
+			rot: vec3.optional().describe('Degrees added to the rest pose. +x nose up / leg forward, +y turns to its own left, +z leans to its own left'),
+			pos: vec3.optional().describe('Pixels: +x its right, +y up, -z forward'),
+			scale: vec3.optional(),
+			arc: vec3.optional().describe('Degrees the bone bows out by half way to this pose, so the path is a curve'),
+			ease: z.string().optional(),
+		}))
+		.optional()
+		.describe('Bone name or handle to its pose. A bone left out simply has no key here'),
+	feet: z.record(z.string(), vec3).optional().describe('Leg bone to where its foot stands, in pixels from its rest place. The leg is solved. A foot that travels is lifted'),
+	rest: z.boolean().optional().describe('Every bone used so far returns to rest here, except those named in bones'),
+	hit: z.boolean().optional().describe('The blow lands on this tick: the tip of the chain arrives exactly here and the body before it'),
+	hold: ticks.optional().describe('Ticks to stay. Holds of 3 or more keep creeping a little'),
+	overshoot: z.number().min(0).max(0.6).optional().describe('Share of the way it goes past the pose before it calms down'),
+	settle: z.number().int().min(1).max(20).optional().describe('Ticks to come back from the overshoot'),
+	drift: z.number().min(-0.3).max(0.3).optional(),
+	ease: z.string().optional().describe('How the pose is reached, easings.net name such as easeInCubic, or hold for a jump'),
+});
+
+const animate = defineTool({
+	name: 'bb_animate',
+	title: 'Make an animation clip',
+	description: [
+		'Makes one clip out of layers. They see each other in this order: poses, waves, walk, planted feet, steady, drag. 20 ticks are one second.',
+		'Work pose to pose: 3-5 poses that tell the move (wound up away from the target, hit, carried past it, back to rest), few ticks for the strike, many before and after.',
+		'overlap starts outer bones later than the body, plant and feet keep soles on the floor while the body moves, drag moves tails, ears and cloth by physics: do not key those by hand.',
+		'walk makes a whole cycle with weight: give it the legs, then add drag, steady and poses on top (one pose at tick 0 of a loop is a constant lean).',
+		'Idle: a slow breath wave on the chest, not on the root, plus one rare flick or glance. Easings the target cannot play become extra keys.',
+		'Returns what Blockbench measured per bone and what looks mechanical. Look at the frames before you call it done.',
+	].join('\n'),
+	scope: 'project',
+	effect: 'write',
+	input: {
+		name: z.string().min(1).max(80).describe('GeckoLib: misc.idle, move.walk, attack.bite. Vanilla: a Java name such as WALK'),
+		length: ticks.min(1).describe('Ticks. A loop ends where it began: idle 60-120, walk 20-40, attack 14-30'),
+		loop: z.enum(['once', 'loop', 'hold']).default('once'),
+		replace: z.boolean().default(false).describe('Rewrite the bone tracks of the clip that has this name'),
+		poses: z.array(pose).max(24).default([]),
+		overlap: z.number().min(0).max(4).default(1).describe('Ticks each bone moves after its parent. 0 for machines'),
+		lag: z.record(z.string(), z.number().int().min(-20).max(20)).default({}).describe('Bone to its own delay in ticks, instead of overlap'),
+		waves: z
+			.array(z.object({
+				bone: z.string(),
+				channel: z.enum(['rot', 'pos', 'scale']).default('rot'),
+				axis: z.enum(['x', 'y', 'z']),
+				amount: z.number().describe('Degrees, pixels or scale'),
+				shape: z.enum(['sine', 'breath', 'flick']).default('sine').describe('breath: in, short stop, slower out, rest. flick: one quick twitch per period'),
+				period: z.number().min(2).max(1200).optional().describe('Ticks, default the whole clip'),
+				delay: z.number().min(-1200).max(1200).default(0).describe('Ticks later. Let it grow from the chest outwards'),
+				molang: z.boolean().default(false).describe('sine only: write a formula instead of keys'),
+			}))
+			.max(24)
+			.default([]),
+		walk: z
+			.object({
+				gait: z.enum(['biped', 'trot', 'walk', 'pace', 'bound']).optional().describe('Default biped for 2 legs, trot for more. walk: four separate footfalls'),
+				legs: z.array(z.object({ bone: z.string(), phase: z.number().min(0).max(1).optional().describe('When it lands, share of the cycle') })).optional().describe('Default: bones called leg, paw or foot'),
+				knee: z.enum(['forward', 'back']).optional().describe('Which way knees point when the leg has a shin bone'),
+				body: z.string().optional().describe('Bone that sinks and sways. Default: the common parent of the legs'),
+				stride: z.number().min(0.5).max(64).optional().describe('Pixels a standing foot travels'),
+				lift: z.number().min(0).max(16).optional(),
+				bob: z.number().min(0).max(4).optional().describe('Pixels up and down, twice per cycle'),
+				sway: z.number().min(0).max(4).optional().describe('Pixels towards the standing leg'),
+				roll: z.number().min(0).max(20).optional(),
+				yaw: z.number().min(0).max(25).optional(),
+				arms: z.array(z.object({ bone: z.string(), amount: z.number().min(0).max(80) })).optional().describe('Arms that swing against the legs, degrees'),
+				uneven: z.number().min(0).max(0.5).optional().describe('0.05-0.15 makes the right side a little weaker, 0.3 is a limp'),
+				backwards: z.boolean().optional(),
+			})
+			.optional(),
+		plant: z.array(z.string()).max(12).default([]).describe('Leg bones whose feet stay where they stand, whatever the body does'),
+		steady: z
+			.array(z.object({ bone: z.string(), amount: z.number().min(0).max(1).default(0.7), late: z.number().int().min(0).max(8).default(1) }))
+			.default([])
+			.describe('Bones that keep their direction while their parents turn, usually the head'),
+		drag: z
+			.array(z.object({
+				bones: z.array(z.string()).min(1).max(16).describe('One chain from its root to its tip'),
+				lag: z.number().min(0.5).max(12).default(2.5).describe('Ticks it trails behind: ear 1.5, tail 2.5, heavy cloth 4'),
+				bounce: z.number().min(0).max(1).default(0.4).describe('How long it swings on'),
+				amount: z.number().min(0).max(3).default(1),
+				max: z.number().min(1).max(120).default(35).describe('Degrees per bone'),
+			}))
+			.max(12)
+			.default([]),
+	},
+	async run(input, ctx) {
+		const snapshot = await ctx.snapshot();
+		const playback = playbackOf(snapshot);
+		checkName(input.name, playback.id === 'vanilla');
+		const old = snapshot.animations.find((clip) => clip.name === input.name);
+		if (old && !input.replace) throw new ToolError('BAD_INPUT', `There is already a clip called ${input.name} (${old.length} ticks).`, 'Pass replace: true to rewrite it, use bb_keys to change parts of it, or pick another name.');
+		const made = compose(input as ClipInput, snapshot, playback);
+		const { value } = await ctx.call<{ refs: string[] }>('animation.write', {
+			label: `${old ? 'Rework' : 'Animate'} ${input.name}`.slice(0, 60),
+			clips: [{ ref: old?.ref, name: input.name, length: input.length, loop: input.loop, clear: true, tracks: made.tracks }],
+		});
+		const text: string[] = [`${value.refs[0]}: ${made.tracks.reduce((sum, track) => sum + track.keys.length, 0)} keys on ${new Set(made.tracks.map((track) => track.bone)).size} bones.`];
+		if (made.hit) text.push(`The blow lands on tick ${made.hit.t} (${round(made.hit.t / 20, 2)} s) with ${made.hit.bone}. Deal the damage on that tick.`);
+		if (made.walk) {
+			const { gait, stride, blocks, lands } = made.walk;
+			text.push(`${gait}, stride ${stride} px, ${blocks} blocks per cycle: right for an entity that moves ${round(blocks / input.length, 3)} blocks per tick. At another speed scale the playback, or the feet slide.`);
+			text.push(`Feet land: ${lands.map(({ bone, tick, lifts }) => `${bone} t${tick}, lifts t${lifts}`).join('; ')}`);
+		}
+		text.push(...made.notes, ...(await measured(ctx, value.refs[0])));
+		return { text: text.join('\n'), snapped: made.snapped, next: 'Look at the frames of the clip from the side and the front.' };
+	},
+});
+
+const keyValue = z.union([z.number(), z.string().min(1).max(300)]);
+const keys = defineTool({
+	name: 'bb_keys',
+	title: 'Change parts of a clip',
+	description: [
+		'Edits an existing clip in place and leaves everything else in it alone, the user\'s keys included. Several ops run in order as one undo step.',
+		'set: one key {bones, channels:[one], t, v, ease}. delete: keys in from..to. shift: move keys {by}; in a loop without from/to the whole track wraps around, which is how overlap is made.',
+		'retime: the stretch from..to takes {ticks} instead and later keys follow; without bones the clip changes length. scale: {factor} makes a move bigger or smaller. ease: how keys are reached.',
+		'mirror: copies left bones to right bones, {by} ticks later; without bones the clip is flipped. bake: rewrites step, bezier, catmullrom and off-tick keys so that the game plays what Blockbench shows.',
+		'bones and channels left out mean all. Also renames, duplicates, removes clips and sets length and loop.',
+	].join('\n'),
+	scope: 'project',
+	effect: 'write',
+	input: {
+		clip: z.string().describe('Clip name or handle'),
+		ops: z
+			.array(z.object({
+				op: z.enum(OPS),
+				bones: z.array(z.string()).min(1).optional(),
+				channels: z.array(z.enum(['rot', 'pos', 'scale'])).min(1).optional().describe('set: default rot'),
+				from: z.number().min(0).optional().describe('First tick'),
+				to: z.number().min(0).optional().describe('Last tick'),
+				t: ticks.optional().describe('set: tick'),
+				v: z.array(keyValue).length(3).optional().describe('set: x, y, z. Text is Molang, GeckoLib only'),
+				ease: z.string().optional().describe('easings.net name, linear, or for set also hold (jump on this tick)'),
+				by: z.number().int().min(-1200).max(1200).optional().describe('shift, mirror: ticks'),
+				factor: z.number().min(-10).max(10).optional().describe('scale'),
+				ticks: ticks.optional().describe('retime: new duration'),
+			}))
+			.max(60)
+			.default([]),
+		rename: z.string().min(1).max(80).optional(),
+		length: ticks.min(1).optional(),
+		loop: z.enum(['once', 'loop', 'hold']).optional(),
+		duplicate_as: z.string().min(1).max(80).optional().describe('Leave the clip alone and put the result into a new clip with this name'),
+		remove: z.boolean().default(false).describe('Delete the clip'),
+	},
+	async run(input, ctx) {
+		const snapshot = await ctx.snapshot();
+		const playback = playbackOf(snapshot);
+		const clip = clipNamed(snapshot, input.clip);
+		if (input.remove) {
+			if (input.ops.length || input.rename || input.duplicate_as) throw new ToolError('BAD_INPUT', 'remove cannot be combined with other changes.');
+			await ctx.call('animation.write', { label: `Delete ${clip.name}`.slice(0, 60), remove: [clip.ref] });
+			return { text: `Deleted ${clip.ref}.` };
+		}
+		for (const name of [input.rename, input.duplicate_as]) if (name) checkName(name, playback.id === 'vanilla');
+		const loop = input.loop ?? clip.loop;
+		const result = edit(snapshot, clip, input.ops as Op[], { length: input.length ?? clip.length, loop, playback });
+		const last = Math.max(0, ...clip.tracks.filter((track) => !result.tracks.some((t) => t.bone === track.bone && t.channel === track.channel)).flatMap((track) => track.keys.map((key) => key.t)));
+		if (last > result.length + 1e-6) throw new ToolError('BAD_INPUT', `There are keys up to tick ${last}, so the clip cannot end at ${result.length}.`, `Delete them in the same call: {op: "delete", from: ${result.length + 1}}, or squeeze them with op "retime".`);
+		const copy = input.duplicate_as;
+		const tracks = copy ? [...clip.tracks.filter((track) => !result.tracks.some((t) => t.bone === track.bone && t.channel === track.channel)), ...result.tracks] : result.tracks;
+		const { value, sync } = await ctx.call<{ refs: string[] }>('animation.write', {
+			label: `${copy ? 'Copy' : 'Change'} ${clip.name}`.slice(0, 60),
+			clips: [{ ref: copy ? undefined : clip.ref, name: copy ?? input.rename, length: result.length, loop, tracks }],
+		});
+		if (copy && clip.effects?.length) result.notes.push('Sounds and particles were not copied.');
+		if (!sync?.mine) return { text: [`${clip.ref} already was like that. Nothing changed.`, ...result.notes].join('\n') };
+		return { text: [value.refs[0], ...result.notes, ...(await measured(ctx, value.refs[0]))].join('\n') };
+	},
+});
+
+const motion = defineTool({
+	name: 'bb_motion',
+	title: 'Measure how a clip moves',
+	description: 'Reads poses that Blockbench computed for every tick. Per bone: how far it turns, when it is fastest and farthest, where its keys are. Then what looks mechanical or breaks in game: everything on the same ticks, no wind-up, no fast part, dead stops, jumps at the loop point, sliding or sinking feet, keys the target cannot play. Use it on the user\'s clips too. With bones it also lists the values tick by tick.',
+	scope: 'project',
+	effect: 'read',
+	input: {
+		clip: z.string().optional().describe('Clip name or handle. Left out: a line for every clip'),
+		bones: z.array(z.string()).max(8).optional().describe('List these bones tick by tick'),
+		from: ticks.default(0),
+		to: ticks.optional(),
+	},
+	async run(input, ctx) {
+		const plain = await ctx.snapshot();
+		if (!plain.animations.length) return { text: 'This project has no clips.', next: 'Make one with bb_animate.' };
+		const playback = playbackOf(plain);
+		if (!input.clip) {
+			const snapshot = await ctx.snapshot({ motion: true });
+			const line = (clip: Animation, i: number) => {
+				const { bones, remarks } = analyse(snapshot, clip, snapshot.motion![i], playback);
+				return `${clip.ref}: ${clip.length} ticks, ${clip.loop}, ${bones.length} bones move, ${clip.tracks.reduce((sum, track) => sum + track.keys.length, 0)} keys${remarks.length ? `. ${remarks.length} remarks, first: ${remarks[0]}` : ''}`;
+			};
+			return { text: snapshot.animations.map(line).join('\n') };
+		}
+		const { ref } = clipNamed(plain, input.clip);
+		const text = await measured(ctx, ref, 40);
+		if (input.bones?.length) {
+			const snapshot = await ctx.snapshot({ motion: [ref] });
+			const refs = input.bones.map((name) => resolveRef(snapshot.bones, name, 'bone').ref);
+			const to = input.to ?? input.from + 40;
+			text.push('Added to the rest pose, tick by tick:', ...table(snapshot, snapshot.motion![0], refs, input.from, to));
+		}
+		return { text: text.join('\n') };
+	},
+});
+
+export default defineFeature({ id: 'animation', tools: [animate, keys, motion] });
