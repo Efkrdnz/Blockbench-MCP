@@ -26,7 +26,6 @@ const desk = async () => {
 		return {
 			camera: [preview.camera.position.toArray(), preview.camera.quaternion.toArray(), preview.camera.zoom, preview.controls.target.toArray(), preview.isOrtho],
 			canvases: Preview.all.map((p: any) => [p.canvas.width, p.canvas.height]),
-			offscreen: [Screencam.NoAAPreview, MediaPreview].map((p: any) => [p.canvas.width, p.canvas.height, p.camera.position.toArray()]),
 			selected: [Outliner.selected.map((e) => e.name), Group.all.filter((g) => g.selected).map((g) => g.name), Texture.selected?.name],
 			keys: Timeline.selected?.length,
 			mode: Modes.selected.id,
