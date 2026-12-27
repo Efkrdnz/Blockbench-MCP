@@ -1,4 +1,5 @@
 import { type Ref, type Snapshot, type TargetProfile } from '@bbmcp/contract';
+import { glowMasks, mainTexture } from './glow.ts';
 import { rootBone } from './javaModel.ts';
 import { exportedCubes } from './quads.ts';
 
@@ -46,7 +47,10 @@ export function limitProblems(snapshot: Snapshot, profile: TargetProfile): Probl
 		report('error', pick((cube) => !faces(cube).length), 'have no visible face');
 	}
 	if (!snapshot.textures.length) out.push({ severity: 'error', refs: [snapshot.project.ref], message: 'has no texture yet' });
-	else if (profile.singleTexture && snapshot.textures.length > 1) report('note', snapshot.textures.slice(1).map((t) => t.ref), `are left out: this target takes one texture, the first (${snapshot.textures[0].ref})`);
+	else if (profile.singleTexture) {
+		const taken = [mainTexture(snapshot).ref, ...glowMasks(snapshot).map(({ mask }) => mask.ref)];
+		report('note', snapshot.textures.map((t) => t.ref).filter((ref) => !taken.includes(ref)), `left out: this target takes one texture (${taken[0]}) and one glow mask for it`);
+	}
 
 	if (profile.bones) {
 		const exported = snapshot.bones.filter((bone) => bone.export);

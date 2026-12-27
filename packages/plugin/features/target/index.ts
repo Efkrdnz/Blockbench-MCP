@@ -51,8 +51,10 @@ export default defineFeature({
 			},
 		}),
 
-		/** Brings the project settings in line with a target of the same format. Not undoable in Blockbench, so it is only written to the journal. */
-		/** The server follows this with `core.meta`, which writes the change into the journal once, with the target's name. */
+		/**
+		 * Brings the project settings in line with a target of the same format. Not undoable in Blockbench. The server follows
+		 * this with `core.meta`, which writes the change into the journal once, with the target's name.
+		 */
 		'target.settings': defineMethod<{ settings: Record<string, string> }, unknown>({
 			mode: 'write',
 			project: true,
@@ -101,4 +103,4 @@ export default defineFeature({
 	},
 });
 
-const LABELS: Record<DisplayView, string> = { gui: 'inventory slot', firstperson: 'first person, right hand', thirdperson: 'third person, right hand', ground: 'lying on the ground, beside a block edge of 16 pixels' };
+const LABELS: Record<DisplayView, string> = { gui: 'inventory slot', firstperson: 'first person, right hand', thirdperson: 'third person, seen from the player\'s right', ground: 'dropped: it hovers and spins like this, the block edge is 16 pixels' };
