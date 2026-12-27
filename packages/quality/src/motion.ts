@@ -1,0 +1,121 @@
+import type { Animation, Bone, Key, Motion, MotionFrame, Ref, Snapshot, Vec3 } from './contract.ts';
+import { boneTransforms, cubeCorners, cubeTransform } from './contract.ts';
+import type { CubeFacts, Facts } from './facts.ts';
+
+export type ClipKind = 'attack' | 'walk' | 'idle' | 'other';
+export interface BoneMotion {
+	bone: Bone;
+	/** Degrees per axis away from the rest pose, one entry per frame. */
+	turn: Vec3[];
+	/** Pixels away from the rest pose. */
+	shift: Vec3[];
+	/** Way travelled in each step, in pixels at the tip of the bone's own cubes (rotation and position together). */
+	speed: number[];
+	/** Sum of `speed`. */
+	way: number;
+}
+export interface ClipFacts {
+	clip: Animation;
+	kind: ClipKind;
+	motion?: Motion;
+	/** Bones that visibly move. */
+	moving: BoneMotion[];
+	/** Tracks that contain at least two different values. */
+	tracks: Animation['tracks'];
+}
+
+export function clipKind(name: string): ClipKind {
+	const n = name.toLowerCase();
+	if (/attack|melee|maul|lunge|bite|strike|slam|smash|swing|slash|stab|punch|kick|claw|headbutt|ram|swipe|chop|pounce|hit\b/.test(n)) return 'attack';
+	if (/walk|run|sprint|trot|gallop|crawl|stride/.test(n)) return 'walk';
+	if (/idle|breath|stand$|rest|hover/.test(n)) return 'idle';
+	return 'other';
+}
+
+export function clipFacts(facts: Facts, clip: Animation): ClipFacts {
+	const { snapshot } = facts;
+	const motion = snapshot.motion?.find((m) => m.animation === clip.ref);
+	const moving: BoneMotion[] = [];
+	if (motion && motion.frames.length > 1) {
+		for (const bone of snapshot.bones) {
+			if (!motion.frames.some((frame) => frame.bones[bone.ref])) continue;
+			const rest = restOf(snapshot, bone);
+			const poses = motion.frames.map((frame) => frame.bones[bone.ref] ?? rest);
+			const turn = poses.map((p) => p.rotation.map((v, i) => v - rest.rotation[i]) as Vec3);
+			const shift = poses.map((p) => p.position.map((v, i) => v - rest.position[i]) as Vec3);
+			const arm = reach(facts, bone);
+			const speed = turn.slice(1).map((r, i) => {
+				const angle = Math.hypot(r[0] - turn[i][0], r[1] - turn[i][1], r[2] - turn[i][2]) * (Math.PI / 180) * arm;
+				return angle + Math.hypot(shift[i + 1][0] - shift[i][0], shift[i + 1][1] - shift[i][1], shift[i + 1][2] - shift[i][2]);
+			});
+			const way = speed.reduce((a, b) => a + b, 0);
+			if (way > 0.3) moving.push({ bone, turn, shift, speed, way });
+		}
+	}
+	return { clip, kind: clipKind(clip.name), motion, moving, tracks: clip.tracks.filter(({ keys }) => keys.some((key) => JSON.stringify(key.v) !== JSON.stringify(keys[0].v) || (key.post && JSON.stringify(key.post) !== JSON.stringify(key.v)) || key.v.some((v) => typeof v === 'string'))) };
+}
+export function restOf(snapshot: Snapshot, bone: Bone): MotionFrame['bones'][Ref] {
+	const parent = bone.parent && snapshot.bones.find((b) => b.ref === bone.parent);
+	return { position: bone.pivot.map((v, i) => v - (parent ? parent.pivot[i] : 0)) as Vec3, rotation: bone.rotation, scale: [1, 1, 1] };
+}
+/** Distance from the pivot to the farthest corner of what hangs on the bone, at least 1. */
+function reach(facts: Facts, bone: Bone): number {
+	const own = facts.inBone.get(bone.ref) ?? [];
+	let most = 1;
+	for (const { cube } of own) for (let i = 0; i < 8; i++) {
+		const corner = [i & 4 ? cube.from[0] : cube.to[0], i & 2 ? cube.from[1] : cube.to[1], i & 1 ? cube.from[2] : cube.to[2]];
+		most = Math.max(most, Math.hypot(...corner.map((v, k) => v - bone.pivot[k])));
+	}
+	return most;
+}
+
+/** Key times apart from the first and last moment of the clip. */
+export function innerTimes(clip: Animation, keys: readonly Key[]): number[] {
+	return keys.map((key) => key.t).filter((t) => t > 0.01 && t < clip.length - 0.01);
+}
+/** Share of the moving bones whose keys sit on exactly the same ticks as those of the largest group. */
+export function twins(c: ClipFacts): { share: number; bones: Ref[]; times: number[]; groups: number } | null {
+	const byBone = new Map<Ref, Set<number>>();
+	for (const track of c.tracks) {
+		const times = innerTimes(c.clip, track.keys).map((t) => Math.round(t * 10) / 10);
+		if (times.length) byBone.set(track.bone, new Set([...(byBone.get(track.bone) ?? []), ...times]));
+	}
+	if (byBone.size < 4) return null;
+	const groups = new Map<string, Ref[]>();
+	for (const [bone, times] of byBone) {
+		const key = [...times].sort((a, b) => a - b).join();
+		groups.set(key, [...(groups.get(key) ?? []), bone]);
+	}
+	const [times, bones] = [...groups].sort((a, b) => b[1].length - a[1].length)[0];
+	return { share: bones.length / byBone.size, bones, times: times.split(',').map(Number), groups: groups.size };
+}
+/** How many of the moving bones speed up and slow down in the same moments. */
+export function inStep(c: ClipFacts): number | null {
+	if (c.moving.length < 4) return null;
+	const curves = c.moving.map((m) => m.speed);
+	let pairs = 0, same = 0;
+	for (let i = 0; i < curves.length; i++) for (let j = i + 1; j < curves.length; j++) {
+		pairs++;
+		if (correlation(curves[i], curves[j]) > 0.97) same++;
+	}
+	return same / pairs;
+}
+export function correlation(a: readonly number[], b: readonly number[]): number {
+	const n = a.length, ma = a.reduce((s, v) => s + v, 0) / n, mb = b.reduce((s, v) => s + v, 0) / n;
+	let ab = 0, aa = 0, bb = 0;
+	for (let i = 0; i < n; i++) {
+		ab += (a[i] - ma) * (b[i] - mb);
+		aa += (a[i] - ma) ** 2;
+		bb += (b[i] - mb) ** 2;
+	}
+	return aa > 1e-9 && bb > 1e-9 ? ab / Math.sqrt(aa * bb) : aa <= 1e-9 && bb <= 1e-9 ? 1 : 0;
+}
+
+/** World corners of a cube in a posed frame. */
+export function posed(facts: Facts, frame: MotionFrame): { matrices: Map<CubeFacts, ReturnType<typeof cubeTransform>> } {
+	const bones = boneTransforms(facts.snapshot, frame);
+	return { matrices: new Map(facts.cubes.map((cube) => [cube, cubeTransform(facts.snapshot, cube.cube, bones)])) };
+}
+export function lowest(cube: CubeFacts, matrix: ReturnType<typeof cubeTransform>): Vec3 {
+	return cubeCorners(cube.cube, matrix).reduce((low, corner) => (corner[1] < low[1] ? corner : low));
+}
