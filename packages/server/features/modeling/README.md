@@ -13,7 +13,8 @@ snapshot -> Draft -> tool logic changes the draft -> change() -> modeling.apply 
 | `draft.ts` | the model as it should be, and the difference to the model as it is |
 | `build.ts`, `edit.ts` | what the two writing tools do to a draft |
 | `joints.ts` | where a part turns |
-| `chain.ts` | horns, tails and claws: a bent, tapering row of cubes |
+| `chain.ts` | horns, tails and branches: a bent, tapering row of cubes |
+| `blade.ts` | fangs, claws and tusks: two rows, back and edge, with smooth outlines |
 | `uv.ts` | what a new size does to the texture area |
 | `mirror.ts`, `names.ts` | the other side, and which name belongs to which side |
 | `snap.ts` | whole pixels, half-pixel positions, angles and bounds of the target |
@@ -31,8 +32,17 @@ If the model changes between reading and writing, the plugin answers `stale` and
 - **The parent is not always the neighbour.** A front leg inside `body` may touch only `chest`. Then the joint is found at the
   chest, and the answer says that the leg hangs in the wrong bone. Up to one pixel away from its parent a part still belongs there.
 - **Bends close by overlap.** Two boxes that turn against each other meet in one corner on the outside of the bend; a thinner one
-  starts just inside the thicker one. Equal widths would flicker in the overlap, so one of them gets inflate -0.05 or -0.1.
+  starts just inside the thicker one. Equal widths would flicker in the overlap, so one of them sits 0.05 further to the side.
+  Inflate would do the same to its outline.
   The number asked for is the length of the cube, so that sizes stay whole; the overlap makes the curve a little shorter.
+- **A blade is two rows.** A box cannot taper, so one row that gets thinner has a step on the inner side at every gentle bend. The
+  back follows the outer line, the edge the inner one, and the edge bends one step later: while it lags the lines run together and
+  the blade narrows. `blade.ts` tries pairs of lines, the most even ones first, fills them with whole-pixel boxes, adds one behind
+  both rows where they leave a hole, and takes the first pair that needs no extra box. Overlapping boxes sit up to 0.2 px apart
+  sideways. Only the free end of the point is thinner, so the flat sides stay flat. What cannot narrow in the length given is refused, or gets up to 3 px more or less.
+- **Whole sizes stay whole as the format reads them.** GeckoLib rounds `to - from` down, and 16.5175 - 15.5175 is a hair less than 1.
+  Such a box UV cube moves by 0.0001. Too little to see, so it is not reported.
+- **Replacing keeps twins.** The mirrored cubes of a rebuilt part are reshaped, not made anew, so they keep their UV.
 - **Blocks bend as far as they like, in steps of 22.5 degrees.** Beyond 45 the box lies on its side and turns by the rest.
 - **One voice per subject.** The number of cubes and empty names are judged by the quality rules only. A name that Java cannot
   use is changed and reported, never refused.
@@ -52,7 +62,9 @@ If the model changes between reading and writing, the plugin answers `stale` and
 ## Known limits
 
 - A chain bends in one plane. For a corkscrew horn use `bones` and turn them, or build two chains.
-- A step in thickness shows as a ledge on the inside of a gentle bend. Boxes cannot avoid it; bends of 30 to 45 degrees hide 1 px.
+- A step in thickness shows as a ledge on the inside of a gentle bend of `segments`. Bends of 30 to 45 degrees hide 1 px, and
+  `blade` has none. The answer says once where a chain steps in.
+- A blade needs bends to narrow: 45 degrees in all, 67 or more when it is short and wide. It is stiff, bones stay with `segments`.
 - `bb_measure spec` covers bones and cubes. Render order, `rescale`, light emission and other settings the contract does not
   know are kept by copy and mirror, but not by a spec.
 - Two bones with the same name cannot be told apart in a spec: rename one first.

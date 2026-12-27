@@ -6,7 +6,7 @@ import { SIDES } from './space.ts';
 const joint = z.enum(JOINTS);
 const face = z.union([
 	z.literal(false),
-	z.strictObject({ uv: vec4, rotation: z.number().optional(), texture: z.string().optional(), cullface: z.string().optional(), tint: z.number().optional() }),
+	z.strictObject({ uv: vec4, rotation: z.number().optional(), texture: z.string().optional().describe('Handle or name. Left out: what it wears now'), cullface: z.string().optional(), tint: z.number().optional() }),
 ]);
 const hidden = z.boolean().optional();
 
@@ -35,7 +35,7 @@ export const cubeInput = z.strictObject({
 		.describe('Instead of `from`: centred on that side of another cube, then moved by `shift`'),
 	rotation: vec3.optional(),
 	pivot: vec3.optional().describe('Point the cube itself turns around. Default: its centre'),
-	inflate: z.number().optional().describe('Grows it on all sides without changing its UV, e.g. 0.25 for a second skin'),
+	inflate: z.number().optional().describe('Grows it on all sides without changing its UV, e.g. 0.25 for a second skin. Not against flicker: it moves the outline too'),
 	mirror: z.boolean().optional().describe('Also make the other side, e.g. eyes inside one head bone'),
 	uv: vec2.optional().describe('Box UV offset. Leave out: bb_uv lays everything out'),
 	index: z.number().int().min(0).optional(),
@@ -61,7 +61,15 @@ export const chainInput = z.strictObject({
 		width: z.number().positive().optional().describe('Across the bend. Needed for the first, later ones follow `taper`'),
 		depth: z.number().positive().optional().describe('In the plane of the bend. Without any depth the chain is square'),
 		name: z.string().min(1).optional(),
-	})).min(1).max(40),
+	})).min(1).max(40).optional().describe('One row of cubes: tail, horn, branch'),
+	blade: z.strictObject({
+		length: z.number().min(4).max(80).describe('Along the back, the outer side of the curve'),
+		width: z.number().min(2).max(24).describe('Across the root, from back to edge'),
+		thickness: z.number().min(1).max(12).default(2),
+		bend: z.number().min(10).max(180).describe('Degrees in all. It narrows only while it bends, so 45 or more'),
+		lean: z.number().min(-45).max(45).default(0).describe('Start against `direction`. Negative leans back first, for a sweep'),
+		tip: z.number().min(1).max(6).default(1).describe('Width of the point'),
+	}).optional().describe('Instead of segments, for what is wider than thick or should be smooth: fang, claw, sickle, tusk. Two rows of cubes, back and edge, so neither outline has steps'),
 	taper: z.number().min(0).default(0).describe('Pixels each segment is thinner than the one before. Bends of 30 to 45 hide that step best'),
 	edge: z.enum(['outer', 'center', 'inner']).optional().describe('What runs on without a step while it gets thinner. Default outer (away from `toward`), center with bones'),
 	bones: z.boolean().optional().describe('A bone per segment, each inside the one before: for tails and tentacles that move'),
@@ -72,14 +80,14 @@ export const buildInput = {
 	label,
 	bones: z.array(boneInput).default([]).describe('Parents before children'),
 	cubes: z.array(cubeInput).default([]),
-	chain: z.array(chainInput).default([]).describe('Bent, tapering rows of cubes: horn, fang, tusk, tail, claw, branch'),
+	chain: z.array(chainInput).default([]).describe('Bent, tapering rows of cubes: horn, fang, tusk, tail, claw, branch. Each needs `segments` or `blade`'),
 	replace: z.boolean().default(false).describe('Bones and cubes that already exist under these names are reshaped in place, keeping animations and textures. Cubes of those bones that are not listed are removed.'),
 	exact,
 };
 export type BuildInput = z.infer<z.ZodObject<typeof buildInput>>;
 
 export const changeInput = z.strictObject({
-	ref: z.string().describe('Handle of a bone or cube'),
+	ref: z.string().describe('Handle or unique name of a bone or cube'),
 	name: z.string().optional(),
 	move: vec3.optional().describe('Moves it, a bone with everything inside'),
 	size: vec3.optional().describe('Cube: new size'),

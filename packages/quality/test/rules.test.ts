@@ -112,6 +112,32 @@ describe('review', () => {
 		expect(flicker(fixture('item'))).toMatchObject([{ severity: 'note' }]);
 		expect(flicker({ ...fixture('item'), pixels: {} })).toMatchObject([{ severity: 'tell', message: 'Faces in the same plane flicker: barb and blade (south).' }]);
 	});
+	test('advice against flicker names the move that keeps the outline', () => {
+		const blade = (rotation: [number, number, number]) => build({ target: 'java_block.1_20_1', parts: [{ name: 'back', from: [7, 0, 6], size: [2, 8, 4] }, { name: 'edge', from: [7, 4, 5], size: [2, 5, 2], rotation }] });
+		const [flat] = review({ ...blade([22.5, 0, 0]), pixels: {} }, { stage: 'final', rules: ['geo.zfight'] }).findings;
+		expect(flat.fix).toMatch(/"ref":"edge~\w+","move":\[-?0\.05,0,0\]/);
+		expect(flat.fix).toContain('exact: true');
+		const s = blade([22.5, 0, 0]);
+		for (const c of s.cubes) if (c.name === 'edge') [c.from[0], c.to[0], c.origin[0]] = [c.from[0] + 0.05, c.to[0] + 0.05, c.origin[0] + 0.05];
+		expect(review({ ...s, pixels: {} }, { stage: 'final', rules: ['geo.zfight'] }).findings).toEqual([]);
+	});
+	test('faces nobody can see do not flicker, even under a rail whose hidden side is switched off', () => {
+		const box = (rail: number) => {
+			const s = build({ target: 'java_block.1_20_1', texture: 128, parts: [{ name: 'body', from: [1, 2, 3], size: [14, 7, 10] }, { name: 'post', from: [0, 1, 2], size: [2, 8, 2] }, { name: 'rail', from: [0, 9, 2], size: [rail, 3, 10] }] });
+			s.cubes.find((c) => c.name === 'rail')!.faces.down.enabled = false;
+			return review({ ...s, pixels: {} }, { stage: 'final', rules: ['geo.zfight'] }).findings;
+		};
+		expect(box(2)).toEqual([]);
+		expect(box(1)).toHaveLength(1);
+	});
+	test('a curve may have crooked angles, a single part may not', () => {
+		const tusk = (...tilts: [number, number, number][]) => build({ target: 'geckolib4.entity', bones: [{ name: 'head', pivot: [0, 0, 0] }], parts: [{ name: 'skull', bone: 'head', from: [-4, 0, -4], size: [8, 8, 8] }, ...tilts.map((rotation, i): PartSpec => ({ name: `horn_${i}`, bone: 'head', from: [-1, 7 + i * 3, -1], size: [2, 4, 2], rotation }))] });
+		const odd = (s: Snapshot) => review(s, { stage: 'final', rules: ['geo.odd_angle'] }).findings;
+		expect(odd(tusk([13.4, 0, 0], [37.2, 0, 0]))).toEqual([]);
+		expect(odd(tusk([13.4, 0, 0]))).toHaveLength(1);
+		// Side by side with the same crooked angle is no curve.
+		expect(odd(tusk([13.4, 0, 0], [13.4, 0, 0]))).toHaveLength(1);
+	});
 	test('a turned cube may sit between the pixels, a straight one beside it may not', () => {
 		const at = (rotation: [number, number, number]) => build({ target: 'java_block.1_20_1', parts: [{ name: 'foot', from: [0, 0, 0], size: [4, 4, 4] }, { name: 'horn', from: [6.13, 4, 6], size: [2, 5, 2], rotation }] });
 		expect(say(at([0, 0, 22.5]), { rules: ['geo.subpixel'] })).toEqual([]);

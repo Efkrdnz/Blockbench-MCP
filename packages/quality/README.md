@@ -14,7 +14,7 @@ The judge. Pure rules over a snapshot: same model, same answer, no Blockbench im
 | `src/facts.ts` | What all rules share: cubes in world space, faces with their pixels as seen from outside, what is visible, colours in use |
 | `src/space.ts`, `pixels.ts`, `motion.ts` | Overlap and outlines, order and light in pixels, timing of clips |
 | `src/geometry.ts`, `texture.ts`, `animation.ts` | The rules |
-| `test/defects.ts` | 60 planted defects. Each must be found, on the right parts, and its clean pair must stay silent |
+| `test/defects.ts` | 63 planted defects. Each must be found, on the right parts, and its clean pair must stay silent |
 | `test/slop.ts` | Models built with the habits of generated work: dice noise, airbrush, stick limbs, everything keyed at once |
 | `test/calibration/` | How often each rule complains about models that people made |
 
@@ -46,7 +46,9 @@ Later changes to the shape rules, measured again on 67 vanilla mobs and the same
   neither in the outline nor in relief.
 - `geo.silhouette_useless` spares whatever stands 1 px or more in front of what is behind it over at least 3 px²: slats, belts, eyes.
 - `geo.zfight` lists all pairs in one finding. While nothing is painted every patch from 0.1 px² counts; on a painted model those below 4 px² are notes. A folder in a block model is no bone.
-- `geo.subpixel` lets turned cubes and those that touch one sit between the pixels.
+- `geo.subpixel` lets turned cubes and those that touch one sit between the pixels. It also finds box UV cubes a hair under a whole size, which GeckoLib rounds down.
+- Cubes that continue each other in a curve (turned, touching, one axis in common) may have crooked and many angles.
+- `geo.zfight` counts no face that lies inside another cube, even if that cube has its hidden side switched off.
 
 **What these numbers do not show**
 

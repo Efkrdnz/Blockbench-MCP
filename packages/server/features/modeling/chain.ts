@@ -1,11 +1,19 @@
 import { IDENTITY, multiply, rotation as rotate, ToolError, type Matrix, type Vec3 } from '@bbmcp/contract';
+import { planBlade, type BladeBox, type Flat } from './blade.ts';
 import type { BuildInput } from './schema.ts';
 import type { Limits, Snaps } from './snap.ts';
 import { map3, round, SIDE, tidy, type Side } from './space.ts';
 
 type ChainInput = BuildInput['chain'][number];
-/** Two boxes of equal width flicker where they overlap, so in every bend one is a hair smaller than the other. */
-const HAIR = 0.05;
+export type ChainPlan = Pick<BuildInput, 'bones' | 'cubes'> & {
+	lines: string[];
+	/** Worth saying once per project. */
+	hints: string[];
+	/** The end it grows from: corners of its first cubes. */
+	roots: { name: string; corners: Vec3[] }[];
+};
+/** Two boxes of equal width flicker where they overlap, so in every bend one sits a hair further to the side. Its size and the outline stay. */
+const ASIDE = [0, 0.05, -0.05];
 
 interface Segment {
 	name: string;
@@ -16,21 +24,19 @@ interface Segment {
 	/** Degrees towards `toward`: against the segment before, and against the start. */
 	bend: number;
 	angle: number;
-	/** How much smaller it is drawn, on every side. */
-	hair: number;
-	/** Reach of the drawn box from the running line, away from `toward` and towards it. */
+	/** Which step of ASIDE it takes. */
+	aside: number;
+	/** Reach of the box from the running line, away from `toward` and towards it. */
 	low: number;
 	high: number;
 	/** Hidden inside the segment before, and inside the one after. */
 	back: number;
 	ahead: number;
 }
-/** A point in the plane of the curve: along the start direction, and towards `toward`. */
-type Flat = [number, number];
 const cos = (degrees: number) => Math.cos((degrees * Math.PI) / 180), sin = (degrees: number) => Math.sin((degrees * Math.PI) / 180);
 const turned = ([u, v]: Flat, degrees: number): Flat => [u * cos(degrees) - v * sin(degrees), u * sin(degrees) + v * cos(degrees)];
 /** What a segment shows of its own length. */
-const shown = (s: Segment) => s.length - 2 * s.hair - s.back - s.ahead;
+const shown = (s: Segment) => s.length - s.back - s.ahead;
 
 /**
  * A bend opens a wedge on its outside. `a` and `b` say how far both segments reach on that side. Either their edges meet in
@@ -44,60 +50,118 @@ export function closeBend(a: number, b: number, bend: number): { ahead: number; 
 	return { ahead: (b - a * c) / s, back: (a - b * c) / s };
 }
 
-/** Works out a bent, tapering row of boxes as ordinary bones and cubes. */
-export function planChain(input: ChainInput, limits: Limits, order: 'XYZ' | 'ZYX', snaps: Snaps): Pick<BuildInput, 'bones' | 'cubes'> & { lines: string[] } {
-	const { name } = input, lines: string[] = [];
-	const boned = !!input.bones && limits.bones;
-	if (input.bones && !boned) lines.push(`${name}: nothing can move in ${limits.label}, so the segments are cubes without bones.`);
+/** Works out a bent, tapering row of boxes, or a blade, as ordinary bones and cubes. */
+export function planChain(input: ChainInput, limits: Limits, order: 'XYZ' | 'ZYX', snaps: Snaps): ChainPlan {
+	const { name, blade } = input;
+	if (!blade === !input.segments) throw new ToolError('BAD_INPUT', `${name}: a chain needs either \`segments\` or \`blade\`.`);
+	const out: ChainPlan = { bones: [], cubes: [], lines: [], hints: [], roots: [] };
+	const boned = !!input.bones && limits.bones && !blade;
+	if (input.bones && !boned) out.lines.push(blade ? `${name}: a blade is stiff, so it has no bones of its own.` : `${name}: nothing can move in ${limits.label}, so the segments are cubes without bones.`);
 
 	// The curve lies in one plane: t runs along it, n points to where it bends, w goes across.
 	const aligned = limits.singleAxis || !!limits.angles;
 	const t = heading(name, 'direction', input.direction, aligned, limits), aim = heading(name, 'toward', input.toward, aligned, limits);
 	const n = unit(map3((i) => aim[i] - t[i] * dot(aim, t)));
 	if (!n) throw new ToolError('BAD_INPUT', `${name}: a chain cannot bend towards its own direction.`, 'Set `toward` to a side it can bend to, e.g. direction front, toward top.');
-
 	const step = limits.angles ? Math.min(...limits.angles.filter((v) => v > 0)) : 0;
-	const segments = measure(input, step, input.edge ?? (boned ? 'center' : 'outer'), snaps);
-	connect(segments, boned, snaps);
-	let asked = 0;
-	const wanted = segments.map((_s, i) => round((asked += input.segments[i].bend ?? 0)));
-	if (segments.some(({ angle }, i) => Math.abs(angle - wanted[i]) > 0.01)) {
-		lines.push(`${name}: cubes turn in steps of ${step} degrees here. The segments point ${segments.map(({ angle }) => angle).join(', ')} degrees away from \`direction\`, asked ${wanted.join(', ')}.`);
-	}
 
 	// Before it is turned, a box lies along the axes nearest to the start. That keeps angles small and pictures upright.
 	const T = nearest(t), N = nearest(n, T), W = cross(T, N);
 	const tilt = multiply(columns(t, n, cross(t, n)), transpose(columns(T, N, W)));
 	const about = (degrees: number) => rotate(map3((i) => W[i] * degrees), order);
 	const between = (origin: Vec3, right: Vec3, up: Vec3, [u, v]: Flat): Vec3 => map3((i) => origin[i] + right[i] * u + up[i] * v);
+	const place = (at: Flat) => between(input.at, t, n, at);
+	/** Where cubes turn by 45 degrees at most, a steeper one lies down and turns by the rest. */
+	const lying = (angle: number) => (step ? Math.round((angle - Math.sign(angle) * 0.01) / 90) * 90 : 0);
+	const box = (joint: Vec3, quarter: number, low: Flat, high: Flat, width: number, aside: number): { from: Vec3; size: Vec3 } => {
+		const [near, far] = [low, high].map((corner, side) => {
+			const [x, y] = turned(corner, quarter);
+			return map3((k) => joint[k] + T[k] * x + N[k] * y + W[k] * ((side - 0.5) * width + aside));
+		});
+		return { from: tidy(map3((k) => Math.min(near[k], far[k]))), size: map3((k) => Math.round(Math.abs(near[k] - far[k]))) };
+	};
+	const across = cross(t, n);
+	const root = (name: string, at: Flat, angle: number, back: number, low: number, high: number, width: number) => out.roots.push({
+		name, corners: [low, high].flatMap((side) => [-0.5, 0.5].map((k) => { const [u, v] = turned([-back, side], angle), p = place([at[0] + u, at[1] + v]); return map3((i) => p[i] + across[i] * width * k); })),
+	});
+	const angles = (own: Matrix, degrees: number) => tidy(euler(multiply(own, about(degrees)), order));
+	const twin = input.mirror ? { mirror: true } : {};
+	const tip = (at: Flat, angle: number) => `tip at ${place(at).map((value) => round(value, 0.1)).join(', ')}${angle ? `, bent ${round(angle, 0.1)} degrees in all` : ''}.`;
 
+	if (blade) {
+		const boxes = shapeBlade(name, blade, step, snaps), count = { back: 0, edge: 0 };
+		for (const { row, at, angle, length, low, high, thickness, shift } of boxes) {
+			const quarter = lying(angle), joint = tidy(place(at));
+			const label = `${name}_${row === 'edge' ? 'edge_' : ''}${++count[row]}`;
+			if (count[row] === 1) root(label, at, angle, 0, low, high, thickness);
+			out.cubes.push({ name: label, bone: input.bone, ...box(joint, quarter, [0, low], [length, high], thickness, shift), pivot: joint, rotation: angles(tilt, angle - quarter), ...twin });
+		}
+		const last = boxes.filter(({ row, low }) => row === 'back' && !low).at(-1)!, [u, v] = turned([last.length, last.high / 2], last.angle);
+		out.lines.push(`${name}: ${boxes.length} cubes, ${count.back} along the back and ${count.edge} along the edge (${name}_edge_*), ${tip([last.at[0] + u, last.at[1] + v], last.angle)}`);
+		return out;
+	}
+
+	const asked = input.segments!, segments = measure(input, asked, step, input.edge ?? (boned ? 'center' : 'outer'), snaps);
+	connect(segments, boned, snaps);
+	let sum = 0;
+	const wanted = segments.map((_s, i) => round((sum += asked[i].bend ?? 0)));
+	if (segments.some(({ angle }, i) => Math.abs(angle - wanted[i]) > 0.01)) {
+		out.lines.push(`${name}: cubes turn in steps of ${step} degrees here. The segments point ${segments.map(({ angle }) => angle).join(', ')} degrees away from \`direction\`, asked ${wanted.join(', ')}.`);
+	}
 	const start = turned([0, (segments[0].low - segments[0].high) / 2], segments[0].angle);
 	let line: Flat = start, straight = 0;
-	const out = { bones: [] as BuildInput['bones'], cubes: [] as BuildInput['cubes'], lines };
+	if (!boned) root(segments[0].name, start, segments[0].angle, segments[0].back, -segments[0].low, segments[0].high, segments[0].width);
 	segments.forEach((s, i) => {
-		// Where cubes turn by 45 degrees at most, a steeper one lies down and turns by the rest.
-		const quarter = step ? Math.round((s.angle - Math.sign(s.angle) * 0.01) / 90) * 90 : 0;
-		const joint = tidy(boned ? between(between(input.at, t, n, start), T, N, [straight, 0]) : between(input.at, t, n, line));
-		const [near, far] = [[-s.back, -s.low], [s.length - s.back, s.depth - s.low]].map(([u, v], side) => {
-			const [x, y] = turned([u - s.hair, v - s.hair], quarter);
-			return map3((k) => joint[k] + T[k] * x + N[k] * y + W[k] * (side - 0.5) * s.width);
-		});
-		const from = map3((k) => Math.min(near[k], far[k])), size = map3((k) => Math.round(Math.abs(near[k] - far[k])));
-		const rotation = tidy(euler(multiply(boned && i ? IDENTITY : tilt, about((boned ? s.bend : s.angle) - quarter)), order));
-		const twin = input.mirror ? { mirror: true } : {};
+		const quarter = lying(s.angle), joint = tidy(boned ? between(place(start), T, N, [straight, 0]) : place(line));
+		const rotation = angles(boned && i ? IDENTITY : tilt, (boned ? s.bend : s.angle) - quarter);
 		if (boned) out.bones.push({ name: s.name, parent: i ? segments[i - 1].name : input.bone, pivot: joint, rotation, ...(i ? {} : twin) });
-		out.cubes.push({ name: s.name, bone: boned ? s.name : input.bone, from: tidy(from), size, pivot: joint, ...(boned ? {} : { rotation, ...twin }), ...(s.hair ? { inflate: -s.hair } : {}) });
+		out.cubes.push({ name: s.name, bone: boned ? s.name : input.bone, ...box(joint, quarter, [-s.back, -s.low], [s.length - s.back, s.depth - s.low], s.width, ASIDE[s.aside]), pivot: joint, ...(boned ? {} : { rotation, ...twin }) });
 		const [u, v] = turned([shown(s), 0], s.angle);
 		line = [line[0] + u, line[1] + v];
 		straight += shown(s);
 	});
 
 	const last = segments[segments.length - 1], [u, v] = turned([0, (last.high - last.low) / 2], last.angle);
-	lines.push(`${name}: ${segments.length} segments, tip at ${between(input.at, t, n, [line[0] + u, line[1] + v]).map((value) => round(value, 0.1)).join(', ')}${last.angle ? `, bent ${round(last.angle, 0.1)} degrees in all` : ''}.`, ...poking(segments));
+	out.lines.push(`${name}: ${segments.length} segments, ${tip([line[0] + u, line[1] + v], last.angle)}`, ...poking(segments));
+	if (!boned) out.hints.push(...steps(name, segments));
 	return out;
 }
 
-function measure({ name, segments, taper }: ChainInput, step: number, edge: 'outer' | 'center' | 'inner', snaps: Snaps): Segment[] {
+/** How many bends, and how much each: the point needs them, the number of cubes grows with them. */
+function bladeAngles(lean: number, bend: number, length: number, step: number): number[] {
+	const unit = step || bend / Math.max(1, Math.round(bend / 22.5)), units = Math.round(bend / unit), bends = Math.min(units, length < 18 ? 3 : 4);
+	// 90 degrees in three bends of 22.5, 45 and 22.5.
+	return Array.from({ length: bends + 1 }, (_, i) => round(lean + (step ? Math.round((units * i) / bends) * unit : Math.round((bend * i) / bends))));
+}
+function shapeBlade(name: string, asked: NonNullable<ChainInput['blade']>, step: number, snaps: Snaps): BladeBox[] {
+	const take = (field: 'length' | 'thickness' | 'tip' | 'bend' | 'lean', unit: number, least = -Infinity) => {
+		const got = unit ? Math.max(least, Math.round(asked[field] / unit) * unit) : asked[field];
+		if (got !== asked[field]) snaps.note(name, `blade.${field}`, asked[field], got);
+		return got;
+	};
+	const length = take('length', 1, 4), thickness = take('thickness', 1, 1), tip = take('tip', 1, 1), bend = take('bend', step, step), lean = take('lean', step), { width } = asked;
+	for (const more of [0, 1, -1, 2, -2, 3]) {
+		const boxes = planBlade({ length: length + more, width, thickness, tip, angles: bladeAngles(lean, bend, length, step) });
+		if (!boxes) continue;
+		if (more) snaps.note(name, 'blade.length', asked.length, length + more);
+		return boxes;
+	}
+	throw new ToolError('BAD_INPUT', `${name}: a blade ${length} long cannot narrow from ${width} to ${tip} while it bends by ${bend} degrees.`, 'It narrows where the edge bends later than the back. Make it longer or less wide, or bend it more: with lean -22.5 and 22.5 more bend the point still looks the same way.');
+}
+
+/** A narrower segment leaves a ledge on the inner side of a gentle bend. */
+function steps(name: string, segments: readonly Segment[]): string[] {
+	const found = segments.flatMap((s, i) => {
+		const before = segments[i - 1];
+		if (!before || !s.bend) return [];
+		const [a, b] = s.bend < 0 ? [before.low, s.low] : [before.high, s.high];
+		const step = a * cos(s.bend) - before.ahead * Math.abs(sin(s.bend)) - b;
+		return step > 0.25 ? [{ name: s.name, step }] : [];
+	});
+	return found.length ? [`${name}: its inner side has a step of up to ${round(Math.max(...found.map(({ step }) => step)), 0.1)} px at ${found.map((s) => s.name).join(', ')}. With \`blade\` instead of segments both outlines run on.`] : [];
+}
+
+function measure({ name, taper }: ChainInput, segments: NonNullable<ChainInput['segments']>, step: number, edge: 'outer' | 'center' | 'inner', snaps: Snaps): Segment[] {
 	const out: Segment[] = [];
 	const square = !segments.some((item) => item.depth);
 	let asked = 0;
@@ -114,10 +178,8 @@ function measure({ name, segments, taper }: ChainInput, step: number, edge: 'out
 		asked += item.bend ?? 0;
 		const angle = step ? Math.round(asked / step) * step : round(asked);
 		const bend = round(angle - (before?.angle ?? 0));
-		let hair = 0;
-		if (before && before.width === width) hair = bend ? ((Math.round(before.hair / HAIR) + 1) % 3) * HAIR : before.hair;
-		const thick = depth - 2 * hair, low = edge === 'outer' ? 0 : edge === 'inner' ? thick : thick / 2;
-		out.push({ name: label, length: whole('length', item.length), width, depth, bend, angle, hair, low, high: thick - low, back: 0, ahead: 0 });
+		const aside = before && before.width === width ? (before.aside + (bend ? 1 : 0)) % ASIDE.length : 0, low = edge === 'outer' ? 0 : edge === 'inner' ? depth : depth / 2;
+		out.push({ name: label, length: whole('length', item.length), width, depth, bend, angle, aside, low, high: depth - low, back: 0, ahead: 0 });
 	});
 	return out;
 }

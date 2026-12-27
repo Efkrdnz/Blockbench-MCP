@@ -111,6 +111,32 @@ test('a fang, tusks and a tail are curves without gaps or flicker', async () => 
 	expect(shape(await snapshot())).toEqual(shape(s));
 });
 
+test('a blade is smooth on both sides, and Blockbench reads its sizes as whole', async () => {
+	const whole = () => rig.bb.eval(() => Cube.all.every((cube) => (cube as any).size().every((side: number) => Math.floor(side) === Math.round(side)))) as Promise<boolean>;
+	await fresh('java_block.1_20_1', 'dagger');
+	const dagger = await rig.tool('bb_build', {
+		label: 'dagger', cubes: [{ name: 'grip', from: [7, 2, 7], size: [2, 5, 3] }, { name: 'binding', from: [6.5, 7, 5], size: [3, 3, 6] }],
+		chain: [{ name: 'fang', at: [8, 9, 8], direction: 'top', toward: 'front', blade: { length: 15, width: 5, bend: 67.5, lean: -22.5 } }],
+	});
+	expect(dagger.text).toContain('fang: 8 cubes');
+	expect(dagger.envelope.findings ?? []).toEqual([]);
+	await picture('blade-dagger', { show: 'silhouette', views: ['left', 'front_left'] });
+
+	await rig.reset();
+	await fresh('geckolib4.entity', 'boar');
+	const tusks = { label: 'tusks', bones: [{ name: 'head' }], cubes: [{ name: 'snout', bone: 'head', from: [-4, 4, -6], size: [8, 6, 10] }], chain: [{ name: 'left_tusk', bone: 'head', at: [-3, 6, -4], direction: [-2, 0, -1], toward: 'top', mirror: true, blade: { length: 12, width: 3, thickness: 3, bend: 75 } }] };
+	const built = await rig.tool('bb_build', tusks);
+	expect(built.envelope.findings ?? []).toEqual([]);
+	expect(await whole()).toBe(true);
+	const before = await snapshot();
+	const again = await rig.tool('bb_build', { ...tusks, replace: true, chain: [{ ...tusks.chain[0], blade: { ...tusks.chain[0].blade, length: 14 } }] });
+	expect(again.text).toMatch(/Rebuilt in place: \d+ \([^)]*right_tusk_1[^]*New: none\. Removed, because this call does not list them: none\./);
+	expect(again.envelope.changed!.removed).toEqual([]);
+	expect((await snapshot()).cubes.map((c) => c.uuid).sort()).toEqual(before.cubes.map((c) => c.uuid).sort());
+	expect(await whole()).toBe(true);
+	await picture('blade-tusks', { show: 'clay', views: ['front', 'front_left'] });
+});
+
 test('both sides really look the same in Blockbench', async () => {
 	await fresh();
 	await rig.tool('bb_build', BOAR);

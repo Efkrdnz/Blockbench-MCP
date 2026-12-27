@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { FACES, makeRef, parseRef, resolveRef, ToolError, type CubeFaceData, type FaceName, type Snapshot, type Vec3 } from '@bbmcp/contract';
 import type { BoneFields, Change, Creation, CubeFields, FaceFields, Update } from '../../../plugin/features/modeling/wire.ts';
-import { add, editorBox, map3, mirrorPlane, same, tidy } from './space.ts';
+import { add, editorBox, keepWhole, map3, mirrorPlane, same, tidy } from './space.ts';
 import type { Part } from './joints.ts';
 
 interface Common {
@@ -204,6 +204,7 @@ export class Draft {
 		const { epoch, rev } = this.snapshot;
 		const change: Change = { label, basis: { epoch, rev }, create: [], update: [], shift: [], remove: [], order: [] };
 		const fresh = new Set<string>();
+		for (const cube of this.touchedCubes()) if (cube.boxUv) keepWhole(cube);
 		const visit = (parent: string | null) => {
 			for (const node of this.childrenOf(parent)) {
 				const old = this.#before.get(node.uuid);
@@ -249,7 +250,7 @@ function pick<T, K extends keyof T>(from: T, keys: readonly K[]): Pick<T, K> {
 	return Object.fromEntries(keys.map((key) => [key, from[key]])) as Pick<T, K>;
 }
 function equal(a: unknown, b: unknown): boolean {
-	return Array.isArray(a) && Array.isArray(b) ? same(a, b) : a === b;
+	return Array.isArray(a) && Array.isArray(b) ? same(a, b, 6e-5) : a === b;
 }
 function difference(old: DraftNode, now: DraftBone | DraftCube): Update | null {
 	const keys = now.kind === 'bone' ? BONE_FIELDS : CUBE_FIELDS;
