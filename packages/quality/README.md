@@ -1,3 +1,59 @@
 # quality
 
-Pure rules, `(snapshot, target, brief) => Finding[]`. No Blockbench import. Owned by session 6.
+The judge. Pure rules over a snapshot: same model, same answer, no Blockbench import and no tool that creates content.
+`review(snapshot, options)` runs what fits the stage and sorts errors, tells and notes.
+
+- **error**: broken in the game. Stops an export. Only the user can let one pass.
+- **tell**: looks generated. Fix it, or waive it with a reason that the user can read.
+- **note**: worth knowing, never pushed at the AI after a change, listed by `bb_review`.
+
+`RULES` in `src/index.ts` holds all 44 with an `about` line each. A rule never rewards quantity: no minimum of cubes, colours or keys.
+
+| File | Holds |
+|---|---|
+| `src/facts.ts` | What all rules share: cubes in world space, faces with their pixels as seen from outside, what is visible, colours in use |
+| `src/space.ts`, `pixels.ts`, `motion.ts` | Overlap and outlines, order and light in pixels, timing of clips |
+| `src/geometry.ts`, `texture.ts`, `animation.ts` | The rules |
+| `test/defects.ts` | 58 planted defects. Each must be found, on the right parts, and its clean pair must stay silent |
+| `test/slop.ts` | Models built with the habits of generated work: dice noise, airbrush, stick limbs, everything keyed at once |
+| `test/calibration/` | How often each rule complains about models that people made |
+
+## False alarms
+
+Share of hand-made samples with each result, December 2026. Only numbers are kept here, no assets.
+
+| Set | Samples | Nothing to complain about | Middle number of errors and tells | With an error |
+|---|---|---|---|---|
+| Vanilla mobs, shape | 80 | 83% | 0 | 1% |
+| Vanilla mobs, texture | 112 | 57% | 0 | 0% |
+| Blocks of Farmer's Delight and Quark | 148 | 73% | 0 | 2% |
+| Vanilla clips | 72 | 81% | 0 | 0% |
+| Clips of one GeckoLib mod (MCDoom) | 221 | 70% | 0 | 0% |
+| Generated habits (`slop.ts`) | 18 | 0% | 8 | 33% |
+
+A rule that hits more than one clean sample in ten becomes a note. Three stay a tell above that line, each in one set only: `tex.soft_alpha` 11% of
+vanilla skins (Bedrock stores data in alpha; 0 of 148 Java blocks), and on the MCDoom clips `anim.lost_bone` 12% and `anim.twinning` 11%
+(4% and 6% on vanilla clips). Vanilla shapes painted again by formula are caught by a texture rule: noise 100%, speckle 95%, gradient 98%,
+glow 96%, bevel 91%, flat 99%.
+
+What calibration changed: "too little calm area" is gone, because vanilla would fail it too. Orphan pixels, tile seams, odd angles on mobs, many angles,
+plain symmetry, missing wind-up, sliding feet, parts passing through each other, soft curves and off-tick keys are notes.
+
+**What these numbers do not show**
+
+- The thresholds were tuned on the same samples. There is no held-out set, so expect more false alarms on other styles.
+- The generated samples were written for this test. No collection of real AI output was measured.
+- Vanilla has only 2 attack clips among the 72, so the attack rules rest on little. Cube names could not be measured, the files have none.
+- A model without findings is not a good model. Theme and taste stay with the look and the user.
+
+### Measure again
+
+Clones of public repositories, read locally. Results go to `.cache/calibration`, which git ignores.
+
+```
+BBMCP_BEDROCK_PACK=<Mojang/bedrock-samples>/resource_pack npm run live -- collect
+BBMCP_GECKO_MODS=<a mod>/src/main/resources/assets/<id> npm run live -- collect
+BBMCP_BLOCK_MODS=farmersdelight=<clone>,quark=<clone> node packages/quality/test/calibration/measure.ts [rule ...]
+```
+
+With rule names it also lists who was hit. Do this after changing a threshold.

@@ -1,6 +1,6 @@
 /**
  * node packages/quality/test/calibration/measure.ts [rule ...]
- * How often does each rule complain about models that people made? Reads .cache/calibration (see README.md) and prints
+ * How often does each rule complain about models that people made? Reads .cache/calibration (see ../../README.md) and prints
  * numbers only. With rule names it also lists who was hit.
  */
 import { existsSync } from 'node:fs';

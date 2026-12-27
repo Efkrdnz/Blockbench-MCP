@@ -78,7 +78,7 @@ export default defineFeature({
 	id: 'quality',
 	tools: [brief, review, waive],
 
-	async before({ tool }, ctx) {
+	async before({ tool, input }, ctx) {
 		let snapshot: Snapshot;
 		try {
 			snapshot = await ctx.snapshot();
@@ -95,7 +95,7 @@ export default defineFeature({
 				ctx.log(`quality baseline: ${String(error)}`);
 			}
 		}
-		if (tool.name === 'bb_export') await requireNoErrors(ctx);
+		if (tool.name === 'bb_export' && !(input as { check_only?: boolean }).check_only) await requireNoErrors(ctx);
 		// Only where the work follows stages. Repainting a model that somebody opened needs no ceremony.
 		if (tool.name === 'bb_paint' && snapshot.meta.stage && !isPainting(snapshot.meta.stage)) await requireOutline(ctx, 'to paint');
 	},
