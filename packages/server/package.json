@@ -1,0 +1,14 @@
+{
+  "name": "@bbmcp/server",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./core/api.ts",
+    "./testing": "./core/testing.ts"
+  },
+  "bin": {
+    "blockbench-mcp": "./dist/server.mjs"
+  }
+}
