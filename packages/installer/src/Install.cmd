@@ -8,7 +8,8 @@ where node >nul 2>nul && node -e "process.exit(+process.versions.node.split('.')
 if "%BBMCP_NODE%"=="node" goto run
 if exist "%BBMCP_NODE%" goto run
 echo Node.js 20 or newer was not found. Fetching a copy for this program only from nodejs.org (about 80 MB)...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; $f=$env:BBMCP_NODE; New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null; Invoke-WebRequest -UseBasicParsing '__NODE_URL__' -OutFile ($f+'.partial'); if ((Get-FileHash ($f+'.partial') -Algorithm SHA256).Hash -ne '__NODE_SHA256__') { Remove-Item ($f+'.partial'); throw 'The download is damaged.' }; Move-Item -Force ($f+'.partial') $f"
+rem Only .NET calls: started from PowerShell 7, the older PowerShell cannot find its own commands.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $f=$env:BBMCP_NODE; $p=$f+'.partial'; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($f)); [Net.ServicePointManager]::SecurityProtocol='Tls12'; [Net.WebClient]::new().DownloadFile('__NODE_URL__', $p); $h=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($p))).Replace('-',''); if ($h -ne '__NODE_SHA256__') { [IO.File]::Delete($p); throw 'The download is damaged.' }; [IO.File]::Move($p, $f)"
 if errorlevel 1 (
   echo Node.js could not be fetched. Install it from https://nodejs.org and start this file again.
   set "BBMCP_CODE=1"
