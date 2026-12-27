@@ -1,7 +1,9 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Envelope } from '@bbmcp/contract';
+import { ToolError, type Attachment, type Envelope, type Sync } from '@bbmcp/contract';
+import { Link, openProjects } from '../../../packages/server/core/link.ts';
+import { fixturePath, type FixtureName } from '@bbmcp/contract/fixtures';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { inject } from 'vitest';
@@ -31,9 +33,13 @@ export interface Rig extends Session {
 	/** Folder the server may write to. */
 	folder: string;
 	/** Runs an edit as the user: outside our plugin, as one normal undo step. The function sees Blockbench's globals. */
-	user(label: string, edit: (...args: any[]) => void, ...args: unknown[]): Promise<void>;
+	user(label: string, edit: (...args: any[]) => unknown, ...args: unknown[]): Promise<void>;
+	/** Calls a plugin method directly, without a tool. For methods that no tool exposes in the form you want to check. */
+	plugin<T = any>(method: string, params?: unknown, project?: string): Promise<{ result: T; files: Attachment[]; sync?: Sync }>;
 	/** Another AI session with its own server process. */
 	another(name?: string): Promise<Session>;
+	/** Opens one of the shared fixture models. */
+	open(name: FixtureName): Promise<void>;
 	/** Closes all projects. */
 	reset(): Promise<void>;
 }
@@ -81,11 +87,17 @@ export async function openRig(options: { env?: Record<string, string> } = {}): P
 	await reset();
 	const main = await session(folder, 'live-test', options.env ?? {});
 	const others: Session[] = [];
+	const { hubPort, token } = inject('blockbench');
+	let link: Link | undefined;
 	return {
 		...main,
 		bb,
 		folder,
 		reset: async () => void (await reset()),
+		async open(name) {
+			copyFileSync(fixturePath(name, 'bbmodel'), join(folder, `${name}.bbmodel`));
+			await main.tool('bb_project', { action: 'open', path: `${name}.bbmodel` });
+		},
 		async user(label, edit, ...args) {
 			await bb.eval(`(() => {
 				const animations = window.Animation.all.slice();
@@ -96,6 +108,17 @@ export async function openRig(options: { env?: Record<string, string> } = {}): P
 				Canvas.updateAll();
 			})()`);
 		},
+		async plugin(method, params = {}, project) {
+			if (!link) {
+				link = new Link({ port: hubPort, token, patience: 15_000, home: '', roots: [], script: false, debug: false }, { id: 'direct', name: 'direct' });
+				link.start();
+			}
+			await link.ready();
+			const [first] = openProjects(link.peers);
+			const response = await link.request({ instance: link.peers[0].instance, method, params, project: project ?? first?.uuid });
+			if (!response.ok) throw ToolError.fromBody(response.error);
+			return { result: response.result as any, files: response.files ?? [], sync: response.sync };
+		},
 		async another(name = 'second-ai') {
 			const other = await session(folder, name, {});
 			others.push(other);
@@ -103,6 +126,7 @@ export async function openRig(options: { env?: Record<string, string> } = {}): P
 		},
 		async close() {
 			for (const other of others) await other.close();
+			await link?.close();
 			await main.close();
 			await reset();
 			bb.close();

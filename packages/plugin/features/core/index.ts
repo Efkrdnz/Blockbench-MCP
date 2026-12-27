@@ -1,5 +1,5 @@
 import { TARGETS, ToolError, type Seen, type TargetId } from '@bbmcp/contract';
-import { defineFeature, defineMethod, settleTextures } from '../../core/api.ts';
+import { defineFeature, defineMethod, expectReload, settleTextures } from '../../core/api.ts';
 import { scriptsAllowed } from '../../core/config.ts';
 
 interface NewParams {
@@ -64,6 +64,7 @@ export default defineFeature({
 						break;
 					}
 					Undo[direction]();
+					expectReload(Object.keys(step.before?.textures ?? {}));
 					if (step.type !== 'selection') done.push(step.action);
 				}
 				await settleTextures();

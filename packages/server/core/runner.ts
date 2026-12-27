@@ -64,9 +64,11 @@ export class Runner {
 				const problems = parsed.error.issues.slice(0, 6).map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`);
 				throw new ToolError('BAD_INPUT', problems.join('; '), 'Nothing was changed. Fix the arguments and call again.');
 			}
-			const { project, rev, ...input } = parsed.data as { project?: string; rev?: number };
+			const { project, rev, ...rest } = parsed.data as { project?: string; rev?: number };
+			// Global tools may have a `project` argument of their own.
+			const input = tool.scope === 'project' ? rest : parsed.data;
 			const ctx = this.#context(tool, project, rev, collected);
-			const call = { tool, input };
+			const call = { tool, input: input as Record<string, unknown> };
 			if (tool.scope === 'project') {
 				await this.#bridge.ready();
 				for (const feature of this.registry.features) await feature.before?.(call, ctx);
@@ -93,9 +95,12 @@ export class Runner {
 	async #review(call: { tool: ToolDefinition; input: Record<string, unknown> }, ctx: ToolContext, envelope: Envelope): Promise<void> {
 		for (const feature of this.registry.features) {
 			// The change is already made. A broken check must not turn success into failure.
-			const review = await Promise.resolve(feature.after?.(call, ctx, envelope.changed!)).catch((error) => {
+			let review;
+			try {
+				review = await feature.after?.(call, ctx, envelope.changed!);
+			} catch (error) {
 				console.error(`[bbmcp] after-hook of ${feature.id}:`, error);
-			});
+			}
 			if (!review) continue;
 			if (review.findings?.length) envelope.findings = [...(envelope.findings ?? []), ...review.findings];
 			if (review.resolved?.length) envelope.resolved = [...(envelope.resolved ?? []), ...review.resolved];

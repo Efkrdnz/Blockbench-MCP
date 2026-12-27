@@ -6,7 +6,7 @@ import { Connection } from './connection.ts';
 import { Dispatcher } from './dispatcher.ts';
 import { Journal } from './journal.ts';
 import { installMeta, readMeta, writeMeta } from './meta.ts';
-import { settleTextures } from './textures.ts';
+import { expectReload, settleTextures } from './textures.ts';
 
 declare const __VERSION__: string;
 declare const require: (id: string) => any;
@@ -120,6 +120,7 @@ function start(): () => void {
 			const textures = Object.keys(entry?.before?.textures ?? {});
 			journal.record({ actor: 'user', label, textures });
 			// Pictures come back a moment later.
+			expectReload(textures);
 			if (textures.length) void settleTextures().then(() => Project === project && journal.record({ actor: 'user', label, textures }));
 		});
 	}

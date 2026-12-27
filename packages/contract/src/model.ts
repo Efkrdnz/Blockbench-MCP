@@ -4,7 +4,8 @@ import type { TargetId } from './targets.ts';
 
 /**
  * Canonical picture of a project. Units: model pixels, degrees, ticks (20 per second).
- * Coordinates are Blockbench editor coordinates: absolute, y up, -z is the front (north).
+ * Coordinates are Blockbench editor coordinates: absolute, y up, -z is the front (north). A creature looks north, so
+ * its own LEFT side is -x and its right side is +x.
  * Export formats flip some axes; that is the exporter's business, never the caller's.
  */
 export type Vec2 = [number, number];

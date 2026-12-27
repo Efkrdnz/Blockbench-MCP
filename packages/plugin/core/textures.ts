@@ -42,23 +42,36 @@ function publish(texture: BB.Texture): void {
 	texture.saved = false;
 }
 
-/** Undo restores pictures through an <img>, which decodes later. Resolves when every canvas shows its source. */
+const reloading = new Set<Promise<void>>();
+
+/**
+ * Undo restores pictures through an <img>, whose load handler redraws the canvas a moment later. Call this right after
+ * the undo, in the same tick, with the textures it touched. `img.complete` is no help: it can be true before the redraw.
+ */
+export function expectReload(uuids: readonly string[]): void {
+	for (const texture of Texture.all) {
+		if (!uuids.includes(texture.uuid)) continue;
+		const wait = nextLoad(texture.img).finally(() => reloading.delete(wait));
+		reloading.add(wait);
+	}
+}
+
+/** Resolves when every canvas shows what it should. */
 export async function settleTextures(): Promise<void> {
-	await Promise.all(
-		Texture.all.map((texture) => {
-			const { img } = texture;
-			if (!img || img.complete) return undefined;
-			return new Promise<void>((resolve) => {
-				const done = () => {
-					img.removeEventListener('load', done);
-					img.removeEventListener('error', done);
-					clearTimeout(timer);
-					resolve();
-				};
-				const timer = setTimeout(done, 1500);
-				img.addEventListener('load', done);
-				img.addEventListener('error', done);
-			});
-		}),
-	);
+	while (reloading.size) await Promise.all(reloading);
+	await Promise.all(Texture.all.map(({ img }) => (!img || img.complete ? undefined : nextLoad(img))));
+}
+
+function nextLoad(img: HTMLImageElement): Promise<void> {
+	return new Promise((resolve) => {
+		const done = () => {
+			img.removeEventListener('load', done);
+			img.removeEventListener('error', done);
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(done, 1500);
+		img.addEventListener('load', done);
+		img.addEventListener('error', done);
+	});
 }

@@ -1,5 +1,6 @@
 import { diffSnapshots, diffUuids, isEmptyDiff, makeRef, mergeDiffs, ToolError, type ClientInfo, type Diff, type Seen, type Snapshot } from '@bbmcp/contract';
 import { BBAnimation } from './globals.ts';
+import { checkDeclared, checkLocks } from './checks.ts';
 import { differences, type Entry, type Journal, type ProjectState } from './journal.ts';
 import { readMeta, writeMeta } from './meta.ts';
 
@@ -90,7 +91,7 @@ export function transact<T>(journal: Journal, caller: Caller, options: TransactO
 		after = journal.read(state, 'all');
 		diff = diffSnapshots(before, after);
 		if (!isEmptyDiff(diff)) {
-			checkDeclared(diff, before, textures, animations);
+			checkDeclared(diff, before, [...textures, ...animations].map((item) => item.uuid));
 			checkLocks(diff, before, after);
 			checkConflicts(journal, state, caller, diff);
 		}
@@ -110,33 +111,6 @@ export function transact<T>(journal: Journal, caller: Caller, options: TransactO
 	return { value, diff, entry };
 }
 
-function checkDeclared(diff: Diff, before: Snapshot, textures: BB.Texture[], animations: BB.Animation[]): void {
-	const declared = new Set([...textures, ...animations].map((item) => item.uuid));
-	const known = new Set([...before.textures, ...before.animations].map((item) => item.uuid));
-	const stray = [...diff.changed, ...diff.removed].filter((item) => (item.kind === 'texture' || item.kind === 'animation') && known.has(item.uuid) && !declared.has(item.uuid));
-	// Deleting or renaming a bone changes the tracks that belong to it; the caller must name those animations too.
-	if (stray.length) throw new ToolError('INTERNAL', `The edit touched ${stray.map((item) => item.ref).join(', ')} without declaring it, so undo would not restore it.`);
-}
-
-function checkLocks(diff: Diff, before: Snapshot, after: Snapshot): void {
-	const locks = new Set(before.meta.locks ?? []);
-	if (!locks.size) return;
-	if (!sameSet(locks, new Set(after.meta.locks ?? []))) throw new ToolError('LOCKED', 'Only the user can change locks.', 'Ask the user to do it in the Blockbench panel.');
-	const parents = new Map<string, string | null>();
-	for (const snapshot of [before, after]) {
-		const uuid = new Map(snapshot.bones.map((bone) => [bone.ref, bone.uuid]));
-		for (const item of [...snapshot.bones, ...snapshot.cubes, ...snapshot.others]) {
-			if (!parents.has(item.uuid)) parents.set(item.uuid, item.parent ? (uuid.get(item.parent) ?? null) : null);
-		}
-	}
-	const lockedBy = (uuid: string): string | null => {
-		for (let at: string | null | undefined = uuid; at; at = parents.get(at)) if (locks.has(at)) return at;
-		return null;
-	};
-	const hits = [...diff.added, ...diff.changed, ...diff.removed].filter((item) => lockedBy(item.uuid));
-	if (hits.length) throw new ToolError('LOCKED', `The user locked ${hits.slice(0, 5).map((item) => item.ref).join(', ')}.`, 'Leave these parts as they are, or ask the user to unlock them in Blockbench.');
-}
-
 function checkConflicts(journal: Journal, state: ProjectState, caller: Caller, diff: Diff): void {
 	if (!caller.seen) return;
 	const missed = journal.since(state, caller.seen);
@@ -149,9 +123,6 @@ function checkConflicts(journal: Journal, state: ProjectState, caller: Caller, d
 	if (!hits.length) return;
 	const who = foreign.some((entry) => entry.actor === 'user') ? 'The user' : 'Someone else';
 	throw new ToolError('CONFLICT', `${who} changed ${hits.slice(0, 5).map((item) => item.ref).join(', ')} since you last looked. Nothing was changed by this call.`, 'Read the edits listed here, adapt your plan to them and call again.');
-}
-function sameSet(a: Set<string>, b: Set<string>): boolean {
-	return a.size === b.size && [...a].every((v) => b.has(v));
 }
 
 /** Reduces the undo step to what really changed, so that 256 steps of a big model do not fill the memory. */
@@ -212,6 +183,7 @@ function restore(save: any, before: Snapshot, pictures: { copies: { s: any; data
 		texture.height = texture.canvas.height;
 		texture.keep_size = true;
 		texture.updateChangesAfterEdit();
+		texture.saved = save.textures[texture.uuid].saved;
 	}
 	const project = Project as BB.Project;
 	project.name = before.project.name;

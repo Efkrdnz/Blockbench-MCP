@@ -56,8 +56,20 @@ const plugin = {
 	external: ['timers'],
 };
 
-export async function buildAll({ watch = false } = {}) {
-	if (!watch) return Promise.all([build(server), build(plugin)]);
+/**
+ * @param {{ watch?: boolean, outdir?: string }} [options]
+ * With `outdir` both files go there, so that test runs side by side do not overwrite each other. Returns the two paths.
+ */
+export async function buildAll({ watch = false, outdir } = {}) {
+	if (outdir) {
+		const paths = { server: join(outdir, 'server.mjs'), plugin: join(outdir, 'blockbench_mcp.js') };
+		await Promise.all([build({ ...server, outfile: paths.server }), build({ ...plugin, outfile: paths.plugin })]);
+		return paths;
+	}
+	if (!watch) {
+		await Promise.all([build(server), build(plugin)]);
+		return { server: SERVER, plugin: PLUGIN };
+	}
 	const contexts = await Promise.all([context(server), context(plugin)]);
 	await Promise.all(contexts.map((c) => c.watch()));
 	return contexts;
