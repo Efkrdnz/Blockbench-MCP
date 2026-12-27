@@ -43,5 +43,6 @@ For tests and portable set-ups: `BBMCP_HOME`, `BBMCP_PORT`, `BBMCP_BLOCKBENCH` (
 
 - The warning Windows shows for a downloaded file nobody signed ("Open File - Security Warning" or SmartScreen: *More
   info > Run anyway*). Signing needs a paid certificate.
+- A Windows computer someone works on: other antivirus programs, Blockbench on another drive, an older Blockbench.
 - The real Codex command (a stand-in writes what it writes) and macOS.
 - Claude Desktop is not set up: it starts servers in its own folder, so `BBMCP_ROOTS` must name the mod's folder there.

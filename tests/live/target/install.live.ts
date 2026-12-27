@@ -40,22 +40,27 @@ printf '[mcp_servers.%s]\\ncommand = "%s"\\nargs = ["%s"]\\n' "$name" "$2" "$3" 
 		BBMCP_BLOCKBENCH_ARGS: JSON.stringify(['--userData', join(root, 'user data'), '--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage']),
 	};
 });
-afterAll(() => {
-	stopBlockbench();
+afterAll(async () => {
+	await stopBlockbench();
 	screen?.kill();
 	rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 });
 
-/** Only the one of this test: its data folder is in the command line. */
-function stopBlockbench() {
-	const lines = execFileSync('ps', ['-Ao', 'pid,args'], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C.UTF-8' } }).split('\n').filter((line) => line.includes(join(root, 'user data')));
-	for (const line of lines) {
-		try {
-			process.kill(Number.parseInt(line), 'SIGTERM');
-		} catch {
-			// a child that ended with its parent
+/** Only the one of this test: its data folder is in the command line. Returns when it is really gone. */
+async function stopBlockbench() {
+	for (let i = 0; i < 60; i++) {
+		const lines = execFileSync('ps', ['-Ao', 'pid,args'], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C.UTF-8' } }).split('\n').filter((line) => line.includes(join(root, 'user data')));
+		if (!lines.length) return;
+		for (const line of lines) {
+			try {
+				process.kill(Number.parseInt(line), i < 30 ? 'SIGTERM' : 'SIGKILL');
+			} catch {
+				// a child that ended with its parent
+			}
 		}
+		await wait(200);
 	}
+	throw new Error('Blockbench does not stop');
 }
 function cli(file: string, ...args: string[]): { code: number | null; text: string } {
 	try {
@@ -91,8 +96,7 @@ test('install, repeat, check, repair, remove', async () => {
 	expect(fine.code).toBe(0);
 
 	// Things that go wrong are found and named, and installing again repairs them.
-	stopBlockbench();
-	await wait(1500);
+	await stopBlockbench();
 	writeFileSync(join(home, '.blockbench-mcp', 'token'), 'another\n');
 	const broken = cli(kept, 'doctor');
 	expect(broken.text).toContain('The plugin does not belong to this server.');
@@ -102,8 +106,7 @@ test('install, repeat, check, repair, remove', async () => {
 	expect(repaired.text).toContain('Blockbench is connected');
 	expect(repaired.code).toBe(0);
 
-	stopBlockbench();
-	await wait(1500);
+	await stopBlockbench();
 	const gone = cli(kept, 'uninstall', '--yes');
 	expect(gone.code).toBe(0);
 	expect(existsSync(join(home, '.blockbench-mcp'))).toBe(false);
@@ -118,5 +121,5 @@ test('an open Blockbench without the plugin is not closed under the user', async
 	expect(answer.text).toContain('Save your work and close it');
 	expect(answer.code).toBe(1);
 	expect(child.exitCode).toBe(null);
-	stopBlockbench();
+	await stopBlockbench();
 }, 60_000);
