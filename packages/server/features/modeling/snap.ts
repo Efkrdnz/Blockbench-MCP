@@ -9,8 +9,8 @@ export interface Limits {
 	singleAxis: boolean;
 	/** Bones turn and carry their contents. false: they are folders. */
 	bones: boolean;
-	/** Cubes a hand-made model of this kind usually has. */
-	usual: { from: number; to: number; most: number; what: string } | null;
+	/** Stands next to vanilla mobs rather than next to a chest. */
+	creature: boolean;
 }
 
 /** Follows the target if one is set, otherwise the closest thing the format says about itself. */
@@ -18,14 +18,13 @@ export function limitsOf({ project, meta }: Pick<Snapshot, 'project' | 'meta'>):
 	let profile: TargetProfile | undefined = meta.target && TARGETS[meta.target];
 	if (!profile && project.format === 'java_block' && (project.javaBlockVersion ?? '1.9.0') === '1.9.0') profile = TARGETS['java_block.1_21_1'];
 	const block = project.format === 'java_block' || meta.target === 'geckolib4.block';
-	const mob = project.boneRig && !block && !/item|armor/.test(meta.target ?? '');
 	return {
 		label: profile?.label ?? `the format ${project.format}`,
 		bounds: profile?.limits.bounds ?? null,
 		angles: profile?.limits.cubeAngles ?? null,
 		singleAxis: profile?.limits.singleAxis ?? false,
 		bones: project.boneRig,
-		usual: block ? { from: 1, to: 8, most: 16, what: 'block or item' } : mob ? { from: 8, to: 25, most: 25, what: 'creature' } : null,
+		creature: project.boneRig && !block && !/item|armor/.test(meta.target ?? ''),
 	};
 }
 

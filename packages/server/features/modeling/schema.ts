@@ -25,7 +25,7 @@ export const boneInput = z.strictObject({
 	export: hidden,
 });
 export const cubeInput = z.strictObject({
-	name: z.string().min(1).describe('What it is: snout, left_ear'),
+	name: z.string().min(1).describe('What it is: snout, left_ear, lid'),
 	bone: z.string().nullable().optional().describe('Bone it belongs to: handle, or name from this call'),
 	size: vec3.describe('Whole pixels. One side 0 makes a plane'),
 	from: vec3.optional().describe('Lowest corner, absolute. Or use `on`'),
@@ -48,10 +48,31 @@ export const cubeInput = z.strictObject({
 	faces: z.strictObject({ north: face.optional(), east: face.optional(), south: face.optional(), west: face.optional(), up: face.optional(), down: face.optional() }).optional().describe('Per-face data from a spec. Leave out for new parts'),
 });
 
+const heading = z.union([z.enum(SIDES), vec3]);
+export const chainInput = z.strictObject({
+	name: z.string().min(1).describe('e.g. left_tusk. Segments become left_tusk_1, left_tusk_2, ...'),
+	bone: z.string().nullable().optional(),
+	at: vec3.describe('Middle of the end it grows from'),
+	direction: heading.describe('Where it starts to go: a side (top = up), or a vector'),
+	toward: heading.describe('The side it bends to'),
+	segments: z.array(z.strictObject({
+		length: z.number().positive(),
+		bend: z.number().min(-90).max(90).optional().describe('Degrees against the segment before; the first one against `direction`. Negative bends away'),
+		width: z.number().positive().optional().describe('Across the bend. Needed for the first, later ones follow `taper`'),
+		depth: z.number().positive().optional().describe('In the plane of the bend. Without any depth the chain is square'),
+		name: z.string().min(1).optional(),
+	})).min(1).max(40),
+	taper: z.number().min(0).default(0).describe('Pixels each segment is thinner than the one before. Bends of 30 to 45 hide that step best'),
+	edge: z.enum(['outer', 'center', 'inner']).optional().describe('What runs on without a step while it gets thinner. Default outer (away from `toward`), center with bones'),
+	bones: z.boolean().optional().describe('A bone per segment, each inside the one before: for tails and tentacles that move'),
+	mirror: hidden,
+});
+
 export const buildInput = {
 	label,
 	bones: z.array(boneInput).default([]).describe('Parents before children'),
 	cubes: z.array(cubeInput).default([]),
+	chain: z.array(chainInput).default([]).describe('Bent, tapering rows of cubes: horn, fang, tusk, tail, claw, branch'),
 	replace: z.boolean().default(false).describe('Bones and cubes that already exist under these names are reshaped in place, keeping animations and textures. Cubes of those bones that are not listed are removed.'),
 	exact,
 };
@@ -63,7 +84,7 @@ export const changeInput = z.strictObject({
 	move: vec3.optional().describe('Moves it, a bone with everything inside'),
 	size: vec3.optional().describe('Cube: new size'),
 	hold: z.enum(['center', ...SIDES]).optional().describe('Cube: what stays in place while the size changes. A side also keeps the middle of the other two axes. Default: the lowest corner, and the middle for parts centred left to right'),
-	from: vec3.optional().describe('Cube: new lowest corner'),
+	from: vec3.optional().describe('Cube: new lowest corner, read as in bb_build, before the cube turns. Its pivot comes along, so a turned cube keeps its angle and moves along x, y, z. Pass pivot too if that should stay'),
 	rotation: vec3.optional(),
 	pivot: vec3.optional(),
 	joint: joint.optional().describe('Bone: find the pivot again, see bb_build'),

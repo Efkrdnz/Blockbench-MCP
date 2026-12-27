@@ -1,4 +1,5 @@
 import { ToolError } from '@bbmcp/contract';
+import type { Snaps } from './snap.ts';
 
 /** `left_arm`, `LeftArm`, `arm_l`, `eye.left`, `leftArm`: the word that says which side. */
 const WORD = /(^|[_\-.])(left|right)(?=$|[_\-.\d])/i;
@@ -34,11 +35,13 @@ function likeCase(sample: string, word: string): string {
 /** The part everything else hangs on. It has no joint of its own, however big the head may be. */
 export const isCore = (name: string) => /^(body|torso|chest|trunk|hips?|pelvis|waist|belly|abdomen)(?![a-z])/i.test(name);
 
-const PLAIN = /^[A-Za-z_][A-Za-z0-9_.\-]*$/;
-const EMPTY = /^(cube|box|bone|group|part|element|piece|shape|new|unnamed|untitled)[_\-. ]?\d*$/i;
-
-/** Names end up in Java code, animations and the user's outliner: they should say what the part is. */
-export function checkName(kind: 'bone' | 'cube', name: string): void {
-	if (!PLAIN.test(name)) throw new ToolError('BAD_INPUT', `"${name}" cannot be the name of a ${kind}.`, 'Use letters, digits and _ and start with a letter, e.g. left_front_leg.');
-	if (EMPTY.test(name)) throw new ToolError('BAD_INPUT', `"${name}" does not say what this ${kind} is.`, 'Name it after the body part or detail, e.g. snout, left_ear, handle.');
+/**
+ * Names end up in Java code, animations and the user's outliner, so only plain letters get through. Whether a name says
+ * anything is for the rule rig.names to judge: an odd name is no reason to refuse a whole model.
+ */
+export function plainName(kind: 'bone' | 'cube', name: string, snaps: Snaps): string {
+	const plain = name.trim().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replaceAll('ı', 'i').replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^(?=[^A-Za-z_])/, '_');
+	if (!/[A-Za-z]/.test(plain)) throw new ToolError('BAD_INPUT', `"${name}" cannot be the name of a ${kind}.`, 'Use letters, digits and _.');
+	if (plain !== name) snaps.note(plain, 'name', name, plain);
+	return plain;
 }

@@ -74,6 +74,43 @@ test('a creature from one call: joints found, other side made, one undo step', a
 	expect(await model()).toEqual(after);
 });
 
+test('a fang, tusks and a tail are curves without gaps or flicker', async () => {
+	await fresh('java_block.1_20_1', 'dagger');
+	await rig.tool('bb_build', {
+		label: 'dagger', cubes: [{ name: 'grip', from: [6.5, 0, 7], size: [3, 7, 2] }, { name: 'jaw', from: [4.5, 7, 5.5], size: [7, 3, 5] }],
+		chain: [{ name: 'fang', at: [7.5, 9.5, 8], direction: 'top', toward: 'right', taper: 1, segments: [{ length: 5, width: 4, depth: 5 }, { length: 5, bend: 22.5 }, { length: 5, bend: 22.5, width: 2, depth: 3 }, { length: 5, bend: 22.5, width: 1, depth: 2 }] }],
+	});
+	const block = await snapshot();
+	expect(block.cubes.map((c) => c.rotation[2])).toEqual([0, 0, 0, -22.5, -45, 22.5]);
+	await picture('fang', { show: 'clay', views: ['back', 'back_left', 'front_right', 'left'] });
+
+	await rig.reset();
+	await fresh('geckolib4.entity', 'boar');
+	const built = await rig.tool('bb_build', {
+		...BOAR, cubes: BOAR.cubes.filter((c) => !/tusk|tail/.test(c.name)), bones: BOAR.bones.filter((b) => b.name !== 'tail'),
+		chain: [
+			{ name: 'left_tusk', bone: 'jaw', at: [-1.5, 7.2, -16], direction: [-2, 0.5, -1], toward: 'top', mirror: true, segments: [{ length: 3, width: 2 }, { length: 3, bend: 35 }, { length: 4, width: 1, bend: 35 }] },
+			{ name: 'tail', bone: 'body', at: [0, 14, 9.5], direction: 'back', toward: 'bottom', bones: true, segments: [{ length: 5, width: 3, bend: -20 }, { length: 5, bend: 25 }, { length: 5, width: 2, bend: 25 }, { length: 4, bend: -30 }, { length: 4, width: 1, bend: -30 }] },
+		],
+	});
+	expect(built.text).toContain('tail: 5 segments');
+	expect(built.envelope.findings ?? []).toEqual([]);
+	const s = await snapshot();
+	expect(s.bones.filter((b) => /^tail/.test(b.name))).toHaveLength(5);
+	expect(s.cubes.filter((c) => /tusk/.test(c.name))).toHaveLength(6);
+	const chains = s.cubes.filter((c) => /tusk|tail/.test(c.name)).map((c) => c.ref);
+	const seen = await rig.tool('bb_look', { show: 'clay', only: chains, views: ['left', 'front', 'top', 'back_left'] });
+	expect(seen.text).not.toContain('same place');
+	await picture('boar-chains', { show: 'clay', views: ['front_left', 'left', 'back_left', 'front'] });
+	await picture('boar-tusk', { show: 'clay', focus: chains.filter((ref) => /left_tusk/.test(ref)), views: ['front', 'front_left', 'left', '45/50'] });
+	await picture('boar-tail', { show: 'clay', focus: chains.filter((ref) => /tail/.test(ref)), views: ['left', 'back_left', 'back_right', 'top'] });
+	const spec = JSON.parse((await rig.tool('bb_measure', { what: 'spec' })).text.split('\n').find((line) => line.startsWith('{'))!);
+	await rig.tool('bb_undo');
+	expect((await snapshot()).cubes).toEqual([]);
+	await rig.tool('bb_build', spec);
+	expect(shape(await snapshot())).toEqual(shape(s));
+});
+
 test('both sides really look the same in Blockbench', async () => {
 	await fresh();
 	await rig.tool('bb_build', BOAR);

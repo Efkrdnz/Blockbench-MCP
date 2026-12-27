@@ -1,5 +1,6 @@
 import { cubeCorners, cubeTransform, FACES, faceToUv, type CubeFaceData, type Snapshot, type Vec3 } from '@bbmcp/contract';
 import { fixture } from '@bbmcp/contract/fixtures';
+import { review } from '@bbmcp/quality';
 import { expect, test } from 'vitest';
 import { bone, cube } from '../../../../contract/fixtures/build.ts';
 import type { FaceFields } from '../../../../plugin/features/modeling/wire.ts';
@@ -7,8 +8,9 @@ import { fakeRunner, reply } from '../../../core/testing.ts';
 import feature from '../index.ts';
 import { contact, joints, proportions, separation, symmetry } from '../measure.ts';
 import { acrossFace, mirrorFace } from '../mirror.ts';
-import { checkName, sided } from '../names.ts';
+import { plainName, sided } from '../names.ts';
 import { RULER } from '../ruler.ts';
+import { Snaps } from '../snap.ts';
 import { exportSpec } from '../spec.ts';
 import { applied, block, build, edit, get, mob, shape } from './help.ts';
 
@@ -19,8 +21,18 @@ test('names know their side', () => {
 	};
 	for (const [name, twin] of Object.entries(twins)) expect(sided(name).twin, name).toBe(twin);
 	expect(sided('left_arm').key).toBe(sided('right_arm').key);
-	for (const bad of ['cube', 'cube_12', 'bone3', 'Group', 'new', 'two words', '3d', 'a~b', '']) expect(() => checkName('cube', bad), bad).toThrow();
-	for (const good of ['snout', 'left_ear', 'box_lid', 'grouper']) checkName('cube', good);
+	const snaps = new Snaps();
+	const names = { 'two words': 'two_words', '3d': '_3d', 'a~b': 'a_b', 'sağ diş': 'sag_dis', box: 'box', left_ear: 'left_ear' };
+	for (const [name, plain] of Object.entries(names)) expect(plainName('cube', name, snaps)).toBe(plain);
+	expect(snaps.list).toHaveLength(4);
+	expect(() => plainName('cube', ' ~ ', snaps)).toThrow(/cannot be the name/);
+});
+
+test('an odd name costs a rename at most, never the call', () => {
+	const { after, snaps } = build(mob(), { label: 'x', bones: [{ name: 'box' }, { name: 'the lid', parent: 'box' }], cubes: [{ name: 'cube_1', bone: 'the lid', from: [0, 8, 0], size: [4, 1, 4] }, { name: 'box', bone: 'box', from: [0, 0, 0], size: [4, 8, 4] }] });
+	expect(get(after, 'cubes', 'cube_1').parent).toBe(get(after, 'bones', 'the_lid').ref);
+	expect(snaps.list).toMatchObject([{ field: 'name', asked: 'the lid', got: 'the_lid' }]);
+	expect(review(after).findings.map((f) => f.message)).toEqual(['1 part without a real name: cube_1.']);
 });
 
 const zombie = {
@@ -56,6 +68,25 @@ test('a jaw is a question, and naming the edge answers it', () => {
 	const { after, text } = build(mob(), parts('back'));
 	expect(get(after, 'bones', 'jaw').pivot).toEqual([0, 7, -3]);
 	expect(text).not.toContain('lies flat');
+});
+
+test('a leg inside the wrong bone turns where it touches, and the answer says where it belongs', () => {
+	const { after, text } = build(mob(), {
+		label: 'boar', bones: [{ name: 'body' }, { name: 'chest', parent: 'body' }, { name: 'left_front_leg', parent: 'body', mirror: true }, { name: 'left_hind_leg', parent: 'body', mirror: true }, { name: 'tail', parent: 'body' }],
+		cubes: [
+			{ name: 'rump', bone: 'body', size: [12, 12, 14], from: [-6, 8, 3], rotation: [7.5, 0, 0], pivot: [0, 14, 3] }, { name: 'chest', bone: 'chest', size: [16, 15, 13], from: [-8, 8, -9] },
+			{ name: 'left_front_leg', bone: 'left_front_leg', size: [5, 8, 6], from: [-7, 4, -8] }, { name: 'left_hind_leg', bone: 'left_hind_leg', size: [4, 9, 7], from: [-6.5, 5, 8] }, { name: 'tail', bone: 'tail', size: [1, 6, 1], from: [-0.5, 12, 17] },
+		],
+	});
+	expect(get(after, 'bones', 'left_front_leg').pivot).toEqual([-4.5, 10, -5]);
+	expect(text).toContain('left_front_leg touches chest, not body');
+	expect(text).toContain('parent: "chest"');
+	expect(text).not.toContain('apart');
+	// A tail hangs from its upper end.
+	expect(get(after, 'bones', 'tail').pivot[1]).toBeGreaterThan(16);
+	expect(joints(after, null)).toMatch(/Every pivot sits[^]*left_front_leg, right_front_leg touch chest, not body/);
+	const home = edit(after, { label: 'x', change: ['left_front_leg', 'right_front_leg'].map((name) => ({ ref: get(after, 'bones', name).ref, parent: get(after, 'bones', 'chest').ref })) }).after;
+	expect(joints(home, null)).not.toContain('touch chest');
 });
 
 test('a body does not hang on its arm, and parts in the air are called out', () => {
@@ -181,6 +212,33 @@ test('edits: centred parts stay centred, bones take their contents along, copies
 	expect(lifted.cubes.map((c) => c.name)).toEqual(['skull']);
 });
 
+test('a turned cube is moved by from and move alike, and grows without swinging', () => {
+	const m = build(mob(), { label: 'x', cubes: [{ name: 'horn', from: [0, 0, 0], size: [2, 6, 2], rotation: [0, 0, 30] }, { name: 'claw', from: [0, 0, 0], size: [2, 6, 2], rotation: [0, 0, 30], pivot: [1, 0, 1] }] }).after;
+	const of = (s: Snapshot, name: string) => cubeCorners(get(s, 'cubes', name), cubeTransform(s, get(s, 'cubes', name)));
+	for (const name of ['horn', 'claw']) {
+		const ref = get(m, 'cubes', name).ref, before = of(m, name);
+		const moved = of(edit(m, { label: 'x', change: [{ ref, move: [3, 1, -2] }] }).after, name), placed = of(edit(m, { label: 'x', change: [{ ref, from: [3, 1, -2] }] }).after, name);
+		expect(placed).toEqual(moved);
+		moved.forEach((p, i) => p.forEach((v, k) => expect(v - before[i][k]).toBeCloseTo([3, 1, -2][k], 3)));
+		// Corner 0 is a lower one: holding the bottom keeps it where it was.
+		const grown = of(edit(m, { label: 'x', change: [{ ref, size: [2, 9, 2], hold: 'bottom' }] }).after, name);
+		grown[0].forEach((v, k) => expect(v).toBeCloseTo(before[0][k], 3));
+	}
+	// from and size together give what bb_build gives.
+	const both = get(edit(m, { label: 'x', change: [{ ref: get(m, 'cubes', 'horn').ref, from: [1, 2, 3], size: [2, 8, 2] }] }).after, 'cubes', 'horn');
+	expect(both).toMatchObject({ from: [1, 2, 3], to: [3, 10, 5], origin: [2, 6, 4] });
+});
+
+test('folders of a block model are called folders, and pivots are not mentioned', () => {
+	const box = { label: 'x', bones: [{ name: 'box' }], cubes: [{ name: 'left_wall', bone: 'box', from: [1, 0, 1] as Vec3, size: [1, 8, 14] as Vec3 }, { name: 'right_wall', bone: 'box', from: [14, 0, 1] as Vec3, size: [1, 8, 14] as Vec3 }] };
+	const plan = build(block(), box);
+	expect(plan.text).toBe('');
+	expect(plan.once).toEqual(['Bones are only folders in this format: they group cubes in the outliner and never turn.', 'Outer faces: west on left parts, east on right parts. The other one looks inwards.']);
+	// Many call the viewer's left side left on a block. The faces follow the place, not the word.
+	box.cubes[0].from = [14, 0, 1], box.cubes[1].from = [1, 0, 1];
+	expect(build(block(), box).once[1]).toContain('east on left parts');
+});
+
 test('resizing a painted block cube shows more texture instead of stretching it', () => {
 	const m = fixture('block');
 	const cage = get(m, 'cubes', 'cage');
@@ -188,7 +246,9 @@ test('resizing a painted block cube shows more texture instead of stretching it'
 	const [x, y, x2, y2] = cage.faces.north.uv;
 	expect(get(after, 'cubes', 'cage').faces.north.uv).toEqual([x, y, x2, y2 + 2]);
 	expect(get(after, 'cubes', 'cage').faces.up.uv).toEqual(cage.faces.up.uv);
-	expect(text).toContain('Check them with bb_uv');
+	expect(text).toMatch(/new texture areas: cage\. They overlap nothing/);
+	expect(edit(m, { label: 'x', change: [{ ref: cage.ref, size: [8, 14, 8] }] }).text).toMatch(/cage over roof[^]*bb_uv pack with parts \["cage~/);
+	expect(edit(m, { label: 'x', change: [{ ref: cage.ref, size: [8, 9, 14] }] }).text).toMatch(/cage over its own other faces/);
 	// New parts wear what the others wear.
 	expect(build(m, { label: 'x', cubes: [{ name: 'chain', from: [7, 16, 7], size: [2, 3, 2] }] }).after.cubes.at(-1)!.faces.north.texture).toBe(m.textures[0].ref);
 });
@@ -260,6 +320,16 @@ test('the tool sends one change, works it out again when the model moved on, and
 	bridge.calls.length = 0;
 	expect((await run('bb_build', { ...(exportSpec(m).spec as object), replace: true })).text).toContain('nothing was changed');
 	expect(bridge.calls.filter((c) => c.method === 'modeling.apply')).toEqual([]);
+	// Two bones that share a plane at rest, told to whoever just made them, once.
+	const leg = build(mob(), zombie).after;
+	const again = fakeRunner(feature, leg, { 'modeling.apply': () => reply({ stale: false }, { sync: { rev: 1 } }) });
+	const move = () => again.run('bb_edit', { label: 'x', change: [{ ref: get(leg, 'cubes', 'torso').ref, move: [0, 1, 0] }] });
+	expect((await move()).text ?? '').not.toContain('flicker');
+	const shin = build(leg, { label: 'x', bones: [{ name: 'left_shin', parent: get(leg, 'bones', 'left_leg').ref }], cubes: [{ name: 'left_shin', bone: 'left_shin', from: [-4, 0, -2], size: [4, 6, 3] }] }).after;
+	const last = fakeRunner(feature, shin, { 'modeling.apply': () => reply({ stale: false }, { sync: { rev: 1 } }) });
+	const touch = () => last.run('bb_edit', { label: 'x', change: [{ ref: get(shin, 'cubes', 'left_shin').ref, move: [0, 1, 0] }] });
+	expect((await touch()).text).toContain('while both bones are at rest: left_shin and left_leg');
+	expect((await touch()).text ?? '').not.toContain('flicker');
 	for (const what of ['proportions', 'joints', 'contact', 'symmetry', 'spec']) expect((await run('bb_measure', { what })).ok, what).toBe(true);
 });
 
@@ -269,5 +339,6 @@ test('200 cubes are planned in well under a second', () => {
 	const { after, text } = build(mob(), { label: 'x', cubes });
 	contact(after, []);
 	expect(performance.now() - start).toBeLessThan(1500);
-	expect(text).toContain('Too many');
+	expect(proportions(after)).toMatch(/200 cubes[^]*limits.cubes/);
+	expect(text).toBe('');
 });

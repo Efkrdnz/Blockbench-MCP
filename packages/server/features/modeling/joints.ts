@@ -31,6 +31,9 @@ export function pickSupport(own: readonly Part[], candidates: readonly Part[]): 
 	return best ? [best] : [];
 }
 
+/** Distance between two groups, 0 when they touch. */
+export const apart = (own: readonly Part[], others: readonly Part[]) => Math.min(...own.flatMap((a) => others.map((b) => gap(a.box, b.box))));
+
 export interface Joint {
 	pivot: Vec3;
 	/** For the AI: how this place was found. */
@@ -64,13 +67,13 @@ export function findJoint(own: readonly Part[], others: readonly Part[], hint: J
 		const c = boxCentre(body);
 		return { pivot: [half(c[0]), round(body.min[1]), half(c[2])], why: 'middle of its underside, there is nothing it hangs on' };
 	}
-	const { a, b, apart } = contact;
+	const { a, b, away } = contact;
 	const zone = shared(a.box, b.box);
 	const centre = boxCentre(zone);
 	const base: Joint = { pivot: centre.map(half) as Vec3, why: `middle of where it meets ${b.name}`, zone, on: b.name };
-	if (apart > TOUCH) {
-		base.gap = round(apart);
-		base.why = `between it and ${b.name}, which are ${round(apart, 0.01)} px apart`;
+	if (away > TOUCH) {
+		base.gap = round(away, 0.01);
+		base.why = `between it and ${b.name}, which are ${base.gap} px apart`;
 	}
 	if (hint !== 'auto') {
 		const { axis, sign } = SIDE[hint];
@@ -88,7 +91,8 @@ export function findJoint(own: readonly Part[], others: readonly Part[], hint: J
 	// across the body (a beak, a crest) stays centred.
 	if (long !== 0 && size[long] >= 1.5 * Math.max(size[short], size[normal]) && size[normal] > 0 && spread[long] > 1.5 * Math.min(size[short], size[normal])) {
 		const inset = Math.min(size[short], size[normal]) / 2;
-		const hangs = long === 1 && boxCentre(a.box)[1] <= boxCentre(b.box)[1] + size[1] / 4;
+		// Whatever does not rise above the thing it lies on hangs from it: an arm, a tail on a rump.
+		const hangs = long === 1 && (a.box.max[1] <= b.box.max[1] + TOUCH || boxCentre(a.box)[1] <= boxCentre(b.box)[1] + size[1] / 4);
 		const edge = hangs ? Math.min(a.box.max[1], b.box.max[1]) : Math.max(a.box.min[long], b.box.min[long]);
 		base.pivot[long] = half(hangs ? edge - inset : edge + inset);
 		const inward = Math.sign(boxCentre(a.box)[normal] - centre[normal]);
@@ -105,17 +109,17 @@ export function findJoint(own: readonly Part[], others: readonly Part[], hint: J
 	return base;
 }
 
-function strongest(own: readonly Part[], others: readonly Part[]): { a: Part; b: Part; apart: number } | null {
-	let best: { a: Part; b: Part; apart: number; score: number } | null = null;
+function strongest(own: readonly Part[], others: readonly Part[]): { a: Part; b: Part; away: number } | null {
+	let best: { a: Part; b: Part; away: number; score: number } | null = null;
 	for (const a of own) {
 		for (const b of others) {
-			const apart = gap(a.box, b.box);
-			let score = -apart;
-			if (apart <= TOUCH) {
+			const away = gap(a.box, b.box);
+			let score = -away;
+			if (away <= TOUCH) {
 				// The area where they meet, a little more for big parts so that a tooth does not win over the skull.
 				score = 1 + area(a.box, b.box) + Math.cbrt(volume(a.box)) * 0.1 + Math.cbrt(volume(b.box)) * 0.1;
 			}
-			if (!best || score > best.score) best = { a, b, apart, score };
+			if (!best || score > best.score) best = { a, b, away, score };
 		}
 	}
 	return best;

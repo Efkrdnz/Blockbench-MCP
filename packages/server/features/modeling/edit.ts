@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { ToolError, type Snapshot, type Vec3 } from '@bbmcp/contract';
-import { budget, keepDensity, settleJoints, type Plan } from './build.ts';
+import { keepDensity, outerFaces, settleJoints, type Plan } from './build.ts';
 import { Draft, type DraftBone, type DraftCube, type DraftNode } from './draft.ts';
 import type { JointHint } from './joints.ts';
 import { mirrorPart } from './mirror.ts';
-import { checkName } from './names.ts';
+import { plainName } from './names.ts';
 import type { EditInput } from './schema.ts';
 import { boneAngles, checkBounds, cubeAngles, limitsOf, onGrid, Snaps, wholeSize, type Limits } from './snap.ts';
+import { afterResize } from './uv.ts';
 import { add, centreOf, map3, round, same, SIDE, SIDES, sizeOf, subtract, tidy, type Side } from './space.ts';
 
 type ChangeItem = EditInput['change'][number];
@@ -25,17 +26,16 @@ export function planEdit(snapshot: Snapshot, input: EditInput): Plan {
 	const sources = mirror.map((item) => ({ node: draft.part(item.ref), keep: new Set((item.keep ?? []).map((ref) => draft.part(ref).uuid)) }));
 
 	const joints: { bone: DraftBone; hint: JointHint }[] = [];
-	const reskinned: string[] = [];
 	change.forEach((item, i) => {
 		const node = targets[i];
 		if (Object.keys(item).length < 2) throw new ToolError('BAD_INPUT', `Nothing is said about ${item.ref} except its name.`, 'Add what should change.');
-		if (item.name !== undefined) rename(draft, node, item.name, exact);
+		if (item.name !== undefined) rename(draft, node, exact ? item.name : plainName(node.kind, item.name, snaps));
 		if (item.parent !== undefined || item.index !== undefined) {
 			const parent = item.parent === undefined ? node.parent : item.parent === null ? null : draft.bone(item.parent).uuid;
 			draft.place(node, parent, item.index);
 		}
 		if (node.kind === 'bone') changeBone(draft, node, item, { limits, snaps, exact, lines, joints });
-		else if (changeCube(draft, node, item, { limits, snaps, exact })) reskinned.push(node.name);
+		else changeCube(draft, node, item, { limits, snaps, exact });
 	});
 	for (const node of doomed) if (draft.nodes.has(node.uuid)) draft.remove(node);
 
@@ -51,19 +51,14 @@ export function planEdit(snapshot: Snapshot, input: EditInput): Plan {
 
 	const touched = draft.touchedCubes();
 	for (const cube of touched) checkBounds(cube.name, cube.from, cube.to, limits);
-	const resized = touched.filter((cube) => {
+	lines.push(...afterResize(draft, touched.filter((cube) => {
 		const old = draft.original(cube.uuid) as DraftCube | undefined;
-		return cube.boxUv && old && !same(sizeOf(old).map(Math.floor), sizeOf(cube).map(Math.floor));
-	});
-	if (snapshot.textures.length && (resized.length || reskinned.length)) {
-		lines.push(`The size of ${[...new Set([...resized.map((c) => c.name), ...reskinned])].slice(0, 6).join(', ')} changed, so the texture areas did too. Check them with bb_uv.`);
-	}
-	if (draft.cubes.length > snapshot.cubes.length) lines.push(...budget(draft, limits));
-	return { change: draft.change(input.label), snaps, lines };
+		return old && !same(sizeOf(old).map(Math.floor), sizeOf(cube).map(Math.floor));
+	})));
+	return { change: draft.change(input.label), snaps, lines, once: mirror.length ? outerFaces(draft) : [] };
 }
 
-function rename(draft: Draft, node: DraftBone | DraftCube, name: string, exact: boolean): void {
-	if (!exact) checkName(node.kind, name);
+function rename(draft: Draft, node: DraftBone | DraftCube, name: string): void {
 	const other = draft.taken(node.kind, name);
 	if (other && other !== node) throw new ToolError('BAD_INPUT', `There already is a ${node.kind} ${draft.ref(other)}.`);
 	node.name = name;
@@ -93,8 +88,7 @@ function changeBone(draft: Draft, bone: DraftBone, item: ChangeItem, rules: Rule
 	if (item.rotation) bone.rotation = rules.snaps.vector(ref, 'rotation', item.rotation, boneAngles(bone.name, item.rotation, rules.limits, rules.exact));
 }
 
-/** Returns true when faces had to show another part of the texture. */
-function changeCube(draft: Draft, cube: DraftCube, item: ChangeItem, rules: Rules): boolean {
+function changeCube(draft: Draft, cube: DraftCube, item: ChangeItem, rules: Rules): void {
 	const ref = draft.ref(cube);
 	if (item.joint) throw new ToolError('BAD_INPUT', `${ref} is a cube. Only bones have joints.`, 'Pass the bone, or give this cube a pivot.');
 	if (item.hold && !item.size) throw new ToolError('BAD_INPUT', `${ref}: hold only means something together with size.`);
@@ -108,20 +102,25 @@ function changeCube(draft: Draft, cube: DraftCube, item: ChangeItem, rules: Rule
 		// A skull in the middle should not grow to one side only because nobody said so.
 		else if (Math.abs(centreOf(cube)[0] - draft.plane) < 0.01 && size[0] !== before[0]) from = [round(draft.plane - size[0] / 2), from[1], from[2]];
 	}
-	if (item.from) from = grid(rules, ref, 'from', item.from);
-	if (item.move) from = add(from, grid(rules, ref, 'move', item.move));
-	const by = subtract(from, cube.from);
+	// What was placed goes with its pivot. A turned cube that only grows keeps it, otherwise the side that is held would swing.
+	let by: Vec3 = [0, 0, 0];
+	if (item.from) {
+		const to = grid(rules, ref, 'from', item.from);
+		[by, from] = [subtract(to, cube.from), to];
+	}
+	if (item.move) {
+		const step = grid(rules, ref, 'move', item.move);
+		[by, from] = [add(by, step), add(from, step)];
+	}
 	const resized = !same(size, before);
 	cube.from = tidy(from);
 	cube.to = tidy(add(from, size));
 	if (item.pivot) cube.origin = tidy(item.pivot);
-	else if (straight && pivotWasCentre) cube.origin = tidy(centreOf(cube));
-	// A turned cube keeps its pivot while it grows, otherwise it would swing. Moving takes the pivot along.
-	else if (!resized) cube.origin = tidy(add(cube.origin, by));
-	else if (item.move) cube.origin = tidy(add(cube.origin, item.move));
+	else if (pivotWasCentre && (straight || item.from)) cube.origin = tidy(centreOf(cube));
+	else cube.origin = tidy(add(cube.origin, by));
 	if (item.rotation) cube.rotation = rules.snaps.vector(ref, 'rotation', item.rotation, cubeAngles(cube.name, item.rotation, rules.limits, rules.exact));
 	if (item.inflate !== undefined) cube.inflate = item.inflate;
-	return resized && keepDensity(cube, before);
+	if (resized) keepDensity(cube, before);
 }
 
 function held(cube: DraftCube, size: Vec3, hold: Side | 'center'): Vec3 {
@@ -136,8 +135,8 @@ function held(cube: DraftCube, size: Vec3, hold: Side | 'center'): Vec3 {
 
 function copyPart(draft: Draft, source: DraftBone | DraftCube, item: EditInput['copy'][number], snaps: Snaps, exact: boolean): void {
 	if (!draft.nodes.has(source.uuid)) throw new ToolError('BAD_INPUT', `${source.name} is removed in the same call, so it cannot be copied.`);
+	const name = exact ? item.name : plainName(source.kind, item.name, snaps);
 	const free = (kind: 'bone' | 'cube', name: string) => {
-		if (!exact) checkName(kind, name);
 		const other = draft.taken(kind, name);
 		if (other) throw new ToolError('BAD_INPUT', `There already is a ${kind} ${draft.ref(other)}.`, 'Give the copy another name.');
 		return name;
@@ -147,11 +146,11 @@ function copyPart(draft: Draft, source: DraftBone | DraftCube, item: EditInput['
 		// The list of children is read before the copy goes in, in case a bone is copied into itself.
 		const inside = node.kind === 'bone' ? draft.childrenOf(node.uuid) : [];
 		const twin = draft.insert({ ...structuredClone(node), uuid: randomUUID(), name: free(node.kind, name), parent, fresh: true, like: node.fresh ? node.like : node.uuid });
-		for (const child of inside) clone(child, child.name.includes(source.name) ? child.name.replace(source.name, item.name) : `${item.name}_${child.name}`, twin.uuid);
+		for (const child of inside) clone(child, child.name.includes(source.name) ? child.name.replace(source.name, name) : `${name}_${child.name}`, twin.uuid);
 		return twin;
 	};
 	const parent = item.parent === undefined ? source.parent : item.parent === null ? null : draft.bone(item.parent).uuid;
-	const made = clone(source, item.name, parent)!;
+	const made = clone(source, name, parent)!;
 	if (item.move) draft.shift(made, exact ? item.move : snaps.vector(draft.ref(made), 'move', item.move, onGrid(item.move)));
 }
 export { SIDES };
