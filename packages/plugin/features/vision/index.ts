@@ -1,38 +1,57 @@
-import { defineFeature, defineMethod } from '../../core/api.ts';
+import type { Ref } from '@bbmcp/contract';
+import { BBAnimation, defineFeature, defineMethod, toTicks } from '../../core/api.ts';
+import { follow, History } from './history.ts';
+import { meshesOf } from './meshes.ts';
 
-/** Thin first version, just enough for the end-to-end test. Session 2 replaces this folder. */
+const history = new History();
+
+/**
+ * Pictures are drawn by the server from the model data. This half only reads: it never moves a camera, changes the
+ * selection or renders into the user's window.
+ */
 export default defineFeature({
 	id: 'vision',
+	setup: (core) => follow(core, history),
 	methods: {
-		'vision.look': defineMethod<{ yaw: number; pitch: number; size: number }, unknown>({
+		/** Where the user is looking from, what they selected, and the pose on their screen. */
+		'vision.desk': defineMethod<object, unknown>({
 			mode: 'read',
 			project: true,
-			run({ yaw, pitch, size }, ctx) {
-				const box = Canvas.getModelBoundingBox();
-				const center = new THREE.Vector3(0, 8, 0);
-				let radius = 16;
-				if (!box.isEmpty()) {
-					box.getCenter(center);
-					radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 2);
+			run(_params, ctx) {
+				const { Preview } = window as any;
+				const preview = Preview.selected ?? Preview.all[0];
+				const { camera } = preview;
+				const { elements } = camera.matrixWorld;
+				const axis = (i: number) => [elements[i * 4], elements[i * 4 + 1], elements[i * 4 + 2]];
+				const selected: Ref[] = [...Group.all.filter((group) => group.selected), ...Outliner.selected].map((node: any) => ctx.ref(node));
+				const animation = Modes.animate ? BBAnimation.selected : null;
+				return {
+					camera: {
+						eye: camera.position.toArray(), right: axis(0), up: axis(1), back: axis(2),
+						width: preview.width, height: preview.height,
+						// Height of the view in model pixels, or the opening angle.
+						...(preview.isOrtho ? { tall: (camera.top - camera.bottom) / camera.zoom } : { fov: camera.fov, zoom: camera.zoom }),
+					},
+					selected: [...new Set(selected)],
+					...(animation ? { pose: { animation: ctx.ref(animation), tick: toTicks(Timeline.time) } } : {}),
+				};
+			},
+		}),
+
+		'vision.meshes': defineMethod<object, unknown>({ mode: 'read', project: true, run: () => ({ meshes: meshesOf() }) }),
+
+		/** An earlier revision with its pixels. Without `rev`: which ones there are. */
+		'vision.recall': defineMethod<{ rev?: number }, unknown>({
+			mode: 'read',
+			project: true,
+			run({ rev }, ctx) {
+				if (rev === undefined) return { revisions: history.revisions(ctx.state) };
+				const { snapshot, meshes } = history.recall(ctx.state, rev);
+				const { pixels, ...rest } = snapshot;
+				for (const texture of rest.textures) {
+					ctx.attach({ mime: 'application/x-rgba', data: pixels![texture.ref], width: texture.width, height: texture.height, label: texture.ref });
 				}
-				const [a, b] = [(yaw * Math.PI) / 180, (pitch * Math.PI) / 180];
-				const camera = new THREE.OrthographicCamera(-radius, radius, radius, -radius, 0.1, radius * 8);
-				// Yaw 0 looks at the front, which faces north (-Z).
-				camera.position.set(center.x - Math.sin(a) * Math.cos(b) * radius * 4, center.y + Math.sin(b) * radius * 4, center.z - Math.cos(a) * Math.cos(b) * radius * 4);
-				camera.lookAt(center);
-				const { renderer } = Screencam.NoAAPreview;
-				renderer.setPixelRatio(1);
-				renderer.setSize(size, size, false);
-				renderer.setClearColor(0x000000, 0);
-				let picture = '';
-				Canvas.withoutGizmos(() => {
-					renderer.render(Canvas.scene, camera);
-					picture = renderer.domElement.toDataURL('image/png');
-				});
-				if (!picture) throw new Error('The picture could not be rendered');
-				const data = Uint8Array.from(atob(picture.slice(picture.indexOf(',') + 1)), (c) => c.charCodeAt(0));
-				ctx.attach({ mime: 'image/png', data, width: size, height: size, label: `yaw ${yaw}, pitch ${pitch}` });
-				return {};
+				return { snapshot: rest, meshes };
 			},
 		}),
 	},
