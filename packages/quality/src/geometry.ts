@@ -286,8 +286,9 @@ const symmetry: Rule = {
 		if (facts.kind === 'block' || facts.cubes.length < 3) return [];
 		const { geometry, texture } = mirrored(facts);
 		if (!geometry || !texture) return [];
-		const planned = facts.brief?.asymmetry;
-		return [find('geo.perfect_symmetry', planned ? 'tell' : 'note', [], planned ? `The brief promises an asymmetry ("${planned}"), but left and right are identical, texture included.` : 'Left and right are identical, texture included.', { fix: planned ? 'Build it now.' : 'Break it once, on purpose: a scar, a chipped horn, a patch of another shade on one side.' })];
+		const planned = /^(none|no|symmetric)/i.test(facts.brief?.asymmetry ?? '') ? undefined : facts.brief?.asymmetry;
+		if (facts.brief?.asymmetry && !planned) return [];
+		return [find('geo.perfect_symmetry', planned ? 'tell' : 'note', [], planned ? `The brief promises an asymmetry ("${planned}"), but left and right are identical, texture included.` : 'Left and right are identical, texture included.', { fix: planned ? 'Build it now.' : 'Right for a chest, a lamp or a machine. A living or used thing may show on one side what happened to it.' })];
 	},
 };
 

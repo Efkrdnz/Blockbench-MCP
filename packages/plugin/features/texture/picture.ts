@@ -43,24 +43,36 @@ export function netPicture(cubes: readonly Cube[], sheet: Sheet, bitmap: Bitmap,
 		.map((cube) => ({ cube, cells: [...RING, 'up', 'down'].map((face) => ({ face, surface: faceSurface(cube, face as never, sheet, frame) })).filter((cell) => cell.surface) }))
 		.filter((row) => row.cells.length);
 	if (!rows.length) return null;
-	const width = Math.max(...rows.map((row) => row.cells.reduce((sum, cell) => sum + cell.surface!.width, 0)));
-	const height = rows.reduce((sum, row) => sum + Math.max(...row.cells.map((cell) => cell.surface!.height)), 0);
-	const scale = Math.max(2, Math.min(14, Math.floor(700 / width), Math.floor(700 / height)));
-	const [canvas, ctx] = newCanvas(width * scale + GAP * 7, height * scale + rows.length * (TEXT * 2 + GAP) + GAP);
+	// Cubes stand side by side in as many columns as keep the pixels largest.
+	const measure = (row: (typeof rows)[number]) => [row.cells.reduce((sum, cell) => sum + cell.surface!.width, 0), Math.max(...row.cells.map((cell) => cell.surface!.height))];
+	const layout = (columns: number) => {
+		const lines: (typeof rows)[] = [];
+		for (let i = 0; i < rows.length; i += columns) lines.push(rows.slice(i, i + columns));
+		const widths = Array.from({ length: columns }, (_, c) => Math.max(...lines.map((line) => (line[c] ? measure(line[c])[0] : 0))));
+		const heights = lines.map((line) => Math.max(...line.map((row) => measure(row)[1])));
+		const [width, height] = [widths, heights].map((list) => list.reduce((sum, v) => sum + v, 0));
+		const scale = Math.max(2, Math.min(14, Math.floor((1100 - columns * GAP * 7) / width), Math.floor((900 - lines.length * (TEXT * 2 + GAP)) / height)));
+		return { lines, widths, heights, width, height, scale };
+	};
+	const { lines, widths, heights, width, height, scale } = [1, 2, 3, 4].filter((n) => n <= rows.length).map(layout).reduce((best, next) => (next.scale > best.scale ? next : best));
+	const [canvas, ctx] = newCanvas(width * scale + widths.length * GAP * 7, height * scale + lines.length * (TEXT * 2 + GAP) + GAP);
 	let top = GAP;
-	for (const { cube, cells } of rows) {
-		ctx.fillStyle = '#ffffff';
-		ctx.fillText(cube.name, GAP, top);
-		top += TEXT;
-		let left = GAP;
-		for (const { face, surface } of cells) {
-			ctx.fillStyle = '#d5dadd';
-			ctx.fillText(surface!.width * scale > 30 ? face : face[0], left, top);
-			paintSurface(ctx, surface!, bitmap, left, top + TEXT, scale);
-			left += surface!.width * scale + GAP;
-		}
-		top += TEXT + Math.max(...cells.map((cell) => cell.surface!.height)) * scale + GAP;
-	}
+	lines.forEach((line, l) => {
+		let start = GAP;
+		line.forEach(({ cube, cells }, c) => {
+			ctx.fillStyle = '#ffffff';
+			ctx.fillText(cube.name, start, top);
+			let left = start;
+			for (const { face, surface } of cells) {
+				ctx.fillStyle = '#d5dadd';
+				ctx.fillText(surface!.width * scale > 30 ? face : face[0], left, top + TEXT);
+				paintSurface(ctx, surface!, bitmap, left, top + TEXT * 2, scale);
+				left += surface!.width * scale + GAP;
+			}
+			start += widths[c] * scale + GAP * 7;
+		});
+		top += TEXT * 2 + heights[l] * scale + GAP;
+	});
 	return toPng(canvas, `Faces upright from outside, ${scale}x: east, north, west, south, then up (north edge on top) and down (south edge on top)`);
 }
 

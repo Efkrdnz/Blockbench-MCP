@@ -71,7 +71,7 @@ function write(report: Report, snapshot: Snapshot, notes: boolean, partly: boole
 	else if (tells.length) next = 'Fix the tells that change the picture most, then look again. Keep one only for a reason you could tell the user (bb_waive).';
 	else if (!partly) {
 		const { brief } = snapshot.meta;
-		next = `Nothing measurable is wrong. Now judge by eye with bb_look: does it read as ${brief?.idea ? `"${brief.idea.slice(0, 120)}"` : 'the thing'} from 16 blocks away${brief?.focalPoint ? `, and does the eye go to ${brief.focalPoint}` : ''}?`;
+		next = `Nothing measurable is wrong. Now judge by eye with bb_look: does it read as ${brief?.idea ? `"${shorten(brief.idea)}"` : 'the thing'} from 16 blocks away${brief?.focalPoint ? `, and does the eye go to ${brief.focalPoint}` : ''}?`;
 	}
 	return { text: lines.join('\n'), next };
 }
@@ -89,3 +89,4 @@ function tally(list: readonly Finding[]): string {
 	for (const { rule } of list) counts.set(rule, (counts.get(rule) ?? 0) + 1);
 	return [...counts].map(([rule, n]) => (n > 1 ? `${rule} x${n}` : rule)).join(', ');
 }
+const shorten = (text: string) => (text.length <= 120 ? text : `${text.slice(0, text.lastIndexOf(' ', 118))} ...`);

@@ -5,7 +5,7 @@ import { legOf, plant, type Leg } from './feet.ts';
 import { closeLoop, curveOf, fit, fitTrack, playable, round, roundFor, shiftLoop, tidy, TOLERANCE, type Curve, type Playback } from './keys.ts';
 import { length, Rig } from './space.ts';
 import { Stage, SUB } from './stage.ts';
-import { strikingChain } from '../../../quality/src/motion.ts';
+import { strikingChain } from '@bbmcp/quality';
 import { findLegs, walk, type Gait, type WalkReport } from './walk.ts';
 
 export const ROLES = ['windup', 'strike', 'follow', 'recover'] as const;

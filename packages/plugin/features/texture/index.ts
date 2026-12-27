@@ -196,8 +196,8 @@ function applyUv(cube: BB.Cube, change: CubeUv): void {
 	for (const [face, uv] of Object.entries(change.faces ?? {})) cube.faces[face as FaceName].uv = [...uv];
 }
 
-/** Takes the paint along when UVs move. `size` is the new UV space. */
-function movePaint(snapshot: Snapshot, picture: Picture, changes: readonly CubeUv[], size: Vec2, copies: ReadonlySet<string>): void {
+/** Takes the paint along when UVs move. `size` is the new UV space. `tidy` drops pixels that no face shows. */
+function movePaint(snapshot: Snapshot, picture: Picture, changes: readonly CubeUv[], size: Vec2, copies: ReadonlySet<string>, tidy = false): void {
 	const texture = liveTexture(picture);
 	const before = sheetFor(picture);
 	const scale = [before.width / before.uvWidth, before.height / before.frames / before.uvHeight];
@@ -222,7 +222,7 @@ function movePaint(snapshot: Snapshot, picture: Picture, changes: readonly CubeU
 			for (let y = 0; y < Math.min(frameBefore, frameAfter); y++) {
 				for (let x = 0; x < Math.min(before.width, after.width); x++) {
 					const at = (y + frame * frameBefore) * before.width + x;
-					if (!left.has(at) || kept.has(at)) target.data.set(readPixel(source, at), ((y + frame * frameAfter) * after.width + x) * 4);
+					if (tidy ? kept.has(at) : !left.has(at) || kept.has(at)) target.data.set(readPixel(source, at), ((y + frame * frameAfter) * after.width + x) * 4);
 				}
 			}
 			for (const { from, to, copy } of jobs) {
@@ -392,7 +392,7 @@ function runUv(params: UvParams, ctx: MethodContext): UvReport {
 	// Textures that share the layout, glow masks included, must follow it.
 	const textures = before.textures.filter((t) => (several ? t.uuid === picture!.uuid : true)).filter((t) => resized || (move && isPainted(t)));
 	ctx.transact({ label: params.action === 'pack' ? 'Pack UVs' : 'Project UVs', textures: textures.map(liveTexture) }, () => {
-		for (const entry of textures) movePaint(before, entry, move ? changes : [], size, copies);
+		for (const entry of textures) movePaint(before, entry, move ? changes : [], size, copies, move && params.action === 'pack' && !named && !several);
 		for (const change of changes) applyUv(ctx.cube(change.uuid), change);
 		if (resized) {
 			[ctx.project.texture_width, ctx.project.texture_height] = size;
@@ -502,13 +502,14 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 	if (layer) out.layer = layer.name;
 	return out;
 }
-const SHOWN = 6;
+const SHOWN = 14;
 function attachFaces(ctx: MethodContext, scene: Scene, bitmap: Bitmap, targets: readonly string[]): void {
-	const cubes = [...scene.cubes];
+	const volume = (cube: Cube) => cube.to.reduce((product, v, i) => product * Math.max(0.5, v - cube.from[i]), 1);
+	const cubes = [...scene.cubes].sort((a, b) => volume(b) - volume(a));
 	const files: (Attachment | null)[] = [];
 	if (cubes.length) {
 		const net = netPicture(cubes.slice(0, SHOWN), scene.sheet, bitmap, scene.frame);
-		if (net && cubes.length > SHOWN) net.label += `. First ${SHOWN} of ${cubes.length} cubes`;
+		if (net && cubes.length > SHOWN) net.label += `. The ${SHOWN} largest of ${cubes.length} cubes; bb_texture view with parts shows the others`;
 		files.push(net);
 	}
 	if (targets.includes('texture')) files.push(surfacePicture(sheetSurface(scene.picture.ref, scene.sheet, scene.frame), bitmap));

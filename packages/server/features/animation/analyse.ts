@@ -1,5 +1,5 @@
 import { apply, subtract, type Animation, type Key, type Motion, type MotionFrame, type Ref, type Snapshot, type Vec3 } from '@bbmcp/contract';
-import { clipKind, strikingChain, stutterOf } from '../../../quality/src/motion.ts';
+import { clipKind, strikingChain, stutterOf } from '@bbmcp/quality';
 import { legOf } from './feet.ts';
 import { numericTrack, round, type Playback } from './keys.ts';
 import { length, Rig, type Offset, type Pose } from './space.ts';

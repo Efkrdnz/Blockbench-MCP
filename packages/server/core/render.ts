@@ -64,10 +64,19 @@ function more(out: string[], total: number, limit: number): void {
 	if (total > limit) out.push(`  … ${total - limit} more lines left out, see bb_changes`);
 }
 
+/** Where a face looks on the texture. Dozens of these say one thing: the layout changed. */
+const SKIN = /^(uvOffset|mirrorUv|(north|east|south|west|up|down)\.(uv|rotation|texture|enabled))$/;
+/** Room of our own features in the project notes. The tool that wrote there says what it means. */
+const isNote = (key: string) => key.startsWith('ext.');
+
 export function renderDiff(diff: Diff): string[] {
+	const changed = diff.changed.map((change) => ({ ...change, fields: Object.fromEntries(Object.entries(change.fields).filter(([key]) => !isNote(key))) })).filter((change) => Object.keys(change.fields).length);
+	const skins = changed.filter((change) => change.kind === 'cube' && Object.keys(change.fields).every((key) => SKIN.test(key)));
+	const grouped = new Set(skins.length > 3 ? skins : []);
 	return [
 		...diff.added.map((head) => `+ ${renderHead(head)}`),
-		...diff.changed.map((change) => `~ ${change.kind === 'project' ? 'project' : `${change.kind} ${change.ref}`}: ${renderFields(change)}`),
+		...changed.filter((change) => !grouped.has(change)).map((change) => `~ ${change.kind === 'project' ? 'project' : `${change.kind} ${change.ref}`}: ${renderFields(change)}`),
+		...(grouped.size ? [`~ ${grouped.size} cubes, only UV or texture: ${skins.slice(0, 6).map((change) => change.ref).join(', ')}${grouped.size > 6 ? ` and ${grouped.size - 6} more` : ''}`] : []),
 		...diff.removed.map((head) => `- ${head.kind} ${head.ref}`),
 	];
 }
@@ -78,6 +87,11 @@ function renderFields(change: ItemChange): string {
 	const keys: string[] = [];
 	let entries = Object.entries(change.fields);
 	if (change.kind === 'animation') [keys[0], entries] = splitKeys(entries);
+	const faces = entries.filter(([key]) => /^\w+\.(uv|texture)$/.test(key));
+	if (faces.length > 2) {
+		entries = entries.filter((entry) => !faces.includes(entry));
+		keys.push(`${[...new Set(faces.map(([key]) => key.split('.')[1]))].join(' and ')} of ${new Set(faces.map(([key]) => key.split('.')[0])).size} faces`);
+	}
 	const shown = entries.slice(0, 8).map(([key, [from, to]]) => {
 		if (key === 'pixels') {
 			const { rect, count } = to as unknown as PixelChange;

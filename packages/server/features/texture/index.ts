@@ -13,16 +13,17 @@ const list = (items: readonly string[], max = 12) => (items.length > max ? `${it
 
 function describeUv(report: UvReport, detail: boolean): string {
 	const lines = [`UV space ${report.size.join('x')}${report.scale === 1 ? '' : `, ${report.scale} texture pixels per unit`}${report.free === undefined ? '' : `, ${Math.round(report.free * 100)}% free`}${report.smaller ? `. It would also fit into ${report.smaller.join('x')}: pass size to shrink it` : ''}`];
-	const shown = detail ? 60 : 30;
+	// After a change only what is wrong matters; `view` has the numbers.
+	const shown = detail ? 60 : 0;
 	for (const cube of report.cubes.slice(0, shown)) {
 		if (cube.boxUv) lines.push(`${cube.ref} ${cube.size.join('x')} at ${cube.offset}${cube.mirror ? ' mirrored' : ''}`);
 		else lines.push(`${cube.ref} ${cube.size.join('x')}: ${cube.faces.map((face) => `${face.face} ${face.uv.map((v) => Math.round(v * 100) / 100)}${face.rotation ? ` turned ${face.rotation}` : ''}`).join(' | ')}`);
 	}
-	if (report.cubes.length > shown) lines.push(`… ${report.cubes.length - shown} more cubes`);
+	if (detail && report.cubes.length > shown) lines.push(`… ${report.cubes.length - shown} more cubes`);
 	if (report.shared.length) lines.push(`Share the same pixels: ${report.shared.map((group) => group.join(' = ')).join('; ')}`);
 	if (report.skipped?.length) lines.push(`Locked by the user, left in place: ${list(report.skipped)}`);
 	if (report.problems.length) lines.push('Problems:', ...report.problems.slice(0, 12).map((p) => `  ${p.message}`), ...(report.problems.length > 12 ? [`  … ${report.problems.length - 12} more`] : []));
-	else lines.push('No overlaps, everything inside the texture, one texture pixel per model pixel.');
+	else lines.push(`${report.cubes.length} cubes laid out. No overlaps, everything inside the texture, one texture pixel per model pixel.${detail ? '' : ' Exact places: action view.'}`);
 	return lines.join('\n');
 }
 
@@ -161,8 +162,8 @@ const paint = defineTool({
 	title: 'Paint pixels',
 	description: [
 		'Paints faces pixel by pixel. All steps together are one undo step. You always work on the face as seen from outside, upright, 0,0 top left; mirroring and rotation in the UV are handled. Up has its north edge on top, down its south edge.',
-		'Work like a pixel artist: 1. planes on cube.all gives each side one flat shade (top lighter, underside darker). 2. grids or stamps in clusters of 2 to 6 px that mean something: a crack, a fold, a grain line, a plate edge. 3. shade moves pixels along their own ramp. 4. a few single bright pixels at the focal point only.',
-		'Leave at least half of a calm face in its base shade. Light comes from the top left. Do not frame every face, do not repeat the same marks on every cube, do not scatter single pixels. cube.around lets a belt or crack run around the corner.',
+		'Work like a pixel artist: 1. planes on cube.all gives each side one flat shade (top lighter, underside darker). 2. grids or stamps for what the material does: grain lines along a board, a ragged border between back and belly, a fold, a plate edge. Long thin marks along the material, not blobs spread over the face; bb_guide shows each material. 3. shade moves pixels along their own ramp. 4. a few single bright pixels at the focal point only.',
+		'Leave at least half of a calm face in its base shade, and let neighbouring shades differ by one step inside a material. Light comes from the top left. Do not frame every face, do not repeat the same marks on every cube, do not scatter single pixels. cube.around lets a belt or crack run around the corner.',
 		'Returns a picture of the painted cubes: look at it and fix what does not read.',
 	].join('\n'),
 	scope: 'project',
@@ -201,6 +202,8 @@ const paint = defineTool({
 		if (value.overlaps.length) lines.push(`UVs overlap: ${list(value.overlaps, 4)}. Run bb_uv with action pack.`);
 		else if (value.alsoOn.length) lines.push(`Also visible on ${list(value.alsoOn, 8)}, which share these pixels.`);
 		if (value.offPalette.length) lines.push(`Not in the palette: ${list(value.offPalette, 10)}`);
+		const own = Object.keys(input.legend ?? {}).join('');
+		if (own && /[a-z]/i.test(own)) lines.push(`Your legend letters ${own} went before palette letters of the same name.`);
 		lines.push(...value.notes.slice(0, 8));
 		return { text: lines.join('\n'), images: files };
 	},
@@ -227,7 +230,7 @@ const manage = defineTool({
 	description: [
 		'create: a new texture in the size of the UV space, put on every face that has none. view: shows a texture or faces enlarged, as text grid if you want to edit pixels exactly (the grid can go straight back into bb_paint), or repeated to judge how a block tiles. assign: puts a texture on faces (block and item models).',
 		'layer: adds, changes or removes a layer; the first added layer keeps the old picture below as "base". animate: turns the texture into frames (new frames are copies, paint them with frame in bb_paint) and sets the .mcmeta values. 2 to 8 frames are enough, and only what moves should differ.',
-		'glow: copies the pixels of the given colours into a separate mask (GeckoLib _glowmask, vanilla _eyes) without any halo. Few pixels should glow. Run it again after repainting them. import: loads a PNG of the user.',
+		'glow: copies the pixels of the given colours into a separate mask (GeckoLib _glowmask, vanilla _eyes, blocks and items _emissive) without any halo; bb_export takes it along. Few pixels should glow. Run it again after repainting them. import: loads a PNG of the user.',
 	].join('\n'),
 	scope: 'project',
 	effect: 'write',

@@ -69,3 +69,4 @@ export function shapeOf(snapshot: Snapshot): string {
 	const cubes = snapshot.cubes.map((c) => [c.uuid, c.parent, c.from, c.to, c.origin, c.rotation, c.inflate, c.visible]);
 	return JSON.stringify([bones, cubes]);
 }
+export { clipKind, strikingChain, stutterOf } from './motion.ts';

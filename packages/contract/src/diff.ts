@@ -227,6 +227,7 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): Diff {
 		if (Object.keys(fields).length) diff.changed.push({ ref: item.ref, uuid: item.uuid, kind: item.kind, fields });
 	}
 	for (const item of old.values()) diff.removed.push(headOf(item));
+	if (!after.project.boneRig) for (const head of diff.added) if (head.kind === 'bone') head.note = 'folder';
 
 	const project = compareFields(projectFields(before), projectFields(after));
 	if (Object.keys(project).length) {

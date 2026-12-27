@@ -16,7 +16,7 @@ const STAGE_GOAL: Record<StageId, string> = {
 	texture: 'Clusters with a meaning, light from the top left, calm areas around one focal point.',
 	anim_block: 'Key poses only. Done when each pose reads on its own.',
 	anim_polish: 'Offsets, holds, overshoot and weight.',
-	final: 'The planned asymmetry, a look at real size, and a last bb_review.',
+	final: 'Take away what nobody would miss, look at it in real size, and run a last bb_review.',
 };
 const WANTED: [keyof Brief, string][] = [
 	['idea', 'idea: one sentence on what it is and what makes it this one and no other'],
@@ -24,7 +24,7 @@ const WANTED: [keyof Brief, string][] = [
 	['shapes', 'shapes: the one or two forms that carry the silhouette'],
 	['focalPoint', 'focal_point: where the eye goes first'],
 	['ramps', 'ramps: the two or three materials with their shades'],
-	['asymmetry', 'asymmetry: the one thing that differs between left and right'],
+	['asymmetry', 'asymmetry: what use or story left on one side, or "none" when the thing is made symmetrical'],
 ];
 
 export const brief = defineTool({
@@ -42,7 +42,7 @@ export const brief = defineTool({
 		scale: line(120, 'Size next to a player or block, e.g. "waist high, 1.5 blocks long"'),
 		shapes: z.array(z.string().min(2).max(80)).min(1).max(4).optional().describe('The one or two forms that carry the silhouette'),
 		focal_point: line(120, 'Where the eye goes first, e.g. "the lantern flame"'),
-		asymmetry: line(160, 'What differs between left and right. For creatures and props; leave out for tiling blocks'),
+		asymmetry: line(160, 'What use or story left on one side, or "none". No moss, cracks or odd boards by reflex'),
 		ramps: z.array(z.string().min(2).max(120)).min(1).max(6).optional().describe('Materials with their shades dark to light, e.g. "moss: #1f3a3d #2f5a41 #4c7a3e #7a9a44"'),
 		movement: line(200, 'Character of the movement, e.g. "slow and heavy, but the tongue is instant"'),
 		notes: line(600, 'Anything else that was agreed with the user'),
