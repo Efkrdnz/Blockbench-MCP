@@ -1,28 +1,109 @@
-import { vec2, vec3 } from '@bbmcp/contract/schemas';
-import { defineFeature, defineTool, z } from '../../core/api.ts';
+import { ToolError } from '@bbmcp/contract';
+import type { Applied } from '../../../plugin/features/modeling/wire.ts';
+import { defineFeature, defineTool, z, type Snapshot, type ToolContext, type ToolOutput } from '../../core/api.ts';
+import { planBuild, type Plan } from './build.ts';
+import { Draft, type DraftBone } from './draft.ts';
+import { planEdit } from './edit.ts';
+import { contact, joints, proportions, symmetry } from './measure.ts';
+import { RULER } from './ruler.ts';
+import { buildInput, editInput } from './schema.ts';
+import { exportSpec } from './spec.ts';
 
-/** Thin first version, just enough for the end-to-end test. Session 3 replaces this folder. */
+/** Works out the whole change first, then sends it. If the model moved on in between, it is worked out again. */
+async function carryOut(ctx: ToolContext, plan: (snapshot: Snapshot) => Plan): Promise<ToolOutput> {
+	for (let attempt = 0; attempt < 5; attempt++) {
+		const { change, snaps, lines } = plan(await ctx.snapshot());
+		const nothing = !change.create.length && !change.update.length && !change.shift.length && !change.remove.length && !change.order.length;
+		if (nothing) return { text: ['The model already is like that, nothing was changed.', ...lines].join('\n'), snapped: snaps.list };
+		const { value } = await ctx.call<Applied>('modeling.apply', change);
+		if (!value.stale) return { text: lines.join('\n'), snapped: snaps.list };
+	}
+	throw new ToolError('USER_BUSY', 'The model kept changing while this was being prepared. Nothing was changed.', 'Wait a few seconds and call again.');
+}
+
 const build = defineTool({
 	name: 'bb_build',
 	title: 'Build bones and cubes',
-	description: 'Creates several bones and cubes in one undo step. Parents may be handles or names from the same call. Coordinates are absolute pixels.',
+	description: [
+		'Builds a part or a whole model in one undo step: bones, cubes, joints and the other side.',
+		'- Think in big, medium and small shapes and use as few cubes as the silhouette needs. Details belong in the texture.',
+		'- Coordinates are absolute pixels, y up, front is -z, the creature\'s own left is -x. Block models live in 0..16.',
+		'- Leave `pivot` out. The joint is found where a part meets its parent: a leg at its top, an arm just below the shoulder, a head at the neck. For a jaw, lid or wing name the hinge edge with `joint`.',
+		'- `on` puts a cube flush on another one, without gaps or arithmetic.',
+		'- Build left_ parts and set mirror: true for the right ones.',
+		'- Sizes snap to whole pixels, positions to half pixels, angles to what the target can show. Every adjustment is reported.',
+		'- replace: true reshapes parts that already exist and keeps their animations and textures.',
+		'Example: {"label":"leg","bones":[{"name":"left_leg","parent":"body","mirror":true}],"cubes":[{"name":"left_leg","bone":"left_leg","from":[-4,0,-2],"size":[4,6,4]}]}',
+	].join('\n'),
 	scope: 'project',
 	effect: 'write',
+	input: buildInput,
+	run: (input, ctx) => carryOut(ctx, (snapshot) => planBuild(snapshot, input)),
+});
+
+const edit = defineTool({
+	name: 'bb_edit',
+	title: 'Change, copy, mirror or remove parts',
+	description: [
+		'Changes existing bones and cubes in one undo step. Order: change, remove, copy, mirror. So one call can reshape a left leg and bring the right one in line.',
+		'- change: set only the fields that should differ. `move` takes a bone with everything inside. `size` keeps the lowest corner (centred parts stay centred) unless `hold` names what stays, e.g. hold: "top" shortens a leg from below.',
+		'- mirror: an existing twin is reshaped but keeps its UV and whatever only it has. List deliberate differences in `keep`.',
+		'- For one deliberate asymmetry, mirror first and then change a single part on one side.',
+		'- remove takes bones with everything inside, and their animation tracks.',
+		'Use handles from bb_context or from the last answer.',
+	].join('\n'),
+	scope: 'project',
+	effect: 'write',
+	input: editInput,
+	run: (input, ctx) => carryOut(ctx, (snapshot) => planEdit(snapshot, input)),
+});
+
+const measure = defineTool({
+	name: 'bb_measure',
+	title: 'Measure the model',
+	description: [
+		'Numbers a picture does not show. Changes nothing.',
+		'- proportions: overall size in blocks, size and share of every part, next to the vanilla models closest in size.',
+		'- joints: which pivots are not where a part meets the next one, and where they should be.',
+		'- contact: what touches, overlaps or floats. Without refs it finds loose pieces, with one ref its neighbours, with several the distances between them.',
+		'- symmetry: which pairs match, which differ and what stands on one side only.',
+		'- spec: the model, or one bone, as input for bb_build. Use it to rebuild, vary or carry over a part.',
+	].join('\n'),
+	scope: 'project',
+	effect: 'read',
 	input: {
-		label: z.string().min(1).max(60).describe('What this builds, for the undo history, e.g. "left arm"'),
-		bones: z
-			.array(z.object({ name: z.string().min(1), parent: z.string().optional(), pivot: vec3, rotation: vec3.optional() }))
-			.default([])
-			.describe('Bones, parents before children'),
-		cubes: z
-			.array(z.object({ name: z.string().min(1), bone: z.string().optional(), from: vec3, size: vec3, pivot: vec3.optional(), rotation: vec3.optional(), inflate: z.number().optional(), uv: vec2.optional() }))
-			.default([])
-			.describe('Cubes: `from` is the lowest corner'),
+		what: z.enum(['proportions', 'joints', 'contact', 'symmetry', 'spec']).default('proportions').describe('What to measure'),
+		refs: z.array(z.string()).max(8).default([]).describe('contact: parts to compare. joints: only these bones. spec: one bone or cube'),
+		compare: z.string().optional().describe(`proportions: a vanilla model to stand next to: ${RULER.map((v) => v.name).join(', ')}`),
+		part: z.number().int().min(1).default(1).describe('spec: long models come in several parts'),
 	},
-	async run(input, ctx) {
-		const { value } = await ctx.call<{ refs: string[] }>('modeling.build', input);
-		return { text: `Built ${value.refs.join(', ')}` };
+	async run({ what, refs, compare, part }, ctx) {
+		const snapshot = await ctx.snapshot();
+		switch (what) {
+			case 'proportions':
+				return { text: proportions(snapshot, compare) };
+			case 'joints': {
+				const draft = new Draft(snapshot);
+				return { text: joints(snapshot, refs.length ? refs.map((ref): DraftBone => draft.bone(ref)) : null, draft) };
+			}
+			case 'contact':
+				return { text: contact(snapshot, refs) };
+			case 'symmetry':
+				return { text: symmetry(snapshot) };
+			case 'spec': {
+				if (refs.length > 1) throw new ToolError('BAD_INPUT', 'spec takes one bone or cube, or nothing for the whole model.');
+				const { spec, part: shown, parts, skipped } = exportSpec(snapshot, { of: refs[0], part });
+				return {
+					text: [
+						parts > 1 ? `Part ${shown} of ${parts}. Build them in this order.` : 'Input for bb_build:',
+						JSON.stringify(spec),
+						...(skipped.length ? [`Not included, because bb_build makes bones and cubes only: ${skipped.join(', ')}.`] : []),
+					].join('\n'),
+					...(shown < parts ? { next: `bb_measure with what: "spec"${refs[0] ? `, refs: ["${refs[0]}"]` : ''}, part: ${shown + 1}` } : {}),
+				};
+			}
+		}
 	},
 });
 
-export default defineFeature({ id: 'modeling', tools: [build] });
+export default defineFeature({ id: 'modeling', tools: [build, edit, measure] });

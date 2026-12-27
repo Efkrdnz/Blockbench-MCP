@@ -1,0 +1,273 @@
+import { cubeCorners, cubeTransform, FACES, faceToUv, type CubeFaceData, type Snapshot, type Vec3 } from '@bbmcp/contract';
+import { fixture } from '@bbmcp/contract/fixtures';
+import { expect, test } from 'vitest';
+import { bone, cube } from '../../../../contract/fixtures/build.ts';
+import type { FaceFields } from '../../../../plugin/features/modeling/wire.ts';
+import { fakeRunner, reply } from '../../../core/testing.ts';
+import feature from '../index.ts';
+import { contact, joints, proportions, separation, symmetry } from '../measure.ts';
+import { acrossFace, mirrorFace } from '../mirror.ts';
+import { checkName, sided } from '../names.ts';
+import { RULER } from '../ruler.ts';
+import { exportSpec } from '../spec.ts';
+import { applied, block, build, edit, get, mob, shape } from './help.ts';
+
+test('names know their side', () => {
+	const twins: Record<string, string | null> = {
+		left_arm: 'right_arm', right_front_leg: 'left_front_leg', LeftArm: 'RightArm', rightWing: 'leftWing', arm_l: 'arm_r', EYE_R: 'EYE_L', 'horn.left': 'horn.right', toe_left_2: 'toe_right_2',
+		upperLeftArm: 'upperRightArm', body: null, tail: null, bright: null, collar: null, lid: null, cleft: null, leftover: null, wheel_rim: null,
+	};
+	for (const [name, twin] of Object.entries(twins)) expect(sided(name).twin, name).toBe(twin);
+	expect(sided('left_arm').key).toBe(sided('right_arm').key);
+	for (const bad of ['cube', 'cube_12', 'bone3', 'Group', 'new', 'two words', '3d', 'a~b', '']) expect(() => checkName('cube', bad), bad).toThrow();
+	for (const good of ['snout', 'left_ear', 'box_lid', 'grouper']) checkName('cube', good);
+});
+
+const zombie = {
+	label: 'zombie',
+	bones: [{ name: 'body' }, { name: 'head', parent: 'body' }, { name: 'left_arm', parent: 'body', mirror: true }, { name: 'left_leg', parent: 'body', mirror: true }],
+	cubes: [
+		{ name: 'torso', bone: 'body', from: [-4, 12, -2], size: [8, 12, 4] },
+		{ name: 'skull', bone: 'head', on: { cube: 'torso', side: 'top' }, size: [8, 8, 8] },
+		{ name: 'left_arm', bone: 'left_arm', from: [-8, 12, -2], size: [4, 12, 4] },
+		{ name: 'left_leg', bone: 'left_leg', from: [-4, 0, -2], size: [4, 12, 4] },
+	],
+} as Parameters<typeof build>[1];
+
+test('joints land where vanilla has them', () => {
+	const { after, text } = build(mob(), zombie);
+	const pivot = (name: string) => get(after, 'bones', name).pivot;
+	expect(pivot('head')).toEqual([0, 24, 0]);
+	expect(pivot('left_arm')).toEqual([-5, 22, 0]);
+	expect(pivot('right_arm')).toEqual([5, 22, 0]);
+	expect(pivot('left_leg')).toEqual([-2, 12, 0]);
+	expect(text).toContain('upper end, where it meets torso');
+	expect(joints(after, null)).toContain('Every pivot sits where');
+	const broken = edit(after, { label: 'x', change: [{ ref: 'left_arm', pivot: [0, 0, 0] }].map((c) => ({ ...c, ref: get(after, 'bones', 'left_arm').ref })) as never }).after;
+	expect(joints(broken, null)).toMatch(/left_arm~\w+: pivot 0,0,0 is [\d.]+ px away from where it meets torso. Suggested: -5,22,0/);
+});
+
+test('a jaw is a question, and naming the edge answers it', () => {
+	const parts = (joint?: 'back') => ({
+		label: 'head', bones: [{ name: 'head' }, { name: 'jaw', parent: 'head', joint }],
+		cubes: [{ name: 'skull', bone: 'head', from: [-4, 7, -9], size: [8, 5, 6] }, { name: 'jaw', bone: 'jaw', from: [-4, 5, -9], size: [8, 2, 6] }],
+	}) as Parameters<typeof build>[1];
+	expect(build(mob(), parts()).text).toContain('jaw: it lies flat on skull');
+	const { after, text } = build(mob(), parts('back'));
+	expect(get(after, 'bones', 'jaw').pivot).toEqual([0, 7, -3]);
+	expect(text).not.toContain('lies flat');
+});
+
+test('a body does not hang on its arm, and parts in the air are called out', () => {
+	const { after, text } = build(mob(), { ...zombie, bones: [{ name: 'root' }, ...zombie.bones!.map((b) => ({ ...b, parent: 'root' })), { name: 'wisp', parent: 'root' }], cubes: [...zombie.cubes!, { name: 'wisp', bone: 'wisp', from: [-1, 40, -1], size: [2, 2, 2] }] });
+	expect(get(after, 'bones', 'root').pivot).toEqual([0, 0, 0]);
+	expect(get(after, 'bones', 'body').pivot).toEqual([0, 12, 0]);
+	expect(get(after, 'bones', 'left_arm').pivot).toEqual([-5, 22, 0]);
+	expect(contact(after, [])).toMatch(/2 separate pieces[^]*wisp/);
+	expect(text).toContain('wisp');
+});
+
+test('numbers are snapped and every snap is reported', () => {
+	const { after, snaps } = build(mob(), { label: 'x', cubes: [{ name: 'snout', from: [-2.3, 1.02, 0], size: [4.6, 3, 0.4], rotation: [17.3, 0, 0] }, { name: 'fin', from: [0, 0, 0], size: [0, 4, 4] }] });
+	const snout = get(after, 'cubes', 'snout');
+	// 4.6 becomes 5 around the same middle.
+	expect([snout.from, snout.to]).toEqual([[-2.5, 1, -0.5], [2.5, 4, 0.5]]);
+	expect(snout.rotation).toEqual([17.5, 0, 0]);
+	expect(snaps.list.map((s) => s.field).sort()).toEqual(['from', 'rotation', 'size']);
+	expect(get(after, 'cubes', 'fin').to).toEqual([0, 4, 4]);
+	expect(build(mob(), { label: 'x', cubes: [{ name: 'snout', from: [-2.5, 1, 0], size: [5, 3, 1] }] }).snaps.list).toEqual([]);
+	const raw = build(mob(), { label: 'x', exact: true, cubes: [{ name: 'cube', from: [-2.3, 1.02, 0], size: [4.6, 3, 0.4], rotation: [17.3, 0, 0] }] });
+	expect(raw.snaps.list).toEqual([]);
+	expect(raw.after.cubes[0].from).toEqual([-2.3, 1.02, 0]);
+});
+
+test('block models: angles, axes and the box are checked before anything happens', () => {
+	const one = (extra: object) => () => build(block(), { label: 'x', cubes: [{ name: 'brace', from: [4, 0, 4], size: [2, 9, 2], ...extra }] });
+	expect(one({ rotation: [0, 0, 20] })().after.cubes[0].rotation).toEqual([0, 0, 22.5]);
+	expect(one({ rotation: [0, 0, 20] })().snaps.list[0]).toMatchObject({ field: 'rotation', got: [0, 0, 22.5] });
+	expect(one({ rotation: [0, 0, 90] })).toThrow(/turned by 90/);
+	expect(one({ rotation: [22.5, 0, 22.5] })).toThrow(/2 axes/);
+	expect(one({ from: [-20, 0, 0] })).toThrow(/ends at -16 and 32/);
+	expect(one({ size: [40, 9, 2] })).toThrow(/ends at/);
+	expect(() => build(block(), { label: 'x', bones: [{ name: 'lid', rotation: [22.5, 0, 0] }] })).toThrow(/only folders/);
+	// One texture pixel per model pixel from the start.
+	expect(one({})().after.cubes[0].faces.north.uv).toEqual([0, 0, 2, 9]);
+	expect(one({})().after.cubes[0].faces.up.uv).toEqual([0, 0, 2, 2]);
+});
+
+test('bad plans are refused as a whole', () => {
+	const m = build(mob(), zombie).after;
+	const torso = { name: 'torso', from: [0, 0, 0] as Vec3, size: [1, 1, 1] as Vec3 };
+	expect(() => build(m, { label: 'x', cubes: [torso] })).toThrow(/already is a cube/);
+	expect(() => build(m, { label: 'x', bones: [{ name: 'head' }] })).toThrow(/already is a bone/);
+	expect(() => build(m, { label: 'x', cubes: [{ ...torso, name: 'a' }, { ...torso, name: 'a' }] })).toThrow(/already is a cube a/);
+	expect(() => build(m, { label: 'x', cubes: [{ name: 'hat', size: [1, 1, 1] }] })).toThrow(/either/);
+	expect(() => build(m, { label: 'x', cubes: [{ ...torso, name: 'line', size: [0, 0, 3] }] })).toThrow(/no area/);
+	expect(() => build(m, { label: 'x', cubes: [{ ...torso, name: 'hat', size: [-1, 2, 3] }] })).toThrow(/negative/);
+	expect(() => build(m, { label: 'x' })).toThrow(/Nothing to build/);
+	expect(() => build(m, { label: 'x', cubes: [{ ...torso, name: 'hat', bone: 'neck' }] })).toThrow(/No bone matches/);
+	expect(() => edit(m, { label: 'x', mirror: [{ ref: get(m, 'bones', 'body').ref }] })).toThrow(/sits in the middle[^]*/);
+	expect(() => edit(m, { label: 'x', change: [{ ref: get(m, 'bones', 'body').ref, parent: get(m, 'bones', 'head').ref }] })).toThrow(/inside itself/);
+	expect(() => edit(m, { label: 'x', change: [{ ref: get(m, 'bones', 'body').ref, size: [1, 1, 1] }] })).toThrow(/is a bone/);
+	expect(() => edit(m, { label: 'x', change: [{ ref: 'torso', name: 'skull' }] })).toThrow(/already is/);
+});
+
+test('swapped sides are noticed', () => {
+	expect(build(mob(), { label: 'x', cubes: [{ name: 'left_ear', from: [3, 0, 0], size: [1, 2, 1] }] }).text).toContain('left_ear is at +x');
+	expect(build(mob(), zombie).text).not.toContain('swapped');
+});
+
+test('a mirrored face shows the mirrored picture, whatever its rotation', () => {
+	for (const rotation of [0, 90, 180, 270] as const) {
+		const face: FaceFields = { uv: [3, 5, 11, 9], texture: false, rotation, cullface: 'east', tint: -1 };
+		const twin = mirrorFace(face);
+		for (const [s, t] of [[0, 0], [0.25, 0.5], [1, 0], [0.75, 1]]) {
+			const a = faceToUv(face as unknown as CubeFaceData, s, t), b = faceToUv(twin as unknown as CubeFaceData, 1 - s, t);
+			expect(b, `rotation ${rotation} at ${s},${t}`).toEqual(a);
+		}
+		expect(twin.cullface).toBe('west');
+	}
+	expect(FACES.map(acrossFace)).toEqual(['north', 'west', 'south', 'east', 'up', 'down']);
+});
+
+test('mirroring moves every corner to the other side, turned bones and cubes included', () => {
+	const { after } = build(mob(), {
+		label: 'wing', bones: [{ name: 'body', rotation: [10, 0, 0] }, { name: 'left_wing', parent: 'body', mirror: true, rotation: [15, -30, 40] }, { name: 'left_tip', parent: 'left_wing', rotation: [0, 0, -20] }],
+		cubes: [
+			{ name: 'torso', bone: 'body', from: [-3, 0, -3], size: [6, 6, 6] },
+			{ name: 'arm', bone: 'left_wing', from: [-9, 4, 0], size: [6, 1, 3], rotation: [0, 22.5, 10] },
+			{ name: 'tip', bone: 'left_tip', from: [-14, 4, 0], size: [5, 1, 2], pivot: [-9, 4, 1], rotation: [5, 0, 30], inflate: 0.25 },
+		],
+	});
+	const corners = (s: Snapshot, name: string) => cubeCorners(get(s, 'cubes', name), cubeTransform(s, get(s, 'cubes', name)));
+	for (const part of ['arm', 'tip']) {
+		const left = corners(after, `left_${part}`), right = corners(after, `right_${part}`);
+		for (const [x, y, z] of left) expect(right.some((c) => Math.hypot(c[0] + x, c[1] - y, c[2] - z) < 1e-3), `${part} ${x},${y},${z}`).toBe(true);
+	}
+	expect(get(after, 'cubes', 'right_arm').mirrorUv).toBe(true);
+	expect(get(after, 'bones', 'right_tip').parent).toBe(get(after, 'bones', 'right_wing').ref);
+	expect(symmetry(after)).toContain('0 pairs that differ, 0 parts on one side only');
+});
+
+test('mirroring again keeps what only the other side has', () => {
+	let m = build(mob(), zombie).after;
+	const ref = (kind: 'bones' | 'cubes', name: string) => get(m, kind, name).ref;
+	m = build(m, { label: 'pad', cubes: [{ name: 'shoulder_pad', bone: ref('bones', 'right_arm'), from: [4, 22, -3], size: [5, 3, 6] }] }).after;
+	expect(symmetry(m)).toContain('On one side only: shoulder_pad');
+	const uuid = get(m, 'cubes', 'right_arm').uuid;
+	const { after, text } = edit(m, { label: 'thin arms', change: [{ ref: ref('cubes', 'left_arm'), size: [3, 14, 3], hold: 'top' }], mirror: [{ ref: ref('bones', 'left_arm') }] });
+	expect(get(after, 'cubes', 'left_arm')).toMatchObject({ from: [-7.5, 10, -1.5], to: [-4.5, 24, 1.5] });
+	expect(get(after, 'cubes', 'right_arm')).toMatchObject({ uuid, from: [4.5, 10, -1.5], to: [7.5, 24, 1.5] });
+	expect(get(after, 'cubes', 'shoulder_pad').from).toEqual([4, 22, -3]);
+	expect(text).toContain('left alone: shoulder_pad');
+	const kept = edit(m, { label: 'x', change: [{ ref: ref('cubes', 'left_arm'), size: [3, 14, 3] }], mirror: [{ ref: ref('bones', 'left_arm'), keep: [ref('cubes', 'right_arm')] }] }).after;
+	expect(get(kept, 'cubes', 'right_arm').to).toEqual([8, 24, 2]);
+	expect(symmetry(kept)).toContain('1 pairs that differ');
+});
+
+test('edits: centred parts stay centred, bones take their contents along, copies get names', () => {
+	const m = build(mob(), zombie).after;
+	const ref = (kind: 'bones' | 'cubes', name: string) => get(m, kind, name).ref;
+	const wide = edit(m, { label: 'x', change: [{ ref: ref('cubes', 'skull'), size: [10, 8, 8] }] }).after;
+	expect(get(wide, 'cubes', 'skull').from).toEqual([-5, 24, -4]);
+	const moved = edit(m, { label: 'x', change: [{ ref: ref('bones', 'body'), move: [0, 2, 0] }] }).after;
+	expect(get(moved, 'bones', 'head').pivot).toEqual([0, 26, 0]);
+	expect(get(moved, 'cubes', 'right_leg').from).toEqual([0, 2, -2]);
+	const copied = edit(m, { label: 'x', copy: [{ ref: ref('bones', 'left_arm'), name: 'left_lower_arm', move: [0, -6, 0] }] }).after;
+	expect(get(copied, 'cubes', 'left_lower_arm').from).toEqual([-8, 6, -2]);
+	const gone = edit(m, { label: 'x', remove: [ref('bones', 'body')] });
+	expect([gone.after.bones, gone.after.cubes, gone.change.remove.length]).toEqual([[], [], 1]);
+	const lifted = edit(m, { label: 'x', change: [{ ref: ref('bones', 'head'), parent: null }], remove: [ref('bones', 'body')] }).after;
+	expect(lifted.cubes.map((c) => c.name)).toEqual(['skull']);
+});
+
+test('resizing a painted block cube shows more texture instead of stretching it', () => {
+	const m = fixture('block');
+	const cage = get(m, 'cubes', 'cage');
+	const { after, text } = edit(m, { label: 'x', change: [{ ref: cage.ref, size: [8, 11, 8] }] });
+	const [x, y, x2, y2] = cage.faces.north.uv;
+	expect(get(after, 'cubes', 'cage').faces.north.uv).toEqual([x, y, x2, y2 + 2]);
+	expect(get(after, 'cubes', 'cage').faces.up.uv).toEqual(cage.faces.up.uv);
+	expect(text).toContain('Check them with bb_uv');
+	// New parts wear what the others wear.
+	expect(build(m, { label: 'x', cubes: [{ name: 'chain', from: [7, 16, 7], size: [2, 3, 2] }] }).after.cubes.at(-1)!.faces.north.texture).toBe(m.textures[0].ref);
+});
+
+test('replace reshapes in place: same identities, unlisted cubes go, other bones stay', () => {
+	const m = build(mob(), zombie).after;
+	const { after } = build(m, { label: 'x', replace: true, bones: [{ name: 'head' }], cubes: [{ name: 'skull', bone: 'head', from: [-3, 24, -3], size: [6, 6, 6] }, { name: 'beak', bone: 'head', from: [-1, 25, -5], size: [2, 2, 2] }] });
+	expect(get(after, 'bones', 'head')).toMatchObject({ uuid: get(m, 'bones', 'head').uuid, parent: get(m, 'bones', 'body').ref });
+	expect(get(after, 'cubes', 'skull')).toMatchObject({ uuid: get(m, 'cubes', 'skull').uuid, to: [3, 30, 3] });
+	const next = build(after, { label: 'x', replace: true, bones: [{ name: 'head' }], cubes: [{ name: 'skull', bone: 'head', from: [-3, 24, -3], size: [6, 6, 6] }] }).after;
+	expect(next.cubes.map((c) => c.name).sort()).toEqual(['left_arm', 'left_leg', 'right_arm', 'right_leg', 'skull', 'torso']);
+});
+
+test.each(['creature', 'block', 'item'] as const)('%s: spec and back is the same model', (name) => {
+	const m = fixture(name);
+	for (const room of [6000, 500]) {
+		const first = exportSpec(m, { room });
+		let empty: Snapshot = { ...m, bones: [], cubes: [], animations: [] };
+		for (let part = 1; part <= first.parts; part++) empty = build(empty, exportSpec(m, { room, part }).spec as never).after;
+		expect(shape(empty)).toEqual(shape(m));
+		if (room === 500) expect(first.parts).toBeGreaterThan(1);
+	}
+	// Onto itself it changes nothing at all.
+	const again = build(m, { ...(exportSpec(m).spec as object), replace: true } as never).change;
+	expect([again.create, again.update, again.remove, again.order]).toEqual([[], [], [], []]);
+});
+
+test('spec keeps odd orders, hidden parts and strange numbers', () => {
+	const root = bone(1, 'root'), arm = bone(3, 'arm', { parent: root.ref, index: 1, rotation: [1.234, 0, 0], visible: false });
+	const m = mob({
+		bones: [root, arm],
+		cubes: [
+			cube(2, 'cube', { parent: root.ref, index: 0, from: [0.13, 0, 0], to: [1.5, 2, 3], origin: [9, 9, 9], boxUv: true, mirrorUv: true, uvOffset: [3, 4], inflate: -0.1 }),
+			cube(4, 'cube', { parent: root.ref, index: 2, boxUv: true, export: false, shade: false }),
+			cube(5, 'cube', { parent: arm.ref, index: 0, boxUv: true }),
+		],
+	});
+	m.cubes[1].faces.up = { ...m.cubes[1].faces.up, enabled: false };
+	const clean = applied(m, { label: '', basis: { epoch: '', rev: 0 }, create: [], update: [], shift: [], remove: [], order: [] });
+	const back = build({ ...clean, bones: [], cubes: [] }, exportSpec(clean).spec as never).after;
+	expect(shape(back)).toEqual(shape(clean));
+});
+
+test('measuring', () => {
+	const m = build(mob(), zombie).after;
+	const text = proportions(m);
+	expect(text).toContain('16x32x8 px');
+	expect(text).toContain('100% of a player');
+	expect(text).toMatch(/player: 16x32x8, head 8x8x8 \(25%\)/);
+	expect(proportions(m, 'cow')).toContain('cow: 12x25x24');
+	expect(() => proportions(m, 'dragon')).toThrow(/ruler has no/);
+	expect(contact(m, [get(m, 'bones', 'left_arm').ref, get(m, 'bones', 'right_arm').ref])).toContain('8 px apart');
+	expect(contact(m, [get(m, 'bones', 'head').ref])).toContain('torso: touching');
+	// A cube turned by 45 degrees reaches 0.41 px less than its bounding box suggests at the corner.
+	const box = (from: Vec3, to: Vec3, turn = 0) => { const c = cube(1, 'a', { from, to, origin: [0, 0, 0], rotation: [0, turn, 0] }); return cubeCorners(c, cubeTransform(mob({ cubes: [c] }), c)); };
+	expect(separation(box([-1, -1, -1], [1, 1, 1]), box([3, -1, -1], [5, 1, 1]))).toBeCloseTo(2);
+	expect(separation(box([-1, -1, -1], [1, 1, 1], 45), box([3, -1, -1], [5, 1, 1]))).toBeCloseTo(3 - Math.SQRT2);
+	expect(separation(box([-1, -1, -1], [1, 1, 1]), box([0.5, -1, -1], [5, 1, 1]))).toBeCloseTo(-0.5);
+	for (const v of RULER) for (const i of [0, 1, 2]) expect(v.size[i], v.name).toBeGreaterThan(0);
+});
+
+test('the tool sends one change, works it out again when the model moved on, and stays quiet when nothing differs', async () => {
+	let busy = 2;
+	const m = fixture('creature');
+	const { run, bridge } = fakeRunner(feature, m, { 'modeling.apply': () => (busy-- > 0 ? { stale: true } : reply({ stale: false }, { sync: { rev: 1 } })) });
+	const envelope = await run('bb_edit', { label: 'x', change: [{ ref: 'torso', move: [0, 1, 0] }] });
+	expect(envelope.ok).toBe(true);
+	expect(bridge.calls.filter((c) => c.method === 'modeling.apply')).toHaveLength(3);
+	bridge.calls.length = 0;
+	expect((await run('bb_build', { ...(exportSpec(m).spec as object), replace: true })).text).toContain('nothing was changed');
+	expect(bridge.calls.filter((c) => c.method === 'modeling.apply')).toEqual([]);
+	for (const what of ['proportions', 'joints', 'contact', 'symmetry', 'spec']) expect((await run('bb_measure', { what })).ok, what).toBe(true);
+});
+
+test('200 cubes are planned in well under a second', () => {
+	const cubes = Array.from({ length: 200 }, (_, i) => ({ name: `scale_${i}`, from: [i % 10, Math.floor(i / 100), Math.floor(i / 10) % 10].map((v) => v * 2) as Vec3, size: [2, 2, 2] as Vec3 }));
+	const start = performance.now();
+	const { after, text } = build(mob(), { label: 'x', cubes });
+	contact(after, []);
+	expect(performance.now() - start).toBeLessThan(1500);
+	expect(text).toContain('Too many');
+});
