@@ -6,7 +6,7 @@ import { Connection } from './connection.ts';
 import { Dispatcher } from './dispatcher.ts';
 import { Journal } from './journal.ts';
 import { installMeta, readMeta, writeMeta } from './meta.ts';
-import { expectReload, settleTextures } from './textures.ts';
+import { expectReload, settleTextures, texturesOf } from './textures.ts';
 
 declare const __VERSION__: string;
 declare const require: (id: string) => any;
@@ -117,7 +117,7 @@ function start(): () => void {
 			if (ai) return;
 			const project = Project;
 			const label = `${event === 'undo' ? 'Undo' : 'Redo'}: ${entry?.action ?? ''}`;
-			const textures = Object.keys(entry?.before?.textures ?? {});
+			const textures = texturesOf(entry);
 			journal.record({ actor: 'user', label, textures });
 			// Pictures come back a moment later.
 			expectReload(textures);

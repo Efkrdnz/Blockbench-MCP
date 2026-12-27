@@ -43,6 +43,7 @@ if (process.env.BBMCP_WRITE_FIXTURES) {
 } else {
 	test.each(FIXTURES)('%s is what Blockbench says', async (name) => {
 		await rig.open(name);
+		expect((await rig.tool('bb_context')).envelope.rev).toBe(0);
 		const now = { ...(await read()), epoch: 'fixture', rev: 0 };
 		const stored = fixture(name);
 		// The project gets a new identity each time it is opened.
@@ -155,7 +156,7 @@ const RECIPES: Record<FixtureName, () => Promise<void>> = {
 			};
 			const make = (index: number, data: object) => {
 				const clip = new Animation(data);
-				clip.uuid = `f000000${index}-0000-4000-8000-000000000000`;
+				clip.uuid = `f0000${index}00-0000-4000-8000-000000000000`;
 				return clip.add(false);
 			};
 			const idle = make(1, { name: 'animation.creature.idle', length: 2, loop: 'loop' });

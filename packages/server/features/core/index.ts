@@ -118,7 +118,7 @@ const undo = defineTool({
 const script = defineTool({
 	name: 'bb_script',
 	title: 'Run JavaScript in Blockbench',
-	description: 'Last resort for something no other tool can do. Runs synchronous code inside one undo step with Blockbench\'s globals and `ctx` (ctx.cube(ref), ctx.bone(ref), ctx.texture(ref), ctx.animation(ref)). Return a JSON value. The user must have allowed scripts in Blockbench.',
+	description: 'Last resort for something no other tool can do. Runs synchronous code inside one undo step with Blockbench\'s globals and `ctx` (ctx.cube(ref), ctx.bone(ref), ctx.texture(ref), ctx.animation(ref)) and `kit` (createTexture, writePixels, BBAnimation). Return a JSON value. The user must have allowed scripts in Blockbench.',
 	scope: 'project',
 	effect: 'destructive',
 	enabled: (config) => config.script,

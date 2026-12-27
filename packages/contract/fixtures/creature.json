@@ -3,8 +3,8 @@
 	"rev": 0,
 	"project": {
 		"kind": "project",
-		"ref": "creature~9f597e",
-		"uuid": "9f597e92-f88d-52c4-e1f2-e942cd0b53e0",
+		"ref": "creature~9eb65e",
+		"uuid": "9eb65e66-30aa-5eea-7301-0a57d5c66312",
 		"name": "creature",
 		"format": "geckolib_model",
 		"boxUv": true,
@@ -721,8 +721,8 @@
 	"animations": [
 		{
 			"kind": "animation",
-			"ref": "animation.creature.idle~f00000",
-			"uuid": "f0000001-0000-4000-8000-000000000000",
+			"ref": "animation.creature.idle~f00001",
+			"uuid": "f0000100-0000-4000-8000-000000000000",
 			"name": "animation.creature.idle",
 			"length": 40,
 			"loop": "loop",
@@ -800,8 +800,8 @@
 		},
 		{
 			"kind": "animation",
-			"ref": "animation.creature.bite~f00000",
-			"uuid": "f0000002-0000-4000-8000-000000000000",
+			"ref": "animation.creature.bite~f00002",
+			"uuid": "f0000200-0000-4000-8000-000000000000",
 			"name": "animation.creature.bite",
 			"length": 18,
 			"loop": "once",
@@ -900,7 +900,7 @@
 	},
 	"motion": [
 		{
-			"animation": "animation.creature.idle~f00000",
+			"animation": "animation.creature.idle~f00001",
 			"step": 1,
 			"frames": [
 				{
@@ -1706,7 +1706,7 @@
 			]
 		},
 		{
-			"animation": "animation.creature.bite~f00000",
+			"animation": "animation.creature.bite~f00002",
 			"step": 1,
 			"frames": [
 				{

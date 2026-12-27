@@ -3,8 +3,8 @@
 	"rev": 0,
 	"project": {
 		"kind": "project",
-		"ref": "block~88d44d",
-		"uuid": "88d44d3a-3876-589d-5b3b-e9257991a415",
+		"ref": "block~c09663",
+		"uuid": "c0966302-d2c2-347e-fc86-a51e51f24cbb",
 		"name": "block",
 		"format": "java_block",
 		"boxUv": false,

@@ -42,6 +42,11 @@ function publish(texture: BB.Texture): void {
 	texture.saved = false;
 }
 
+/** Textures an undo step restores, whichever direction it is played in. */
+export function texturesOf(step: BB.UndoEntry | undefined): string[] {
+	return [...new Set([...Object.keys(step?.before?.textures ?? {}), ...Object.keys(step?.post?.textures ?? {})])];
+}
+
 const reloading = new Set<Promise<void>>();
 
 /**

@@ -70,6 +70,11 @@ export class Dispatcher {
 			}
 			const result = await this.#options.asAi(() => method.run(request.params as never, context));
 			onCall({ ...call, phase: 'end', ok: true });
+			if (!method.project && method.mode === 'write') {
+				// A project that was just created or loaded starts from here.
+				const fresh = journal.current();
+				if (fresh?.rev === 0) journal.rebase(fresh.project);
+			}
 			if (method.mode === 'write') this.#options.announce();
 			const response: Response = { t: 'res', id: request.id, ok: true, result: result ?? null };
 			if (sync) response.sync = sync();

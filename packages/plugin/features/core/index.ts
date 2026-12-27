@@ -1,5 +1,5 @@
 import { TARGETS, ToolError, type Seen, type TargetId } from '@bbmcp/contract';
-import { defineFeature, defineMethod, expectReload, settleTextures } from '../../core/api.ts';
+import { BBAnimation, createTexture, defineFeature, defineMethod, expectReload, settleTextures, texturesOf, writePixels } from '../../core/api.ts';
 import { scriptsAllowed } from '../../core/config.ts';
 
 interface NewParams {
@@ -64,7 +64,7 @@ export default defineFeature({
 						break;
 					}
 					Undo[direction]();
-					expectReload(Object.keys(step.before?.textures ?? {}));
+					expectReload(texturesOf(step));
 					if (step.type !== 'selection') done.push(step.action);
 				}
 				await settleTextures();
@@ -145,8 +145,8 @@ export default defineFeature({
 				if (!scriptsAllowed()) {
 					throw new ToolError('GATE', 'Scripts are switched off in Blockbench.', 'Use the other tools. If nothing else works, ask the user to allow scripts under Settings > General > Blockbench MCP.');
 				}
-				const run = new Function('ctx', `"use strict";\n${code}`);
-				const { value } = ctx.transact({ label: `Script: ${label}`, textures: 'all', animations: 'all' }, () => run(ctx));
+				const run = new Function('ctx', 'kit', `"use strict";\n${code}`);
+				const { value } = ctx.transact({ label: `Script: ${label}`, textures: 'all', animations: 'all' }, () => run(ctx, { createTexture, writePixels, BBAnimation }));
 				return { value: value === undefined ? null : JSON.parse(JSON.stringify(value)) };
 			},
 		}),

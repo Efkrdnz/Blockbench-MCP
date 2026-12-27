@@ -91,6 +91,6 @@ export function defineFeature(feature: PluginFeature): PluginFeature {
 }
 
 export { BBAnimation } from './globals.ts';
-export { createTexture, expectReload, settleTextures, writePixels, type NewTexture } from './textures.ts';
+export { createTexture, expectReload, settleTextures, texturesOf, writePixels, type NewTexture } from './textures.ts';
 export { toSeconds, toTicks, readPixels } from './snapshot.ts';
 export type { Attachment, ClientInfo, Entry, Journal, ProjectState, Transaction, TransactOptions };
