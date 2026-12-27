@@ -16,7 +16,8 @@ The first run downloads the official Blockbench 5.2.4 and the GeckoLib plugin 4.
 | `npm run live -- texture` | live tests whose path contains "texture" |
 | `npm run check` | types |
 | `npm run bb -- start creature` | a Blockbench that stays open, with a fixture loaded |
-| `npm run bb -- tool bb_look '{"yaw":90}'` | call a tool as an AI would; pictures land in `.cache/` |
+| `npm run bb -- tool bb_look '{"yaw":90}'` | call a tool as an AI would; pictures land in `.cache/pictures`, the talk in `.cache/calls.log`. All calls belong to one AI session; `BB_AS=name` makes another |
+| `npm run bb -- tools` | everything an AI reads about the tools |
 | `npm run bb -- eval 'Cube.all.length'` | JavaScript inside Blockbench |
 | `npm run bb -- shot` | picture of the whole window, for panels |
 | `npm run bb -- reload` | rebuild and reload the plugin |
