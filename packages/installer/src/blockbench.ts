@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
-import { run, sleep, which } from './run.ts';
+import { run, sleep, system, which } from './run.ts';
 import type { Env } from './setup.ts';
 
 export const OLDEST = '5.2.0';
@@ -24,7 +24,7 @@ export function findBlockbench(env: Env): string | undefined {
 /** Where its own installer says it is, for another drive or folder. */
 function registered(env: Env): string | undefined {
 	for (const root of ['HKCU', 'HKLM']) {
-		const { text } = run('reg.exe', ['query', `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall`, '/s', '/v', 'DisplayIcon'], env);
+		const { text } = run(system('reg.exe'), ['query', `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall`, '/s', '/v', 'DisplayIcon'], env);
 		const file = [...text.matchAll(/REG_SZ\s+"?(.+?\\Blockbench\.exe)"?(?:,\d+)?\s*$/gim)].map((match) => match[1]).find((path) => existsSync(path));
 		if (file) return file;
 	}
@@ -32,7 +32,7 @@ function registered(env: Env): string | undefined {
 }
 
 export function isRunning(binary: string, env: Env): boolean {
-	if (process.platform === 'win32') return /"Blockbench\.exe"/i.test(run('tasklist.exe', ['/FI', 'IMAGENAME eq Blockbench.exe', '/NH', '/FO', 'CSV'], env).text);
+	if (process.platform === 'win32') return /"Blockbench\.exe"/i.test(run(system('tasklist.exe'), ['/FI', 'IMAGENAME eq Blockbench.exe', '/NH', '/FO', 'CSV'], env).text);
 	// One Blockbench per data folder can run.
 	const data = startArgs(env)[startArgs(env).indexOf('--userData') + 1];
 	// Without a UTF-8 locale ps writes ? for letters like é.
