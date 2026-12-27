@@ -32,7 +32,7 @@ Read in the source of the GeckoLib plugin 4.2.5 and of GeckoLib 4 (branches 1.20
 
 ## Proof
 
-- `test/`: 61 tests without Blockbench.
+- `test/`: 63 tests without Blockbench.
 - `tests/live/animation/export.live.ts`: idle, walk and attack for a fox (GeckoLib) and a brute with knees (vanilla). Exported files are played by two small players that
   follow the games' rules (`players.ts`) and stay within 0.05° and 0.005 px of what Blockbench shows. Pictures of the clips land in `.cache/anim-*.png`.
 - `tests/live/animation/tools.live.ts`: undo and redo of whole clips, user edits, locks, the user's view, tick grid, Molang and sounds.

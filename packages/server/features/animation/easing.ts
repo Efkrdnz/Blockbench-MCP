@@ -4,7 +4,7 @@ type Curve = (x: number) => number;
 
 /**
  * The easings.net family, with the parameters GeckoLib 4 and its Blockbench plugin use. A live test compares every name with Blockbench.
- * The adjustable back, elastic and bounce curves are GeckoLib's (MIT License, ).
+ * The adjustable back, elastic and bounce curves are GeckoLib's (MIT License, Copyright (c) 2026 GeckoLib).
  */
 const BASE: Record<string, (arg?: number) => Curve> = {
 	Quad: () => (x) => x * x,

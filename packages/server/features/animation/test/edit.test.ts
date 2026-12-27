@@ -22,6 +22,14 @@ describe('bb_keys', () => {
 		expect(keysOf(result, head)).toHaveLength(5);
 		expect(keysOf(result, head)[1]).toEqual(key(6, [20, 5, 0], 'easeOutCubic'));
 	});
+	test('the first key of a bone does not bend it for the whole clip', () => {
+		const once = run(bite, [{ op: 'set', bones: ['tail'], t: 9, v: [0, 14, 0] }]);
+		expect(keysOf(once, tail).map((k) => [k.t, k.v[1]])).toEqual([[0, 0], [9, 14]]);
+		expect(once.notes[0]).toMatch(/starts at rest/);
+		const loop = run(idle, [{ op: 'set', bones: ['jaw'], t: 9, v: [-5, 0, 0] }]);
+		expect(keysOf(loop, jaw).map((k) => k.t)).toEqual([0, 9, 40]);
+		expect(keysOf(run(bite, [{ op: 'set', bones: ['tail'], t: 0, v: [0, 14, 0] }]), tail)).toHaveLength(1);
+	});
 	test('set with hold jumps on its tick', () => {
 		const keys = keysOf(run(bite, [{ op: 'set', bones: ['head'], t: 9, v: [0, 0, 0], ease: 'hold' }]), head);
 		expect(keys.find((k) => k.t === 9)).toMatchObject({ v: [-22, 0, 0], post: [0, 0, 0] });
@@ -87,6 +95,11 @@ describe('bb_motion', () => {
 		expect(look([{ bone: tail, channel: 'rotation', keys: [key(0, [0, 0, 0]), key(20, [0, 8, 0])] }], 20, 'loop')).toMatch(/jumps by 8°/);
 		expect(look([{ bone: tail, channel: 'rotation', keys: [key(0, [0, 0, 0]), key(10, [0, 30, 0], 'easeOutQuad'), key(20, [0, 0, 0], 'easeInQuad')] }], 20, 'loop')).toMatch(/hitch/);
 		expect(look(idle.tracks, 40, 'loop')).toBe('');
+	});
+	test('a bone that is bent but never moves is mentioned', () => {
+		const clip = clipOf([...idle.tracks, { bone: jaw, channel: 'rotation', keys: [key(0, [-12, 0, 0])] }], 40, 'loop');
+		const report = analyse(model, clip, motionOf(model, clip), playback);
+		expect(report.posed).toEqual([expect.stringContaining('jaw')]);
 	});
 	test('sliding, sinking and unplayable keys', () => {
 		const slide = [{ bone: body, channel: 'position' as const, keys: [key(0, [0, 0, 0]), key(10, [0, 0, -5]), key(20, [0, 0, 0])] }];

@@ -21,6 +21,8 @@ export interface BoneMotion {
 }
 export interface MotionReport {
 	bones: BoneMotion[];
+	/** Bones that stand in another pose than at rest without ever moving. */
+	posed: string[];
 	/** What a viewer would notice, worst first. Measured, not judged by taste. */
 	remarks: string[];
 }
@@ -49,11 +51,16 @@ export function analyse(snapshot: Snapshot, clip: Animation, motion: Motion, pla
 	const last = frames.length - 1;
 	const zero: Offset = { rotation: [0, 0, 0], position: [0, 0, 0], scale: [1, 1, 1] };
 	const bones: BoneMotion[] = [];
+	const posed: string[] = [];
 	const curves = new Map<Ref, Offset[]>();
 	for (const { ref } of snapshot.bones) {
 		const list = poses.map((pose) => pose(ref) ?? zero);
 		const steps = list.map((o, i) => (i ? length(subtract(o.rotation, list[i - 1].rotation)) + 8 * length(subtract(o.position, list[i - 1].position)) + 60 * length(subtract(o.scale, list[i - 1].scale)) : 0));
-		if (Math.max(...steps) < 0.02) continue;
+		if (Math.max(...steps) < 0.02) {
+			const { rotation: turn, position: shift } = list[0];
+			if (length(turn) > 0.5 || length(shift) > 0.05) posed.push(`${ref} (${flat(turn)}°${length(shift) > 0.05 ? `, ${flat(shift)} px` : ''})`);
+			continue;
+		}
 		curves.set(ref, list);
 		const far = list.map((o) => length(o.rotation) + 8 * length(o.position));
 		const ranges = [0, 1, 2].map((i) => [Math.min(...list.map((o) => o.rotation[i])), Math.max(...list.map((o) => o.rotation[i]))]);
@@ -167,14 +174,15 @@ export function analyse(snapshot: Snapshot, clip: Animation, motion: Motion, pla
 		const total = slides.reduce((sum, s) => sum + s.by, 0) / Math.max(1, new Set(slides.map((s) => s.bone)).size);
 		if (worst.by > 0.25 && total > 1) remarks.push(`${worst.bone} slides on the floor, worst at tick ${worst.t} (${round(worst.by, 2)} px in one tick, ${round(total, 1)} px per foot in all). Use plant or feet in bb_animate.`);
 	}
-	return { bones, remarks };
+	return { bones, posed, remarks };
 }
 
-export function describe({ bones }: MotionReport, limit = 40): string[] {
+export function describe({ bones, posed }: MotionReport, limit = 40): string[] {
 	const lines = bones.slice(0, limit).map((b) => {
 		const parts = [b.turn >= 0.1 ? `turns ${b.turn}° (${b.axis})` : '', b.shift >= 0.02 ? `shifts ${b.shift} px` : '', `farthest t${b.peak}`, `fastest t${b.fastest}${b.speed >= 0.1 ? ` (${b.speed}°/tick)` : ''}`, `moves t${b.from}-${b.to}`, `keys ${b.keys.join(' ') || 'none'}`];
 		return `${b.bone}: ${parts.filter(Boolean).join(', ')}`;
 	});
+	if (posed.length) lines.push(`Held still all through the clip: ${posed.join(', ')}`);
 	if (bones.length > limit) lines.push(`… ${bones.length - limit} more bones, name them in bones`);
 	return lines;
 }

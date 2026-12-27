@@ -206,6 +206,16 @@ export function edit(snapshot: Snapshot, clip: Animation, ops: Op[], options: { 
 		}
 	}
 
+	// A first key somewhere in the middle would bend the bone for the whole clip.
+	const existed = new Set(clip.tracks.map((track) => `${track.bone} ${track.channel}`));
+	for (const id of touched) {
+		const { bone, channel, keys } = tracks.get(id)!;
+		if (existed.has(id) || !keys.length || keys[0].t === 0 || !ops.some((op) => op.op === 'set')) continue;
+		const rest = (t: number): Key => ({ t, v: channel === 'scale' ? [1, 1, 1] : [0, 0, 0], interp: 'linear' });
+		put(bone, channel, [rest(0), ...keys, ...(loop === 'loop' && keys[keys.length - 1].t < length ? [rest(length)] : [])]);
+		notes.push(`${bone} ${channel} had no keys, so it starts${loop === 'loop' ? ' and ends' : ''} at rest.`);
+	}
+
 	const out = [...touched].map((id) => tracks.get(id)!);
 	for (const track of out) {
 		const { bone, channel, keys } = track;

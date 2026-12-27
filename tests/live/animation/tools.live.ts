@@ -144,7 +144,7 @@ test('keys leave the editor on game ticks, also in a clip that was set to 24 per
 		const { bones } = (Animator as any).buildFile(undefined, ['old']).animations.old;
 		return { jaw: Object.keys(bones.jaw.rotation).map(Number), grid: (window as any).Animation.all.find((a: any) => a.name === 'old').snapping };
 	})) as { jaw: number[]; grid: number };
-	expect(times).toEqual({ jaw: [0.05, 0.65], grid: 120 });
+	expect(times).toEqual({ jaw: [0, 0.05, 0.65], grid: 120 });
 });
 
 test('Molang, sounds and markers survive an edit', async () => {
