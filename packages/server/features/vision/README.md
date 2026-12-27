@@ -37,5 +37,5 @@ an old revision or any pose can be drawn from any side.
 - A really minimised window: the test screen has no window manager. Proven instead: with animation frames switched off the tools still answer, and
   they cause no draw call in Blockbench.
 - Emissive and additive textures against Blockbench's own picture.
-- Whether the 16-block view matches a screenshot of the game. Field of view (70), screen height (1080) and player size are the documented defaults.
+- Whether the 16-block view matches a screenshot of the game. Field of view (70), screen height (1080), player and door sizes are the usual game values, not measured here.
 - An AI working with these pictures from start to finish. They were judged by eye on the three fixtures and on planted flaws.
