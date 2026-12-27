@@ -18,10 +18,10 @@ const rad = (degrees: number) => (degrees * Math.PI) / 180;
  * The chains of moves are the game's: item in hand 0.56 / -0.52 / -0.72 blocks from the eye; in third person on the
  * right arm of a player who holds something.
  */
-export function drawDisplay(view: DisplayView, display: Record<string, DisplayValues>, options: Options): Uint8Array {
+export function drawDisplay(view: DisplayView, display: Record<string, DisplayValues>, options: Options): { data: Uint8Array; width: number; height: number } {
 	const scene = new THREE.Scene();
-	const item = placed(display[SLOT[view]] ?? NONE, options);
 	const spare: { dispose(): void }[] = [];
+	const item = placed(display[SLOT[view]] ?? NONE, options, spare);
 	let camera;
 	if (view === 'gui') {
 		scene.add(item);
@@ -34,9 +34,7 @@ export function drawDisplay(view: DisplayView, display: Record<string, DisplayVa
 	} else if (view === 'firstperson') {
 		item.position.set(0.56 * 16, -0.52 * 16, -0.72 * 16);
 		scene.add(item);
-		camera = new THREE.PerspectiveCamera(70, 1, 0.1, 800);
-		camera.setViewOffset(16, 9, 7, 0, 9, 9);
-		camera.aspect = 16 / 9;
+		camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 800);
 	} else if (view === 'ground') {
 		item.position.y = 4;
 		scene.add(item);
@@ -82,12 +80,14 @@ export function drawDisplay(view: DisplayView, display: Record<string, DisplayVa
 
 	const { renderer } = Screencam.NoAAPreview;
 	renderer.setPixelRatio(1);
-	renderer.setSize(options.size, options.size, false);
+	// First person is a whole screen, because what counts is how much of it the item covers.
+	const width = view === 'firstperson' ? Math.round((options.size * 16) / 9) : options.size, height = options.size;
+	renderer.setSize(width, height, false);
 	renderer.setClearColor(0x9fb4c8, 1);
 	try {
 		renderer.render(scene, camera);
 		const picture: string = renderer.domElement.toDataURL('image/png');
-		return Uint8Array.from(atob(picture.slice(picture.indexOf(',') + 1)), (c) => c.charCodeAt(0));
+		return { data: Uint8Array.from(atob(picture.slice(picture.indexOf(',') + 1)), (c) => c.charCodeAt(0)), width, height };
 	} finally {
 		renderer.setClearColor(0x000000, 0);
 		for (const thing of spare) thing.dispose();
@@ -95,7 +95,7 @@ export function drawDisplay(view: DisplayView, display: Record<string, DisplayVa
 }
 
 /** The model with a slot's values applied: moved, turned, scaled, then centred. */
-function placed(values: DisplayValues, { lift, centred }: Options) {
+function placed(values: DisplayValues, { lift, centred }: Options, spare: { dispose(): void }[]) {
 	const outer = new THREE.Group();
 	const slot = new THREE.Group();
 	slot.position.set(...values.translation);
@@ -108,8 +108,13 @@ function placed(values: DisplayValues, { lift, centred }: Options) {
 	const base = new THREE.Matrix4().copy(model_3d.matrixWorld).invert();
 	for (const cube of Cube.all) {
 		if (cube.export === false || !cube.visibility || !cube.mesh?.geometry) continue;
-		// Geometry and material are shared with Blockbench, only the place is ours.
-		const mesh = new THREE.Mesh(cube.mesh.geometry, cube.mesh.material);
+		// Shape and material are shared with Blockbench. Not the highlight, which would brighten what the user has selected.
+		const geometry = new THREE.BufferGeometry();
+		for (const [name, attribute] of Object.entries(cube.mesh.geometry.attributes)) if (name !== 'highlight') geometry.setAttribute(name, attribute);
+		geometry.setIndex(cube.mesh.geometry.index);
+		for (const { start, count, materialIndex } of cube.mesh.geometry.groups) geometry.addGroup(start, count, materialIndex);
+		spare.push(geometry);
+		const mesh = new THREE.Mesh(geometry, cube.mesh.material);
 		mesh.matrixAutoUpdate = false;
 		mesh.matrix.copy(base).multiply(cube.mesh.matrixWorld);
 		model.add(mesh);

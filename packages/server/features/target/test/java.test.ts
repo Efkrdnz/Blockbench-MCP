@@ -70,8 +70,8 @@ describe.skipIf(!usable).concurrent.each(MINECRAFT.flatMap((minecraft) => MAPPIN
 		expect(compareQuads(snapshotQuads(model), quadsOf(game.stdout))).toEqual({ expected: 26, differences: [] });
 		// Its only top bone is called root, and that is what the game's animation code must get for "root".
 		expect(game.stdout).toContain('root root');
-		expect(game.stdout).toMatch(/clip IDLE 2\.0 true 9/);
-		expect(game.stdout).toMatch(/clip BITE 0\.9 false 12/);
+		expect(game.stdout).toMatch(/clip CREATURE_IDLE 2\.0 true 9/);
+		expect(game.stdout).toMatch(/clip CREATURE_BITE 0\.9 false 12/);
 	}, 60_000);
 
 	test('does not compile for the other version, for exactly one reason', async ({ expect }) => {

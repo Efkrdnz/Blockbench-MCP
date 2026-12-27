@@ -163,7 +163,7 @@ const target = defineTool({
 		}
 
 		if (set || Object.keys(input).length) {
-			await ctx.call('target.settings', { settings: profile.projectSettings, label: `Target ${id}` });
+			await ctx.call('target.settings', { settings: profile.projectSettings });
 			await remember(ctx, snapshot, settings, `Target ${id}`, { target: id });
 		}
 		return { text: lines.join('\n') };

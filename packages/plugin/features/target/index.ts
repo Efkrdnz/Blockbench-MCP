@@ -72,16 +72,16 @@ export default defineFeature({
 		}),
 
 		/** Brings the project settings in line with a target of the same format. Not undoable in Blockbench, so it is only written to the journal. */
-		'target.settings': defineMethod<{ settings: Record<string, string>; label: string }, unknown>({
+		/** The server follows this with `core.meta`, which writes the change into the journal once, with the target's name. */
+		'target.settings': defineMethod<{ settings: Record<string, string> }, unknown>({
 			mode: 'write',
 			project: true,
-			run({ settings, label }, ctx) {
+			run({ settings }, ctx) {
 				const changed = Object.entries(settings).filter(([key, value]) => ctx.project[key] !== value);
 				for (const [key, value] of changed) ctx.project[key] = value;
 				if (changed.length) {
 					ctx.project.saved = false;
 					Canvas.updateAllFaces();
-					ctx.record(label);
 				}
 				return { changed: changed.map(([key]) => key) };
 			},
@@ -116,7 +116,7 @@ export default defineFeature({
 			project: true,
 			run({ views, size, lift, centred }, ctx) {
 				const display = readDisplay();
-				for (const view of views) ctx.attach({ mime: 'image/png', data: drawDisplay(view, display, { size, lift, centred }), width: size, height: size, label: LABELS[view] });
+				for (const view of views) ctx.attach({ mime: 'image/png', ...drawDisplay(view, display, { size, lift, centred }), label: LABELS[view] });
 				return {};
 			},
 		}),
