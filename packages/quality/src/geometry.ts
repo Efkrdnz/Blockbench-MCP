@@ -1,0 +1,380 @@
+import type { Bone, Ref, Vec3 } from './contract.ts';
+import { apply, boneTransforms } from './contract.ts';
+import { contains, dot, pointOn, type CubeFacts, type FaceFacts, type Facts } from './facts.ts';
+import { boxOf, outlines, overlapDepth, sharedPlanes, type Clash } from './space.ts';
+import type { Finding, Rule, Severity } from './types.ts';
+
+export const num = (value: number, digits = 2) => String(Number(value.toFixed(digits)));
+export const vec = (v: readonly number[]) => v.map((n) => num(n)).join(', ');
+export const dims = (cube: CubeFacts) => cube.size.map((n) => num(n)).join('x');
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+/** Names for a sentence: at most `most`, then how many more. */
+export function names(items: readonly string[], most = 4): string {
+	return items.length > most ? `${items.slice(0, most).join(', ')} and ${items.length - most} more` : items.join(', ');
+}
+const find = (rule: string, severity: Severity, refs: Ref[], message: string, extra: Partial<Finding> = {}): Finding => ({ rule, severity, refs, message, ...extra });
+const whole = (value: number, step = 1) => Math.abs(value / step - Math.round(value / step)) * step < 0.001;
+const solid = (facts: Facts) => facts.cubes.filter((cube) => !cube.plane);
+
+const budget: Rule = {
+	id: 'geo.budget', area: 'geometry', severity: 'tell', from: 'blockout',
+	about: 'too many cubes for the kind of model',
+	check(facts) {
+		const agreed = facts.limit('cubes');
+		// Vanilla block models: 90% have 8 cubes or fewer, 16 is the most. Vanilla mobs: 90% have 13 or fewer, 23 is the most below the dragon.
+		const [soft, hard] = facts.kind === 'entity' ? [25, 25] : [12, 16];
+		const limit = typeof agreed === 'number' ? agreed : hard;
+		const count = facts.cubes.length;
+		if (count <= (typeof agreed === 'number' ? agreed : soft)) return [];
+		const small = [...solid(facts)].sort((a, b) => a.volume - b.volume).slice(0, Math.max(3, count - limit));
+		return [find('geo.budget', count > limit ? 'tell' : 'note', small.slice(0, 8).map((c) => c.ref), `${count} cubes. Minecraft's own ${facts.kind === 'entity' ? 'mobs use 4 to 23' : 'block models use up to 16, most of them 8 or fewer'}. The smallest ones cost the most calm for the least shape.`, {
+			measured: `${count} cubes`, limit: String(limit),
+			fix: `Paint the smallest details into the texture and remove their cubes, or merge neighbours into one. If the model needs more, agree on it in the brief (limits.cubes).`,
+		})];
+	},
+};
+
+const useless: Rule = {
+	id: 'geo.silhouette_useless', area: 'geometry', severity: 'tell', from: 'form',
+	about: 'cubes that change the outline from no side',
+	check(facts) {
+		if (facts.cubes.length < 3) return [];
+		const views = outlines(facts.cubes, facts.min, facts.max);
+		const total = facts.cubes.reduce((sum, cube) => sum + cube.volume, 0);
+		const wrapped = (cube: CubeFacts) => facts.cubes.some((other) => other !== cube && other.overlay && cube.corners.every((corner) => contains(other, corner, 0.01)));
+		return solid(facts).filter((cube) => cube.opaque && !cube.overlay && !wrapped(cube) && !views.some((view) => view.alone.get(cube)! >= 0.75)).flatMap((cube) => {
+			const shown = cube.faces.reduce((sum, face) => sum + face.exposed * face.area, 0);
+			if (shown < 0.5) return [find('geo.silhouette_useless', 'tell', [cube.ref], `${cube.cube.name} (${dims(cube)}) is completely inside other cubes. Nobody can see it.`, { fix: 'Delete it.' })];
+			// Large cubes hidden behind others in outline (a body under wings) still carry the model. Small ones are decoration.
+			if (cube.volume > total * 0.05) return [];
+			return [find('geo.silhouette_useless', 'note', [cube.ref], `${cube.cube.name} (${dims(cube)}) does not change the outline from any side.`, { fix: 'Paint it onto the cube behind it, or make it stick out by at least 1 px so that it earns its place.' })];
+		});
+	},
+};
+
+const subpixel: Rule = {
+	id: 'geo.subpixel', area: 'geometry', severity: 'tell', from: 'blockout',
+	about: 'sizes and positions off the pixel grid',
+	check(facts) {
+		const out: Finding[] = [];
+		const thin = solid(facts).filter((cube) => !cube.overlay && cube.size.some((side) => side > 0 && side < 0.999));
+		const boxes = solid(facts).filter((cube) => cube.cube.boxUv && !thin.includes(cube) && cube.size.some((side) => !whole(side)));
+		const odd = solid(facts).filter((cube) => !thin.includes(cube) && !boxes.includes(cube) && cube.cube.inflate === 0 && [...cube.cube.from, ...cube.cube.to].some((v) => !whole(v, 0.25) && Math.abs(v * 2 - Math.round(v * 2)) / 2 > 0.105));
+		if (thin.length) out.push(find('geo.subpixel', 'tell', thin.map((c) => c.ref), `${plural(thin.length, 'cube')} thinner than one pixel: ${names(thin.map((c) => `${c.cube.name} ${dims(c)}`))}. They shimmer at a distance and their texture is squeezed.`, { limit: '1 px', fix: 'Make them 1 px thick, turn them into a flat plane (size 0 on one axis), or paint them.' }));
+		if (boxes.length) out.push(find('geo.subpixel', 'tell', boxes.map((c) => c.ref), `${plural(boxes.length, 'box UV cube')} with a fractional size: ${names(boxes.map((c) => `${c.cube.name} ${dims(c)}`))}. Box UV rounds the size down, so the pixels are stretched.`, { fix: 'Use whole sizes. To grow a cube slightly, use inflate.' }));
+		if (odd.length) out.push(find('geo.subpixel', facts.kind === 'entity' ? 'note' : 'tell', odd.map((c) => c.ref), `${plural(odd.length, 'cube')} at positions like ${vec(odd[0].cube.from)}: ${names(odd.map((c) => c.cube.name))}.`, { limit: 'whole pixels, .5 to centre an odd width', fix: 'Move the corners to whole pixels. A nudge of up to 0.1 px against flickering is fine.' }));
+		return out;
+	},
+};
+
+const angles: Rule = {
+	id: 'geo.odd_angle', area: 'geometry', severity: 'error', from: 'blockout',
+	about: 'rotations the target cannot load, or crooked values',
+	check(facts) {
+		const out: Finding[] = [];
+		const allowed = facts.profile?.limits.cubeAngles;
+		if (allowed) {
+			const bad = facts.cubes.filter(({ cube }) => cube.rotation.some((a) => !allowed.some((ok) => Math.abs(ok - a) < 0.001)) || (facts.profile!.limits.singleAxis && cube.rotation.filter((a) => Math.abs(a) > 0.001).length > 1));
+			if (bad.length) out.push(find('geo.odd_angle', 'error', bad.map((c) => c.ref), `${names(bad.map((c) => `${c.cube.name} is turned ${vec(c.cube.rotation)}`), 3)}. ${facts.profile!.label} loads only ${allowed.filter((a) => a > 0).join(' or ')} degrees around one axis.`, { fix: 'Turn each cube around one axis by 22.5 or 45 degrees, either way.' }));
+			return out;
+		}
+		const turned = [...facts.cubes.map((c) => ({ ref: c.ref, name: c.cube.name, rotation: c.cube.rotation })), ...(facts.snapshot.project.boneRig ? facts.snapshot.bones : [])];
+		const crooked = turned.filter(({ rotation }) => rotation.some((a) => !whole(a, 0.5)));
+		if (crooked.length) out.push(find('geo.odd_angle', 'note', crooked.map((c) => c.ref), `Crooked angles: ${names(crooked.map((c) => `${c.name} ${vec(c.rotation)}`), 3)}.`, { limit: 'whole or half degrees', fix: 'Round them. 22.5 and 45 read cleanest for a static tilt.' }));
+		return out;
+	},
+};
+
+const manyAngles: Rule = {
+	id: 'geo.too_many_angles', area: 'geometry', severity: 'note', from: 'form',
+	about: 'every part tilted by another angle',
+	check(facts) {
+		const byAngle = new Map<string, Ref[]>();
+		const add = (ref: Ref, rotation: Vec3) => {
+			for (const a of rotation) if (Math.abs(a) > 0.01) byAngle.set(num(Math.abs(a), 1), [...(byAngle.get(num(Math.abs(a), 1)) ?? []), ref]);
+		};
+		for (const { cube } of facts.cubes) add(cube.ref, cube.rotation);
+		if (facts.snapshot.project.boneRig) for (const bone of facts.snapshot.bones) add(bone.ref, bone.rotation);
+		const limit = Math.max(6, Math.round(facts.cubes.length * 0.6));
+		if (byAngle.size <= limit) return [];
+		return [find('geo.too_many_angles', 'note', [...new Set([...byAngle.values()].flat())], `${byAngle.size} different angles: ${[...byAngle.keys()].map(Number).sort((a, b) => a - b).join(', ')}.`, { measured: String(byAngle.size), limit: String(limit), fix: 'Pick two or three tilts and use them again.' })];
+	},
+};
+
+const bounds: Rule = {
+	id: 'geo.bounds', area: 'geometry', severity: 'error', from: 'blockout',
+	about: 'cubes outside the box the target can load',
+	check(facts) {
+		const box = facts.profile?.limits.bounds;
+		if (!box) return [];
+		const out = facts.cubes.filter(({ cube }) => cube.from.some((v, i) => Math.min(v, cube.to[i]) < box.min[i] - 1e-4 || Math.max(v, cube.to[i]) > box.max[i] + 1e-4));
+		return out.length ? [find('geo.bounds', 'error', out.map((c) => c.ref), `${names(out.map((c) => `${c.cube.name} reaches ${vec(c.cube.from)} to ${vec(c.cube.to)}`), 3)}. The game refuses block models outside ${box.min[0]}..${box.max[0]}.`, { fix: 'Move or shorten the cube, or split the model into two blocks.' })] : [];
+	},
+};
+
+/** What two overlapping faces show at a point of the shared patch. */
+function shownAt(face: FaceFacts, point: Vec3): number | null | undefined {
+	const [o, x, , y] = face.corners;
+	const right: Vec3 = [x[0] - o[0], x[1] - o[1], x[2] - o[2]], down: Vec3 = [y[0] - o[0], y[1] - o[1], y[2] - o[2]], d: Vec3 = [point[0] - o[0], point[1] - o[1], point[2] - o[2]];
+	if (!face.grid) return undefined;
+	const s = dot(d, right) / dot(right, right), t = dot(d, down) / dot(down, down);
+	const col = Math.min(face.grid.w - 1, Math.max(0, Math.floor(s * face.grid.w))), row = Math.min(face.grid.h - 1, Math.max(0, Math.floor(t * face.grid.h)));
+	const rgb = face.grid.rgb[row * face.grid.w + col];
+	return rgb < 0 ? null : rgb;
+}
+/** Share of the patch where both faces are visible and show different colours. Undefined without pixels. */
+function flicker(clash: Clash, cubes: readonly CubeFacts[]): { open: number; differs?: number } {
+	const samples: Vec3[] = [];
+	for (const corner of clash.patch) for (const k of [0.15, 0.4, 0.65, 0.9]) samples.push(corner.map((v, i) => clash.centre[i] + (v - clash.centre[i]) * k) as Vec3);
+	let open = 0, differs = 0, known = 0;
+	for (const p of samples) {
+		const lifted = p.map((v, i) => v + clash.a.normal[i] * 0.03) as Vec3;
+		if (cubes.some((cube) => cube !== clash.a.cube && cube !== clash.b.cube && cube.opaque && contains(cube, lifted))) continue;
+		const [a, b] = [shownAt(clash.a, p), shownAt(clash.b, p)];
+		// One of them is see-through here: nothing to fight about.
+		if (a === null || b === null) continue;
+		open++;
+		if (a === undefined || b === undefined) continue;
+		known++;
+		if (a !== b) differs++;
+	}
+	return { open: open / samples.length, differs: known ? differs / known : undefined };
+}
+const zfight: Rule = {
+	id: 'geo.zfight', area: 'geometry', severity: 'error', from: 'blockout',
+	about: 'two faces in the same place, which flicker in the game',
+	check(facts) {
+		const pairs = new Map<string, { clashes: Clash[]; area: number; sure: boolean }>();
+		for (const clash of sharedPlanes(facts.cubes)) {
+			if (clash.area < 0.25) continue;
+			const { open, differs } = flicker(clash, facts.cubes);
+			if (open * clash.area < 0.25 || (differs !== undefined && differs < 0.1)) continue;
+			const key = `${clash.a.cube.ref} ${clash.b.cube.ref}`;
+			const pair = pairs.get(key) ?? { clashes: [], area: 0, sure: true };
+			pair.clashes.push(clash);
+			pair.area += clash.area * open;
+			if (differs === undefined) pair.sure = false;
+			pairs.set(key, pair);
+		}
+		return [...pairs.values()].sort((x, y) => y.area - x.area).map(({ clashes, area, sure }) => {
+			const { a, b } = clashes.reduce((best, clash) => (clash.area > best.area ? clash : best));
+			const smaller = a.cube.volume <= b.cube.volume ? a : b, other = smaller === a ? b : a;
+			// Two bones may be alternatives (vanilla villagers have two pairs of arms) or move apart. Two cubes of one bone always flicker.
+			const apart = a.cube.cube.parent !== b.cube.cube.parent;
+			const severity = area < 6 || apart ? 'note' : sure ? 'error' : 'tell';
+			return find('geo.zfight', severity, [smaller.cube.ref, other.cube.ref], `${smaller.cube.cube.name} (${smaller.face}) and ${other.cube.cube.name} (${other.face}) have faces in the same plane${clashes.length > 1 ? `, ${clashes.length} pairs in all` : ''}. They will flicker${apart ? ' whenever both are shown and at rest' : ''}.`, {
+				measured: `${num(area, 1)} px² shared`,
+				fix: `Move that side of ${smaller.cube.cube.name} 1 px in or out${smaller.cube.cube.boxUv ? ', or give it inflate 0.1' : ''}, so that one part is clearly in front.`,
+			});
+		});
+	},
+};
+
+const floating: Rule = {
+	id: 'geo.floating', area: 'geometry', severity: 'tell', from: 'blockout',
+	about: 'parts that touch nothing',
+	check(facts) {
+		if (facts.limit('floating') || facts.cubes.length < 2) return [];
+		const boxes = facts.cubes.map((cube) => boxOf(cube));
+		const group = facts.cubes.map((_c, i) => i);
+		const root = (i: number): number => (group[i] === i ? i : (group[i] = root(group[i])));
+		const gap = (i: number, j: number) => -overlapDepth(boxes[i], boxes[j]);
+		const apart = (a: CubeFacts, b: CubeFacts) => a.min.some((v, k) => v - b.max[k] > 0.3 || b.min[k] - a.max[k] > 0.3);
+		for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (root(i) !== root(j) && !apart(facts.cubes[i], facts.cubes[j]) && gap(i, j) <= 0.3) group[root(i)] = root(j);
+		const islands = new Map<number, number[]>();
+		boxes.forEach((_b, i) => islands.set(root(i), [...(islands.get(root(i)) ?? []), i]));
+		if (islands.size < 2) return [];
+		const bulk = (list: number[]) => list.reduce((sum, i) => sum + facts.cubes[i].volume + 0.01, 0);
+		const [main, ...rest] = [...islands.values()].sort((a, b) => bulk(b) - bulk(a));
+		return rest.map((list) => {
+			let nearest = { gap: Infinity, to: main[0] };
+			for (const i of list) for (let j = 0; j < boxes.length; j++) if (!list.includes(j)) {
+				const g = gap(i, j);
+				if (g < nearest.gap) nearest = { gap: g, to: j };
+			}
+			const label = names(list.map((i) => facts.cubes[i].cube.name), 3);
+			return find('geo.floating', 'tell', list.map((i) => facts.cubes[i].ref), `${label} ${list.length > 1 ? 'touch' : 'touches'} nothing. The nearest part is ${facts.cubes[nearest.to].cube.name}.`, {
+				measured: `gap ${num(nearest.gap)} px`, fix: `Close the gap to ${facts.cubes[nearest.to].cube.name} (1 px of overlap is best for moving parts), or set limits.floating in the brief if it is meant to hover.`,
+			});
+		});
+	},
+};
+
+const sameSize: Rule = {
+	id: 'geo.same_size', area: 'geometry', severity: 'tell', from: 'form',
+	about: 'no big, medium and small shapes',
+	check(facts) {
+		const boxes = solid(facts).filter((cube) => !cube.overlay);
+		if (boxes.length < 5) return [];
+		// Four equal legs are one decision, not four.
+		const sizes = new Map<string, CubeFacts[]>();
+		for (const cube of boxes) {
+			const key = [...cube.size].sort((a, b) => a - b).map((n) => num(n, 1)).join('x');
+			sizes.set(key, [...(sizes.get(key) ?? []), cube]);
+		}
+		const volumes = boxes.map((c) => c.volume).sort((a, b) => a - b);
+		const largest = volumes[volumes.length - 1], middle = volumes[Math.floor(volumes.length / 2)];
+		if (largest / middle >= 1.5) return [];
+		return [find('geo.same_size', 'tell', boxes.map((c) => c.ref), `All ${boxes.length} cubes are about the same size: the largest has only ${num(largest / middle, 1)} times the volume of the middle one.`, { measured: `${num(largest / middle, 1)}x`, limit: '1.5x', fix: 'Decide which shape leads. Make it clearly bigger, and the details clearly smaller.' })];
+	},
+};
+
+/** Mirror partner of a point across the model's middle plane. */
+function mirrorPlane(facts: Facts): number {
+	return facts.snapshot.project.format === 'java_block' ? 8 : 0;
+}
+export function mirrored(facts: Facts): { geometry: boolean; texture: boolean | undefined } {
+	const plane = mirrorPlane(facts);
+	const key = (cube: CubeFacts, flip: boolean) => cube.corners.map((c) => [flip ? 2 * plane - c[0] : c[0], c[1], c[2]].map((v) => num(v, 1).replace(/^-0$/, '0')).join()).sort().join('|');
+	const all = new Map(facts.cubes.map((cube) => [key(cube, false), cube]));
+	let known = 0, same = 0;
+	for (const cube of facts.cubes) {
+		const partner = all.get(key(cube, true));
+		if (!partner) return { geometry: false, texture: undefined };
+		for (const face of cube.faces) {
+			if (!face.grid || face.exposed < 0.05) continue;
+			const across = dot(face.normal, [1, 0, 0]);
+			const twin = partner.faces.filter((f) => f.grid).find((f) => Math.abs(dot(f.normal, [1, 0, 0]) + across) < 0.01 && Math.abs(f.normal[1] - face.normal[1]) < 0.01 && Math.abs(f.normal[2] - face.normal[2]) < 0.01);
+			if (!twin) continue;
+			for (const [s, t] of [[0.1, 0.1], [0.3, 0.2], [0.7, 0.3], [0.2, 0.6], [0.45, 0.45], [0.8, 0.8], [0.35, 0.9], [0.9, 0.55]]) {
+				const p = pointOn(face, s, t);
+				const [a, b] = [shownAt(face, p), shownAt(twin, [2 * plane - p[0], p[1], p[2]])];
+				known++;
+				if (a === b) same++;
+			}
+		}
+	}
+	return { geometry: true, texture: known ? same / known > 0.97 : undefined };
+}
+const symmetry: Rule = {
+	id: 'geo.perfect_symmetry', area: 'geometry', severity: 'note', from: 'final',
+	about: 'left and right identical in shape and texture, or a promised asymmetry that is missing',
+	check(facts) {
+		if (facts.kind === 'block' || facts.cubes.length < 3) return [];
+		const { geometry, texture } = mirrored(facts);
+		if (!geometry || !texture) return [];
+		const planned = facts.brief?.asymmetry;
+		return [find('geo.perfect_symmetry', planned ? 'tell' : 'note', [], planned ? `The brief promises an asymmetry ("${planned}"), but left and right are identical, texture included.` : 'Left and right are identical, texture included.', { fix: planned ? 'Build it now.' : 'Break it once, on purpose: a scar, a chipped horn, a patch of another shade on one side.' })];
+	},
+};
+
+const LIMB = /(^|_|\b)(arm|leg|limb|thigh|shin|forearm|foreleg|hindleg)/i;
+const HEAD = /^(head|skull)$/i;
+const plainName = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+export function humanoid(facts: Facts): { head: CubeFacts; height: number } | null {
+	if (facts.kind !== 'entity') return null;
+	const bonesNamed = (test: RegExp) => facts.snapshot.bones.filter((bone) => test.test(plainName(bone.name)));
+	const has = (test: RegExp) => bonesNamed(test).flatMap((bone) => facts.inBone.get(bone.ref) ?? []);
+	const head = has(HEAD).filter((c) => !c.plane).sort((a, b) => b.volume - a.volume)[0];
+	const legs = has(/leg/), arms = has(/arm/);
+	if (!head || legs.length < 2 || legs.length > 4 || arms.length < 2) return null;
+	const height = facts.max[1] - facts.min[1];
+	return head.min[1] > facts.min[1] + height / 2 ? { head, height } : null;
+}
+const thinLimb: Rule = {
+	id: 'geo.thin_limb', area: 'geometry', severity: 'tell', from: 'blockout',
+	about: 'spindly arms and legs',
+	check(facts) {
+		if (facts.kind !== 'entity') return [];
+		const height = facts.max[1] - facts.min[1];
+		const thin = facts.snapshot.bones.filter((bone) => LIMB.test(plainName(bone.name))).flatMap((bone) => facts.inBone.get(bone.ref) ?? []).filter((cube) => {
+			const [a, b, c] = [...cube.size].sort((x, y) => x - y);
+			return !cube.plane && height >= 20 && b < 2 && c >= 6 && a > 0;
+		});
+		return thin.length ? [find('geo.thin_limb', 'tell', thin.map((c) => c.ref), `Limbs thinner than any large vanilla mob has: ${names(thin.map((c) => `${c.cube.name} ${dims(c)}`))}.`, { limit: '2 px', fix: 'Make them 3 or 4 px thick. Chunky limbs are what reads as Minecraft.' })] : [];
+	},
+};
+const smallHead: Rule = {
+	id: 'geo.small_head', area: 'geometry', severity: 'tell', from: 'blockout',
+	about: 'realistic instead of Minecraft proportions on a two-legged figure',
+	check(facts) {
+		const figure = humanoid(facts);
+		if (!figure) return [];
+		const share = figure.head.size[1] / figure.height;
+		return share < 0.18 ? [find('geo.small_head', 'tell', [figure.head.ref], `The head is ${num(figure.head.size[1])} px high on a ${num(figure.height)} px figure.`, { measured: `1/${num(1 / share, 1)} of the height`, limit: '1/5, a zombie has 1/4', fix: 'Make the head bigger or the body shorter.' })] : [];
+	},
+};
+
+const ROOTS = /^(root|main|all|body|torso|bb_main|armature|model|base|bipedbody|bipedheadwear)/i;
+const pivots: Rule = {
+	id: 'rig.pivot', area: 'geometry', severity: 'tell', from: 'form',
+	about: 'pivots that are not on the joint',
+	check(facts) {
+		if (!facts.snapshot.project.boneRig || facts.kind !== 'entity') return [];
+		const transforms = boneTransforms(facts.snapshot);
+		const childrenOf = (ref: Ref) => facts.snapshot.bones.filter((bone) => bone.parent === ref);
+		const inside = (ref: Ref): CubeFacts[] => [...(facts.inBone.get(ref) ?? []), ...childrenOf(ref).flatMap((bone) => inside(bone.ref))];
+		const out: Finding[] = [];
+		for (const bone of facts.snapshot.bones) {
+			if (!bone.parent || ROOTS.test(bone.name)) continue;
+			// Same pivot as an ancestor: the part only comes along with it.
+			let follows = false;
+			for (let up = facts.bones.get(bone.parent); up && !follows; up = up.parent ? facts.bones.get(up.parent) : undefined) follows = up.pivot.every((v, i) => Math.abs(v - bone.pivot[i]) < 0.01) && up.pivot.some((v) => v !== 0);
+			if (follows) continue;
+			const own = inside(bone.ref);
+			if (!own.length) continue;
+			const pivot = apply(transforms.get(bone.ref)!, bone.pivot);
+			const away = Math.min(...own.map((cube) => distanceTo(cube, pivot)));
+			const box = [0, 1, 2].map((i) => [Math.min(...own.map((c) => c.min[i])), Math.max(...own.map((c) => c.max[i]))]);
+			const joint = jointOf(facts, bone, own);
+			const place = joint ? ` The parts meet around ${vec(joint)}.` : '';
+			if (away > 4) {
+				const origin = bone.pivot.every((v) => v === 0);
+				out.push(find('rig.pivot', 'tell', [bone.ref], `${bone.name} turns around ${vec(bone.pivot)}, ${num(away, 1)} px away from its own cubes${origin ? ' (the pivot was never set)' : ''}. It will swing in an arc instead of bending.${place}`, { measured: `${num(away, 1)} px away`, limit: '4 px', fix: `Put the pivot where ${bone.name} joins ${nameOf(facts, bone.parent)}.` }));
+				continue;
+			}
+			// A long part that turns around its middle: a propeller, not a limb.
+			const longest = box.map(([lo, hi]) => hi - lo).reduce((best, v, i, all) => (v > all[best] ? i : best), 0);
+			const [lo, hi] = box[longest];
+			const relative = (pivot[longest] - lo) / (hi - lo);
+			const limb = /(arm|leg|tail|wing|ear|jaw|horn|tentacle|fin|finger|tongue|neck)/i.test(bone.name);
+			if (limb && joint && hi - lo >= 5 && relative > 0.35 && relative < 0.65 && Math.abs((joint[longest] - lo) / (hi - lo) - 0.5) > 0.3) {
+				out.push(find('rig.pivot', 'tell', [bone.ref], `${bone.name} turns around its own middle (${vec(bone.pivot)}).${place}`, { fix: `Move the pivot to the end that joins ${nameOf(facts, bone.parent)}.` }));
+			}
+		}
+		return out;
+	},
+};
+const nameOf = (facts: Facts, ref: Ref | null) => (ref && facts.bones.get(ref)?.name) || 'the body';
+function distanceTo(cube: CubeFacts, p: Vec3): number {
+	const local = apply(cube.inverse, p), { from, to, inflate } = cube.cube;
+	return Math.hypot(...local.map((v, i) => Math.max(0, Math.min(from[i], to[i]) - inflate - v, v - Math.max(from[i], to[i]) - inflate)));
+}
+/** Middle of the zone where a bone's cubes touch those of its parent. */
+export function jointOf(facts: Facts, bone: Bone, own: CubeFacts[]): Vec3 | null {
+	for (let parent = bone.parent; parent; parent = facts.bones.get(parent)?.parent ?? null) {
+		const others = facts.inBone.get(parent);
+		if (!others?.length) continue;
+		let best: { volume: number; centre: Vec3 } | null = null;
+		for (const a of own) for (const b of others) {
+			const lo = a.min.map((v, i) => Math.max(v, b.min[i])), hi = a.max.map((v, i) => Math.min(v, b.max[i]));
+			if (lo.some((v, i) => v > hi[i] + 1.01)) continue;
+			const volume = lo.reduce((product, v, i) => product * (Math.max(0, hi[i] - v) + 0.1), 1);
+			if (!best || volume > best.volume) best = { volume, centre: lo.map((v, i) => Math.round((v + hi[i])) / 2) as Vec3 };
+		}
+		return best?.centre ?? null;
+	}
+	return null;
+}
+
+const DEFAULT_NAME = /^(cube|bone|group|element|box|cuboid|object|part|shape|mesh|new|untitled)([ _-]?(group|cube|bone))?([ _.-]?\d+)?$/i;
+const naming: Rule = {
+	id: 'rig.names', area: 'geometry', severity: 'tell', from: 'form',
+	about: 'names nobody can work with',
+	check(facts) {
+		const out: Finding[] = [];
+		const { bones, project } = facts.snapshot;
+		const nodes = [...(project.boneRig ? bones : []), ...facts.cubes.map((c) => c.cube)];
+		const lazy = nodes.filter((node) => DEFAULT_NAME.test(node.name.trim()) || !node.name.trim());
+		if (lazy.length) out.push(find('rig.names', 'tell', lazy.map((n) => n.ref), `${plural(lazy.length, 'part')} without a real name: ${names(lazy.map((n) => n.name || '(empty)'))}.`, { fix: 'Name each part after what it is: left_ear, lantern_hook.' }));
+		if (!project.boneRig || !project.animated) return out;
+		const byName = new Map<string, Bone[]>();
+		for (const bone of bones) byName.set(bone.name.toLowerCase(), [...(byName.get(bone.name.toLowerCase()) ?? []), bone]);
+		for (const same of byName.values()) if (same.length > 1) out.push(find('rig.names', 'error', same.map((b) => b.ref), `${same.length} bones are called ${same[0].name}. Animations and the game find bones by name, so only one of them would move.`, { fix: 'Give each bone its own name.' }));
+		const illegal = bones.filter((bone) => !/^[A-Za-z_][\w.-]*$/.test(bone.name) && !lazy.includes(bone));
+		if (illegal.length) out.push(find('rig.names', 'tell', illegal.map((b) => b.ref), `Bone names with spaces or special characters: ${names(illegal.map((b) => `"${b.name}"`))}.`, { fix: 'Use lower case letters, digits and underscores.' }));
+		return out;
+	},
+};
+
+export const geometryRules: Rule[] = [bounds, zfight, angles, budget, useless, subpixel, manyAngles, floating, sameSize, thinLimb, smallHead, pivots, naming, symmetry];
