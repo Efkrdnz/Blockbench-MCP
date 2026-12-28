@@ -269,3 +269,19 @@ test('200 cubes: packing and painting stay quick', async () => {
 	expect(Math.max(pack, all)).toBeLessThan(4000);
 	expect(one).toBeLessThan(1500);
 });
+
+test('trim switches off exactly the covered faces, pack drops paint nobody shows', async () => {
+	await rig.reset();
+	await rig.tool('bb_project', { action: 'new', name: 'chest', target: 'java_block.1_20_1', texture_size: [32, 32] });
+	await rig.tool('bb_build', { label: 'chest', cubes: [{ name: 'body', from: [2, 0, 2], size: [12, 8, 12] }, { name: 'lid', from: [2, 8, 2], size: [12, 3, 12] }, { name: 'lock', from: [7, 6, 1], size: [2, 4, 1] }] });
+	const answer = await rig.tool('bb_uv', { action: 'trim' });
+	expect(answer.text).toContain('Switched off 3 covered faces: body.up, lid.down, lock.south');
+	expect((await rig.tool('bb_uv', { action: 'trim' })).text).toContain('Every face that is on can be seen');
+	await rig.tool('bb_uv', { action: 'pack', size: [64, 64] });
+	await rig.tool('bb_texture', { action: 'create', name: 'chest', color: '#806040' });
+	const painted = () => rig.bb.eval(() => { const t = Texture.all[0]; const { data } = t.ctx.getImageData(0, 0, t.width, t.height); let n = 0; for (let i = 3; i < data.length; i += 4) if (data[i]) n++; return n; });
+	expect(await painted()).toBe(64 * 64);
+	await rig.tool('bb_uv', { action: 'pack' });
+	const area = 12 * 8 * 4 + 144 + 12 * 3 * 4 + 144 + (8 + 8 + 2 + 2 + 2 * 4 - 8 + 8);
+	expect(await painted()).toBeLessThan(area + 40);
+});

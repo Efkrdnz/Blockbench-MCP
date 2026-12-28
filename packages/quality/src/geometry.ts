@@ -110,7 +110,7 @@ const subpixel: Rule = {
 		const carried = facts.cubes.filter(({ cube }) => cube.rotation.some((a) => a !== 0));
 		for (const one of carried) for (const cube of between) if (!carried.includes(cube) && overlapDepth(boxOf(one), boxOf(cube)) > -0.05) carried.push(cube);
 		const odd = between.filter((cube) => !carried.includes(cube));
-		if (short.length) out.push(find('geo.subpixel', 'tell', short.map((c) => c.ref), `${plural(short.length, 'box UV cube')} a hair smaller than whole pixels: ${names(short.map((c) => c.cube.name))}. GeckoLib rounds the size down, so the texture loses a pixel and the export is refused.`, { fix: `bb_edit puts it right when the size is set again, e.g. {"ref":"${short[0].ref}","size":[${short[0].size.map((side) => num(side))}]}.` }));
+		if (short.length) out.push(find('geo.subpixel', 'note', short.map((c) => c.ref), `${plural(short.length, 'box UV cube')} a hair smaller than whole pixels: ${names(short.map((c) => c.cube.name))}. GeckoLib rounds the size down, so the texture loses a pixel in Blockbench. bb_export writes the whole number.`, { fix: `bb_edit puts it right when the size is set again, e.g. {"ref":"${short[0].ref}","size":[${short[0].size.map((side) => num(side))}]}.` }));
 		if (thin.length) out.push(find('geo.subpixel', 'tell', thin.map((c) => c.ref), `${plural(thin.length, 'cube')} thinner than one pixel: ${names(thin.map((c) => `${c.cube.name} ${dims(c)}`))}. They shimmer at a distance and their texture is squeezed.`, { limit: '1 px', fix: 'Make them 1 px thick, turn them into a flat plane (size 0 on one axis), or paint them.' }));
 		if (boxes.length) out.push(find('geo.subpixel', 'tell', boxes.map((c) => c.ref), `${plural(boxes.length, 'box UV cube')} with a fractional size: ${names(boxes.map((c) => `${c.cube.name} ${dims(c)}`))}. Box UV rounds the size down, so the pixels are stretched.`, { fix: 'Use whole sizes. To grow a cube slightly, use inflate.' }));
 		if (odd.length) out.push(find('geo.subpixel', facts.kind === 'entity' ? 'note' : 'tell', odd.map((c) => c.ref), `${plural(odd.length, 'cube')} at positions like ${vec(odd[0].cube.from)}: ${names(odd.map((c) => c.cube.name))}.`, { limit: 'whole pixels, .5 to centre an odd width', fix: 'Move the corners to whole pixels. A nudge of up to 0.1 px against flickering is fine.' }));
@@ -181,14 +181,16 @@ const outward = ({ matrix }: CubeFacts, side: FaceName): Vec3 => {
 	const i = AXIS[side], sign = side === 'west' || side === 'down' || side === 'north' ? -1 : 1, column: Vec3 = [matrix[i], matrix[4 + i], matrix[8 + i]];
 	return column.map((v) => (v * sign) / Math.hypot(...column)) as Vec3;
 };
+const reach = ({ patch, centre }: Clash, i: number) => Math.max(...patch.map((corner) => Math.abs(corner[i] - centre[i]))) + 0.1;
 /** Share of the patch where both faces are visible and show different colours. Undefined without pixels. */
 function flicker(clash: Clash, cubes: readonly CubeFacts[]): { open: number; differs?: number } {
 	const samples: Vec3[] = [];
 	for (const corner of clash.patch) for (const k of [0.15, 0.4, 0.65, 0.9]) samples.push(corner.map((v, i) => clash.centre[i] + (v - clash.centre[i]) * k) as Vec3);
+	const near = cubes.filter((cube) => cube !== clash.a.cube && cube !== clash.b.cube && cube.min.every((v, i) => v <= clash.centre[i] + reach(clash, i)) && cube.max.every((v, i) => v >= clash.centre[i] - reach(clash, i)));
 	let open = 0, differs = 0, known = 0;
 	for (const p of samples) {
 		const lifted = p.map((v, i) => v + clash.a.normal[i] * 0.03) as Vec3;
-		if (cubes.some((cube) => cube !== clash.a.cube && cube !== clash.b.cube && contains(cube, lifted) && hides(cube, clash.a))) continue;
+		if (near.some((cube) => contains(cube, lifted) && hides(cube, clash.a))) continue;
 		const [a, b] = [shownAt(clash.a, p), shownAt(clash.b, p)];
 		// One of them is see-through here: nothing to fight about.
 		if (a === null || b === null) continue;
@@ -211,6 +213,8 @@ const zfight: Rule = {
 	check(facts) {
 		const pairs = new Map<string, { clashes: Clash[]; area: number; sure: boolean }>();
 		for (const clash of sharedPlanes(facts.cubes)) {
+			// Neighbours in one plane only meet at an edge.
+			if (clash.area < 0.05) continue;
 			const { open, differs } = flicker(clash, facts.cubes);
 			if (open * clash.area < 0.05 || (differs !== undefined && differs < 0.1)) continue;
 			const key = `${clash.a.cube.ref} ${clash.b.cube.ref}`;

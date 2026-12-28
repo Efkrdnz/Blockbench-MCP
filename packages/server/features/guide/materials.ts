@@ -117,7 +117,7 @@ export const MATERIALS: Record<string, Material> = {
 		],
 		text: [
 			'Moss, snow, leaves and dirt lie on top: full on the upper face, a torn edge over the side with 2 or 3 fringes of different length, darker at the tips.',
-			'Paint it onto the part itself first. Use one flat extra cube, 1 px proud, only where it must show in the outline. Boxes stacked on boxes look like a cake.',
+			'Paint it onto the part itself first. Where it needs thickness, lay a shell over the part: the same cube with inflate 0.5, its lower edge torn by erased pixels. Boxes stacked on boxes look like a cake.',
 			'It grows where water stays: upper faces, the shaded side, the foot of a post. Not as a green corner on every model: leave it out unless the idea asks for it.',
 		].join('\n'),
 	},

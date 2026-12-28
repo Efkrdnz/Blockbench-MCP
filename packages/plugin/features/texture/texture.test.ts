@@ -62,6 +62,7 @@ describe('colors', () => {
 	test('shades, letters and legends', () => {
 		const colors = new Colors(PALETTE);
 		expect(toHex(colors.parse('bark.1'))).toBe('#201008');
+		expect(toHex(colors.parse('d'))).toBe('#204020');
 		expect(colors.parse('none')).toEqual(CLEAR);
 		expect(() => colors.parse('bark.4')).toThrow(/shades 1 to 3/);
 		expect(() => colors.parse('leaf.1')).toThrow(/no ramp "leaf"/);

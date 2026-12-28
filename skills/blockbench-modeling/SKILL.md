@@ -1,0 +1,22 @@
+---
+name: blockbench-modeling
+description: Build, texture and animate Minecraft models in the running Blockbench through the blockbench-mcp tools (bb_*). Use for blocks, held items, armour, creatures and their animations, and for changing models the user made.
+---
+
+# Modelling with blockbench-mcp
+
+The tools explain themselves. This is the order that worked in trials, and where they went wrong.
+
+1. `bb_status`, then `bb_target` in the mod's folder, `bb_project` with that target. A model that exists: `bb_context` first.
+2. `bb_guide` with `design` and the kind of thing. Write `bb_brief`: one idea, two or three areas of different lightness.
+3. Blockout with few cubes in one `bb_build`. Curves with `chain`, blades and fangs with its `blade` form. Look at the silhouette. If it is mediocre, build another one: `replace` is cheap, polishing a weak design is not.
+4. `bb_uv` trim (blocks and items), then pack. `bb_palette`, then `bb_guide` for each material, then `bb_paint` in one or two big calls.
+5. Creatures: `bb_animate` pose by pose, `bb_filmstrip` to check, its `gif` for the user.
+6. Look at real size (`bb_look` show game, `bb_display` for items). Take away what nobody would miss. `bb_review`, `bb_export`.
+
+- The user works in the same window. What an answer reports as THE USER EDITED stays, and later steps build on it.
+- A finding is a question, not an order. If following it makes the picture worse, keep the picture and say why with `bb_waive`.
+- A clean `bb_review` says nothing about taste. Judge the picture as a strict art director would.
+- Show the user a picture and ask before large changes to something they made.
+
+If the `minecraft-mod-anti-ai` skills are installed, they cover the rest of the mod (code, names, texts, sounds); this one covers what happens in Blockbench.

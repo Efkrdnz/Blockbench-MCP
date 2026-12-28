@@ -1,5 +1,5 @@
 import { allItems, parseRef, resolveRef, stageIndex, ToolError, type Finding, type Ref, type Snapshot, type StageId } from '@bbmcp/contract';
-import { review, shapeOf } from '@bbmcp/quality';
+import { review, sameShape, shapeOf, type Shape } from '@bbmcp/quality';
 import type { Look, ToolContext } from '../../core/api.ts';
 import { renderFinding } from '../../core/render.ts';
 
@@ -7,7 +7,7 @@ import { renderFinding } from '../../core/render.ts';
 export interface Memory {
 	epoch: string;
 	/** Outline-relevant shape by revision, oldest first. An entry holds until the next one. */
-	shapes: { rev: number; shape: string }[];
+	shapes: { rev: number; shape: Shape }[];
 	/** Open findings by area, as of the last check. Missing: never checked. */
 	known: Map<string, Map<string, Finding>>;
 	hinted: boolean;
@@ -23,18 +23,18 @@ export function memoryOf(ctx: ToolContext, uuid: string, epoch: string): Memory 
 	return memory;
 }
 /** Called before every tool, so that the shape behind each revision the AI may have looked at is known. */
-export function noteShape(memory: Memory, rev: number, shape: string): void {
+export function noteShape(memory: Memory, rev: number, shape: Shape): void {
 	const last = memory.shapes[memory.shapes.length - 1];
-	if (last?.shape === shape) return;
+	if (last && sameShape(last.shape, shape)) return;
 	memory.shapes.push({ rev, shape });
 	if (memory.shapes.length > 200) memory.shapes.shift();
 }
 const shapeAt = (memory: Memory, rev: number) => memory.shapes.filter((entry) => entry.rev <= rev).pop()?.shape;
 
 /** Has this AI seen the black outline of the model as it is now, from two sides, whole and at rest? */
-export function sawOutline(looks: readonly Look[], uuid: string, memory: Memory, shape: string): boolean {
+export function sawOutline(looks: readonly Look[], uuid: string, memory: Memory, shape: Shape): boolean {
 	const sides = new Set(looks
-		.filter((look) => look.project === uuid && look.epoch === memory.epoch && look.kind === 'silhouette' && shapeAt(memory, look.rev) === shape)
+		.filter((look) => look.project === uuid && look.epoch === memory.epoch && look.kind === 'silhouette' && sameShape(shapeAt(memory, look.rev) ?? [], shape))
 		.flatMap((look) => look.views.filter((view) => !/partial/.test(view))));
 	return sides.size >= 2;
 }

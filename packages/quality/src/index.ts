@@ -3,6 +3,7 @@ import { animationRules } from './animation.ts';
 import { gatherFacts, type Facts } from './facts.ts';
 import { geometryRules } from './geometry.ts';
 import { textureRules, uvRules } from './texture.ts';
+import { cellsOf } from './space.ts';
 import type { Area, Report, ReviewOptions, Rule } from './types.ts';
 
 export type { Area, Report, ReviewOptions, Rule } from './types.ts';
@@ -63,10 +64,20 @@ function sameRef(a: Ref, b: Ref): boolean {
 export function keyOf(finding: Finding): string {
 	return `${finding.rule} ${finding.refs.map((ref) => parseRef(ref).id ?? ref).sort().join(' ')}`;
 }
-/** Everything the outline depends on. Two snapshots with the same text look the same in a silhouette. */
-export function shapeOf(snapshot: Snapshot): string {
-	const bones = snapshot.bones.map((b) => [b.uuid, b.parent, b.pivot, b.rotation, b.visible]);
-	const cubes = snapshot.cubes.map((c) => [c.uuid, c.parent, c.from, c.to, c.origin, c.rotation, c.inflate, c.visible]);
-	return JSON.stringify([bones, cubes]);
+/** The outline from the front, the side and above, as filled cells of one pixel. */
+export type Shape = ReadonlySet<string>[];
+export function shapeOf(snapshot: Snapshot): Shape {
+	const facts = gatherFacts({ ...snapshot, textures: [], pixels: undefined, animations: [] }, { stage: 'blockout' });
+	return facts.cubes.length ? cellsOf(facts.cubes) : [];
+}
+/** Would a person call these two outlines the same? A cube that grew inside the body, or a pixel at the rim, changes nothing. */
+export function sameShape(a: Shape, b: Shape): boolean {
+	if (a === b) return true;
+	return a.length === b.length && a.every((cells, i) => {
+		const other = b[i], most = Math.max(cells.size, other.size);
+		let common = 0;
+		for (const cell of cells) if (other.has(cell)) common++;
+		return cells.size + other.size - 2 * common <= Math.max(2, most * 0.04);
+	});
 }
 export { clipKind, strikingChain, stutterOf } from './motion.ts';

@@ -155,7 +155,8 @@ const noise: Rule = {
 	id: 'tex.noise', area: 'texture', severity: 'tell', from: 'texture',
 	about: 'pixels that look rolled with dice',
 	check(facts) {
-		const faces = distinctFaces(facts.painted);
+		// On a strip a few pixels wide every seam or cord is a large jump. Only faces with room can be noisy.
+		const faces = roomy(facts);
 		const { order, contrast, cells: count } = coherence(faces);
 		if (count < 100 || contrast < 0.012) return [];
 		// How far from zero pure chance gets with this many pixels.
@@ -200,7 +201,7 @@ const flat: Rule = {
 	id: 'tex.flat', area: 'texture', severity: 'tell', from: 'final',
 	about: 'faces left in one colour',
 	check(facts) {
-		const faces = facts.painted.filter((face) => face.area >= 16 && face.exposed > 0.3);
+		const faces = facts.painted.filter((face) => face.area >= 16 && face.exposed > 0.5);
 		const plain = faces.filter(oneColour).sort((a, b) => b.area - a.area);
 		const share = areaOf(plain) / (areaOf(faces) || 1);
 		return share > 0.35 ? [find('tex.flat', 'tell', cubesOf(plain), `${plural(plain.length, 'large face')} still in one flat colour: ${names(plain.map(label))}.`, { measured: `${num(share * 100, 0)}% of the large faces`, limit: '35%', fix: 'Shade the faces people see most. Calm is good, empty is not: one shadow edge and one or two marks are enough.' })] : [];

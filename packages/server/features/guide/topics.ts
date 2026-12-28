@@ -13,13 +13,13 @@ export const TOPICS: Record<string, string> = {
 		'Read the front at 16 blocks: two or three large areas of clearly different lightness, such as dark frame, light panel, dark opening.',
 		'Give openings real depth of 1 to 3 px and keep their inside dark. Rails and lids stand 1 px proud, so that they throw an edge.',
 		'Do not hang thin things on the front to make it interesting. One emblem, one opening or one tool is enough.',
-		'Hidden faces off, faces on the block border get cullface. Pick a particle texture for bb_export.',
+		'Switch covered faces off with bb_uv trim before you pack. bb_export adds cullface, and takes a particle texture and facing for a block with a front.',
 	].join('\n'),
 	item: [
 		'The icon decides: at 16 to 32 px in the inventory one simple outline must say what it is. Draw the outline first, as a silhouette with at most one break.',
 		'Exaggerate: head or blade 2 to 4 px thick, grip 2 px, guard clearly wider than the grip. Real proportions look like a needle in the hand.',
 		'Three zones with different lightness: grip, joint, business end. Detail sits at the joint, the blade stays calm.',
-		'For anything curved use chain in bb_build: 3 or 4 segments that get thinner, bends of 22.5 degrees, the outer edge continuous. The last segment is at least 2 px long and not thinner than half the one before.',
+		'Anything curved comes from chain in bb_build. Blades, fangs, claws and big horns: its blade form, both outlines run on without steps. Tails, tusks and branches: 3 or 4 segments that get thinner. The tip is at least 2 px long.',
 		'The fist covers 3 to 4 px of the grip: nothing important there. Check bb_display in first person early, before painting.',
 	].join('\n'),
 	creature: [

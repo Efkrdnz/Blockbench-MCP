@@ -63,7 +63,15 @@ export const brief = defineTool({
 
 		const next: Brief = { ...meta.brief, ...given, idea: given.idea ?? meta.brief?.idea ?? '' };
 		if (given.limits) next.limits = { ...meta.brief?.limits, ...given.limits };
-		if (stage && isPainting(stage) && !isPainting(meta.stage)) await requireOutline(ctx, 'to paint');
+		if (stage && isPainting(stage) && !isPainting(meta.stage)) {
+			try {
+				await requireOutline(ctx, 'to paint');
+			} catch (error) {
+				// What was decided is not lost because the stage has to wait.
+				if (Object.keys(given).length) await ctx.call('core.meta', { label: 'Brief', patch: { brief: next } });
+				throw error;
+			}
+		}
 		// Look back while the old stage still counts.
 		const open = stage && stageIndex(stage) > stageIndex(meta.stage) && meta.stage ? review(await ctx.snapshot({ pixels: true }), { brief: next }).findings.filter((f) => f.severity !== 'note') : [];
 

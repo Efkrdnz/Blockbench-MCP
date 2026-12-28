@@ -51,6 +51,14 @@ const bad = (index: number, op: PaintOp, message: string, next?: string) => new 
 export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 	ops.forEach((op, index) => {
 		const fail = (message: string, next?: string) => bad(index, op, message, next);
+		const colorOf = (token: string): Rgba => {
+			try {
+				return colors.parse(token);
+			} catch (error) {
+				if (error instanceof ToolError) throw fail(error.message, error.next);
+				throw error;
+			}
+		};
 		const need = <T>(value: T | undefined, name: string): T => {
 			if (value === undefined) throw fail(`it needs "${name}".`);
 			return value;
@@ -93,7 +101,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 
 			switch (op.op) {
 				case 'fill': {
-					const color = colors.parse(need(op.color, 'color'));
+					const color = colorOf(need(op.color, 'color'));
 					inRect((x, y) => write(surface.at(x, y), color));
 					break;
 				}
@@ -128,7 +136,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					break;
 				}
 				case 'line': {
-					const color = colors.parse(need(op.color, 'color'));
+					const color = colorOf(need(op.color, 'color'));
 					const points = need(op.points, 'points');
 					if (points.length < 2) throw fail('a line needs at least two points.');
 					for (const point of points) if (!inside(...point)) throw fail(`${point} is outside, ${size}.`);
@@ -136,7 +144,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					break;
 				}
 				case 'dots': {
-					const color = colors.parse(need(op.color, 'color'));
+					const color = colorOf(need(op.color, 'color'));
 					for (const point of need(op.points, 'points')) {
 						if (!inside(...point)) throw fail(`${point} is outside, ${size}.`);
 						write(surface.at(...point), color);
@@ -171,7 +179,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					break;
 				}
 				case 'swap': {
-					const from = colors.parse(need(op.from, 'from')), to = colors.parse(need(op.color, 'color'));
+					const from = colorOf(need(op.from, 'from')), to = colorOf(need(op.color, 'color'));
 					let hits = 0;
 					inRect((x, y) => {
 						const at = surface.at(x, y);

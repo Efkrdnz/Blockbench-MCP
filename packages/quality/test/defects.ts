@@ -55,7 +55,7 @@ export const DEFECTS: Defect[] = [
 	{ rule: 'geo.silhouette_useless', what: 'a wart that no outline shows', on: ['wart'], severity: 'note', make: toadWith((s) => void s.parts.push({ name: 'wart', bone: 'head', from: [4, 8, -8], size: [1, 1, 1] })) },
 	{ rule: 'geo.subpixel', what: 'a half pixel plate', on: ['plate'], severity: 'tell', make: toadWith((s) => void s.parts.push({ name: 'plate', bone: 'body', from: [-3, 10, -2], size: [6, 0.5, 6] })) },
 	{ rule: 'geo.subpixel', what: 'a box UV cube 7.4 long', on: ['skull'], severity: 'tell', make: toadWith((s) => void (part(s, 'skull').size = [8, 5, 7.4])) },
-	{ rule: 'geo.subpixel', what: 'one pixel that is a hair less', on: ['tail'], severity: 'tell', make: after(toadWith(() => {}), (s) => { const { from, to } = cubeIn(s, 'tail'); from[1] = 15.5175; to[1] = 16.5175; }) },
+	{ rule: 'geo.subpixel', what: 'one pixel that is a hair less', on: ['tail'], severity: 'note', make: after(toadWith(() => {}), (s) => { const { from, to } = cubeIn(s, 'tail'); from[1] = 15.5175; to[1] = 16.5175; }) },
 	{ rule: 'geo.subpixel', what: 'a crooked position', on: ['handle'], severity: 'tell', make: lampWith((s) => void (part(s, 'handle').from = [6.3, 13, 7])) },
 	{ rule: 'geo.odd_angle', what: '17.3 degrees on a block', on: ['handle'], severity: 'error', make: lampWith((s) => void (part(s, 'handle').rotation = [0, 0, 17.3])) },
 	{ rule: 'geo.odd_angle', what: 'two axes on a block', on: ['handle'], severity: 'error', make: lampWith((s) => void (part(s, 'handle').rotation = [22.5, 0, 22.5])) },

@@ -1,5 +1,6 @@
 import { ToolError, type Palette } from '@bbmcp/contract';
 import { vec2, vec4 } from '@bbmcp/contract/schemas';
+import { gatherFacts } from '@bbmcp/quality';
 import { basename } from 'node:path';
 import { defineFeature, defineTool, z } from '../../core/api.ts';
 import type { GridText, PaintReport, UvReport } from '../../../plugin/features/texture/index.ts';
@@ -34,12 +35,12 @@ const uv = defineTool({
 		'Decides which texture pixels each face shows. Do it when the shape is settled and before painting. Paint that exists moves along with pack.',
 		'pack: gives every cube its own place at one texture pixel per model pixel, in the smallest texture that fits. share "mirrored" lets left/right twins use one drawing (vanilla does this for arms and legs; it saves space but then both sides look the same).',
 		'project: block models only. Each face takes the part of a 16x16 picture that lies behind it, like vanilla stairs or slabs, so an ordinary block texture fits.',
-		'set: exact values for single cubes or faces. view: the current layout and its faults.',
+		'trim: block and item models only. Switches off every face that other cubes cover completely; do it before pack. set: exact values for single cubes or faces. view: the current layout and its faults.',
 	].join('\n'),
 	scope: 'project',
 	effect: 'write',
 	input: {
-		action: z.enum(['view', 'pack', 'project', 'set']),
+		action: z.enum(['view', 'pack', 'project', 'set', 'trim']),
 		parts: z.array(z.string()).optional().describe('pack, project: only these cubes, the rest stays put. Default: all cubes that are not locked'),
 		size: vec2.optional().describe('pack: force a texture size such as [64, 32]'),
 		share: z.enum(['none', 'mirrored', 'current']).default('none').describe('pack: mirrored = left/right twins share, current = keep what is shared now'),
@@ -61,6 +62,13 @@ const uv = defineTool({
 	},
 	async run({ action, parts, size, share, groups, move_paint, items, texture }, ctx) {
 		if (action === 'view') return { text: describeUv((await ctx.call<UvReport>('texture.uvs', { texture })).value, true) };
+		if (action === 'trim') {
+			const snapshot = await ctx.snapshot({ pixels: true });
+			const hidden = gatherFacts(snapshot, { stage: 'uv' }).cubes.flatMap((cube) => (cube.cube.boxUv ? [] : cube.faces.filter((face) => face.data.enabled && face.exposed === 0).map((face) => `${cube.ref}.${face.face}`)));
+			if (!hidden.length) return { text: snapshot.cubes.some((cube) => !cube.boxUv) ? 'Every face that is on can be seen.' : 'Box UV cubes always have all six faces. Leave hidden ones unpainted.' };
+			await ctx.call('texture.uv', { action: 'set', items: hidden.map((part) => ({ part, enabled: false })) });
+			return { text: `Switched off ${hidden.length} covered faces: ${list(hidden.map((part) => part.replace(/~[0-9a-f]+/, '')), 40)}. If a covering part moves away, switch them on again with set.`, next: 'Run pack to free their place on the texture.' };
+		}
 		if (size && size.some((v) => !Number.isInteger(v) || v < 8 || v > 1024)) throw new ToolError('BAD_INPUT', 'size needs whole numbers between 8 and 1024.');
 		const { value } = await ctx.call<UvReport>('texture.uv', {
 			action, parts, size, share, groups, movePaint: move_paint, texture,
@@ -174,7 +182,7 @@ const paint = defineTool({
 			.array(z.object({
 				op: z.enum(['planes', 'fill', 'grid', 'stamp', 'line', 'dots', 'shade', 'swap', 'copy']).describe('planes: ramp, level. fill: color, rect. grid: rows, at. stamp: rows, points. line: points, color. dots: points, color. shade: by, and rect, points or rows. swap: from, color. copy: from (a face), flip'),
 				on: z.union([z.string(), z.array(z.string()).min(1)]).describe('cube.north / east / south / west / up / down, cube.sides, cube.around (east, north, west, south as one strip), cube.all, or "texture". * matches several cubes: leg*.all'),
-				color: z.string().optional().describe('bark.2 (1 is the darkest), #rrggbb, or none to erase'),
+				color: z.string().optional().describe('bark.2 (1 is the darkest) or its palette letter, #rrggbb, or none to erase'),
 				ramp: z.string().optional().describe('planes: ramp name'),
 				level: z.number().int().min(1).optional().describe('planes: shade of the sides, default the middle one'),
 				rows: z.array(z.string().min(1)).min(1).optional().describe('One string per pixel row, one character per pixel. Palette letters or your legend; . keeps the pixel, _ erases it. For shade every character except . is part of the mask'),

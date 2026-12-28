@@ -74,6 +74,18 @@ export function outlines(cubes: CubeFacts[], min: Vec3, max: Vec3): Outline[] {
 		return { view: name, total, alone };
 	});
 }
+/** Filled cells of one model pixel, seen from the front, the side and above. */
+export function cellsOf(cubes: CubeFacts[]): Set<string>[] {
+	return VIEWS.slice(0, 3).map(({ right, up }) => {
+		const shapes = cubes.map((cube) => hull(cube.corners.map((c): Vec2 => [dot(c, right), -dot(c, up)])));
+		const all = shapes.flat();
+		const x0 = Math.floor(Math.min(...all.map((p) => p[0]))), y0 = Math.floor(Math.min(...all.map((p) => p[1])));
+		const w = Math.ceil(Math.max(...all.map((p) => p[0]))) - x0 + 1, h = Math.ceil(Math.max(...all.map((p) => p[1]))) - y0 + 1;
+		const out = new Set<string>();
+		for (const shape of shapes) fill(shape, x0, y0, w, h, (i) => out.add(`${(i % w) + x0},${Math.floor(i / w) + y0}`));
+		return out;
+	});
+}
 function hull(points: Vec2[]): Vec2[] {
 	const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 	const turn = (o: Vec2, a: Vec2, b: Vec2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);

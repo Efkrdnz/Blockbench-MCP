@@ -1,4 +1,4 @@
-import { emptyDiff, headOf, type Diff, type Snapshot } from '@bbmcp/contract';
+import { emptyDiff, headOf, type Diff, type Snapshot, type Vec3 } from '@bbmcp/contract';
 import { fixture } from '@bbmcp/contract/fixtures';
 import { expect, test } from 'vitest';
 import { build, byHand, paint, toad, toadSpec } from '../../../../quality/test/samples.ts';
@@ -98,12 +98,18 @@ test('painting waits for the silhouette of the current shape', async () => {
 	await look();
 	expect((await run('bb_brief', { stage: 'texture' })).ok).toBe(true);
 	expect(bridge.snapshot.meta.stage).toBe('texture');
-	// Back is free, and changing the shape makes the look worthless.
+	// Back is free, a detail that does not show in the outline changes nothing, and changing the shape makes the look worthless.
+	expect((await run('bb_brief', { stage: 'form' })).ok).toBe(true);
+	const same = toadSpec();
+	same.parts[0].size = same.parts[0].size.map((v, i) => (i === 1 ? v - 0.1 : v)) as Vec3;
+	await edit(build(same));
+	expect((await run('bb_brief', { stage: 'colour_block' })).ok).toBe(true);
 	expect((await run('bb_brief', { stage: 'form' })).ok).toBe(true);
 	const other = toadSpec();
 	other.parts[0].size = [12, 7, 12];
 	await edit(build(other));
-	expect((await run('bb_brief', { stage: 'colour_block' })).error!.code).toBe('GATE');
+	expect((await run('bb_brief', { stage: 'colour_block', idea: 'A toad under a lantern' })).error!.code).toBe('GATE');
+	expect(bridge.snapshot.meta.brief!.idea).toBe('A toad under a lantern');
 	await look();
 	expect((await run('bb_brief', { stage: 'colour_block' })).ok).toBe(true);
 });

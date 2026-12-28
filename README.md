@@ -13,6 +13,7 @@ Blockbench plugin, Claude Code and Codex. Anywhere else: `node dist/blockbench-m
 
 Targets: GeckoLib 4 (Forge 1.20.1, NeoForge and Fabric 1.21.1), vanilla-style entities, Java block and item models.
 
+- [A skill for Claude Code and Codex](skills/blockbench-modeling/SKILL.md): copy the folder to `~/.claude/skills` or `~/.codex/skills`
 - [How it is built and tested](docs/DEVELOPING.md)
 - [The contract between server, plugin and features](docs/CONTRACT.md)
 

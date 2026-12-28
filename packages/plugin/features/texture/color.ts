@@ -67,8 +67,10 @@ export class Colors {
 		if (token === 'none') return CLEAR;
 		const hex = parseHex(token);
 		if (hex) return this.#allow(hex, token);
+		const letter = [...token].length === 1 && this.shades.find((shade) => shade.letter === token);
+		if (letter) return letter.color;
 		const match = /^(.+)\.(\d+)$/.exec(token);
-		if (!match) throw new ToolError('BAD_INPUT', `"${token}" is not a colour.`, 'Use a palette shade such as bark.2 (1 is the darkest), #rrggbb, or none.');
+		if (!match) throw new ToolError('BAD_INPUT', `"${token}" is not a colour.`, 'Use a palette shade such as bark.2 (1 is the darkest), its letter, #rrggbb, or none.');
 		const shades = this.ramp(match[1]);
 		const shade = shades[Number(match[2]) - 1];
 		if (!shade) throw new ToolError('BAD_INPUT', `Ramp ${shades[0].ramp} has shades 1 to ${shades.length}, not ${match[2]}.`);
