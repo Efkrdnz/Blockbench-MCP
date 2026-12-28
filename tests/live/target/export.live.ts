@@ -169,6 +169,40 @@ describe.each([['block', '1.20.1'], ['item', '1.21.1']] as const)('%s model for 
 	});
 });
 
+test('a block that turns: cullface in the file, four directions, code, and the project stays untouched', async () => {
+	mod('1.20.1');
+	await rig.open('block');
+	const before = await snapshot();
+	const answer = await rig.tool('bb_export', { name: 'lamp', facing: true });
+	const assets = 'src/main/resources/assets/frogs';
+	const { elements } = JSON.parse(text(`${assets}/models/block/lamp.json`));
+	for (const { from, to, rotation, faces } of elements) {
+		if (!rotation && faces.down) expect(faces.down.cullface).toBe(from[1] === 0 && Math.min(...from) >= 0 && Math.max(...to) <= 16 ? 'down' : undefined);
+	}
+	expect(answer.text).toMatch(/cullface set on \d+ faces/);
+	expect(JSON.parse(text(`${assets}/blockstates/lamp.json`)).variants['facing=west']).toEqual({ model: 'frogs:block/lamp', y: 270 });
+	expect(answer.text).toMatch(/noOcclusion[^]*HORIZONTAL_FACING[^]*Block\.box/);
+	expect((await snapshot()).cubes).toEqual(before.cubes);
+});
+
+test('a size that is whole but for rounding noise is exported whole, one inside out is explained and the fix works', async () => {
+	mod('1.20.1');
+	await rig.open('creature');
+	const size = (wide: number) => rig.user('Resize', (wide: number) => {
+		const cube = Cube.all.find((c) => c.box_uv && c.size()[0] >= 2)!;
+		cube.to[0] = cube.from[0] + wide;
+		Canvas.updateView({ elements: [cube], element_aspects: { geometry: true, uv: true } });
+	}, wide);
+	await size(3 - 1e-9);
+	expect(await rig.bb.eval(() => Cube.all.some((c) => c.size()[0] % 1 > 0.999))).toBe(true);
+	expect((await rig.tool('bb_export', { check_only: true })).text).toContain('equal to the model');
+	await size(-3);
+	const { error } = (await rig.attempt('bb_export', { check_only: true })).envelope;
+	const change = JSON.parse(/bb_edit change (\[.*?\}\])/.exec(error!.message)![1]);
+	await rig.tool('bb_edit', { label: 'Turn it right way round', exact: true, change });
+	expect((await rig.tool('bb_export', { check_only: true })).text).toContain('equal to the model');
+});
+
 test('several textures, a film strip and turned faces in a block model', async () => {
 	mod('1.20.1');
 	await rig.open('block');

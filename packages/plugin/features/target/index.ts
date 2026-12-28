@@ -103,4 +103,4 @@ export default defineFeature({
 	},
 });
 
-const LABELS: Record<DisplayView, string> = { gui: 'inventory slot', firstperson: 'first person, right hand', thirdperson: 'third person, seen from the player\'s right', ground: 'dropped: it hovers and spins like this, the block edge is 16 pixels' };
+const LABELS: Record<DisplayView, string> = { gui: 'inventory slot, large; beside it as the game shows it at GUI scale 4, 2 and 1 (item 64, 32, 16 px), below that scale 1 with its pixels enlarged', firstperson: 'first person, right hand', thirdperson: 'third person, seen from the player\'s right', ground: 'dropped: it hovers and spins like this, the block edge is 16 pixels' };

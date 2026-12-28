@@ -115,6 +115,56 @@ describe('bb_export into a mod', () => {
 		expect(answer.text).toContain('equal to the model');
 	});
 
+	test('faces on the border get their cullface, one set by hand stays, an item gets none', async () => {
+		forge();
+		const { run, compiled, model } = block();
+		const [foot] = compiled.model.elements as any[];
+		// Down lies on the border, up inside the block.
+		expect([foot.from[1], foot.to[1] < 16]).toEqual([0, true]);
+		foot.faces.north.cullface = 'up';
+		const faces = () => JSON.parse(read(`${ASSETS}/models/block/magma_lantern.json`)).elements[0].faces;
+		const answer = await run('bb_export');
+		expect(faces().down.cullface).toBe('down');
+		expect(faces().up.cullface).toBeUndefined();
+		expect(faces().north.cullface).toBe('up');
+		const count = JSON.parse(read(`${ASSETS}/models/block/magma_lantern.json`)).elements.flatMap((e: any) => Object.values(e.faces)).filter((f: any) => f.cullface).length - 1;
+		expect(answer.text).toContain(`cullface set on ${count} faces`);
+		expect(foot.faces.down.cullface).toBeUndefined();
+		delete foot.faces.north.cullface;
+		// Half of it hangs over the edge: the neighbour covers only the rest.
+		model.cubes[0].from[0] = foot.from[0] = -3;
+		await run('bb_export');
+		expect(faces().down.cullface).toBeUndefined();
+		await run('bb_export', { kind: 'item' });
+		expect(read(`${ASSETS}/models/item/magma_lantern.json`)).not.toContain('cullface');
+	});
+
+	test('facing: four directions, our own blockstate is renewed, a foreign one stays and the answer has the variants', async () => {
+		forge();
+		const { run } = block();
+		const state = () => JSON.parse(read(`${ASSETS}/blockstates/magma_lantern.json`)).variants;
+		const first = await run('bb_export', { companions: true });
+		expect(first.text).toMatch(/looks clearly different from the front.*facing: true/);
+		expect(first.text).toMatch(/noOcclusion[^]*VoxelShape SHAPE[^]*getShape\(/);
+		expect(first.text).not.toContain('FACING');
+		const second = await run('bb_export', { facing: true });
+		expect(state()).toEqual({ 'facing=north': { model: 'frogs:block/magma_lantern' }, 'facing=east': { model: 'frogs:block/magma_lantern', y: 90 }, 'facing=south': { model: 'frogs:block/magma_lantern', y: 180 }, 'facing=west': { model: 'frogs:block/magma_lantern', y: 270 } });
+		expect(second.text).toContain('FACING, context.getHorizontalDirection().getOpposite()');
+		expect(second.text).not.toContain('looks clearly different');
+		// Remembered, and the code is not said twice.
+		const third = await run('bb_export');
+		expect(third.text).toContain('In the mod: the same lines as before.');
+		expect(third.text).not.toContain('getOpposite');
+		await run('bb_export', { facing: false });
+		expect(Object.keys(state())).toEqual(['']);
+		await run('bb_export', { facing: true });
+		put(`${ASSETS}/blockstates/magma_lantern.json`, '{"variants":{"mine":{}}}');
+		expect((await run('bb_export', { companions: true })).text).toMatch(/not ours.*"facing=west":\{"model":"frogs:block\/magma_lantern","y":270\}/);
+		expect(state()).toEqual({ mine: {} });
+		expect((await run('bb_export', { facing: false })).text).not.toMatch(/looks clearly different|FACING/);
+		expect((await run('bb_export', { facing: true, kind: 'item' })).error!.message).toContain('for blocks');
+	});
+
 	test('files that were changed by hand are safe, untouched ones are renewed, starters are never replaced', async () => {
 		forge();
 		const { run, compiled, model } = block();

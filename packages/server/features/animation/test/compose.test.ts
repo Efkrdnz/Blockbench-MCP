@@ -1,7 +1,7 @@
 import { apply, TARGETS, type Ref, type Snapshot, type Vec3 } from '@bbmcp/contract';
 import { describe, expect, test } from 'vitest';
 import { BRUTE, FOX } from '../../../../../tests/live/animation/rigs.ts';
-import { compose, type Composed, type PoseInput } from '../compose.ts';
+import { compose, cycleOf, type Composed, type PoseInput } from '../compose.ts';
 import { legOf } from '../feet.ts';
 import { curveOf, playbackOf } from '../keys.ts';
 import { length, Rig } from '../space.ts';
@@ -201,6 +201,39 @@ describe('feet', () => {
 		const model = brute();
 		const shin = (knee: 'forward' | 'back') => Math.sign(keysOf(make(model, { length: 24, loop: 'loop', walk: { knee } }), refOf(model, 'left_shin')).map((k) => k.v[0] as number).sort((a, b) => Math.abs(b) - Math.abs(a))[0]);
 		expect([shin('forward'), shin('back')]).toEqual([-1, 1]);
+	});
+	test('four legs: front knees point forward and hocks back, unless somebody says otherwise', () => {
+		const horse = built({
+			bones: [{ name: 'body', pivot: [0, 14, 0] }, ...(['left', 'right'] as const).flatMap((side) => (['front', 'hind'] as const).flatMap((row) => {
+				const [x, z] = [side === 'left' ? -3 : 3, row === 'front' ? -8 : 8];
+				return [{ name: `${side}_${row}_leg`, parent: 'body', pivot: [x, 12, z] as Vec3 }, { name: `${side}_${row}_shin`, parent: `${side}_${row}_leg`, pivot: [x, 6, z] as Vec3 }];
+			}))],
+			cubes: [{ name: 'trunk', bone: 'body', from: [-4, 11, -10], size: [8, 8, 20] }, ...(['left', 'right'] as const).flatMap((side) => (['front', 'hind'] as const).flatMap((row) => {
+				const [x, z] = [side === 'left' ? -3 : 3, row === 'front' ? -8 : 8];
+				return [{ name: 'thigh', bone: `${side}_${row}_leg`, from: [x - 1, 6, z - 1] as Vec3, size: [2, 6, 2] as Vec3 }, { name: 'shank', bone: `${side}_${row}_shin`, from: [x - 1, 0, z - 1] as Vec3, size: [2, 6, 2] as Vec3 }];
+			}))],
+		});
+		const bends = (input: Parameters<typeof make>[1]) => ['left_front', 'right_front', 'left_hind', 'right_hind'].map((leg) => Math.sign(keysOf(make(horse, { length: 24, loop: 'loop', ...input }), refOf(horse, `${leg}_shin`)).map((k) => k.v[0] as number).sort((a, b) => Math.abs(b) - Math.abs(a))[0]));
+		expect(bends({ walk: {} })).toEqual([-1, -1, 1, 1]);
+		expect(bends({ walk: { knee: 'forward' } })).toEqual([-1, -1, -1, -1]);
+		expect(bends({ walk: { knee: 'forward' }, knees: { left_front_leg: 'back' } })).toEqual([1, -1, -1, -1]);
+		const crouch = { walk: undefined, plant: ['left_front_leg', 'right_front_leg', 'left_hind_leg', 'right_hind_leg'], poses: [{ t: 12, bones: { body: { pos: [0, -3, 0] as Vec3 } } }] };
+		expect(bends(crouch)).toEqual([-1, -1, 1, 1]);
+	});
+	test('a speed decides length and stride: the ground passes under the feet exactly as fast', () => {
+		const model = fox();
+		for (const [speed, gait] of [[0.03, 'walk'], [0.1, 'trot'], [0.25, 'bound']] as const) {
+			const walk = { speed, gait }, cycle = cycleOf({ walk }, model)!;
+			const { stride, blocks, natural } = make(model, { length: cycle, loop: 'loop', walk }).walk!;
+			expect(blocks / cycle).toBeCloseTo(speed, 3);
+			expect(cycle % 2).toBe(0);
+			expect(stride / natural, `${speed}`).toBeGreaterThan(0.8);
+		}
+		// The faster, the quicker the steps.
+		expect(cycleOf({ walk: { speed: 0.1 } }, model)!).toBeLessThan(cycleOf({ walk: { speed: 0.03 } }, model)!);
+		expect(cycleOf({ walk: { speed: 0.03, stride: 3 } }, model)!).toBeLessThan(cycleOf({ walk: { speed: 0.03 } }, model)!);
+		const slow = make(model, { length: 40, loop: 'loop', walk: { speed: 0.1 } });
+		expect(slow.warnings[0]).toMatch(new RegExp(`Length ${cycleOf({ walk: { speed: 0.1 } }, model)} fits better`));
 	});
 	test('left and right take turns', () => {
 		const made = make(brute(), { length: 32, loop: 'loop', walk: {} });

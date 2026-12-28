@@ -25,6 +25,17 @@ Differences worth knowing, found in the sources of both versions and handled her
 
 Files changed by hand since the last export are never replaced without `overwrite`. Starter files are written once.
 
+## Blocks in the world
+
+- **cullface** is set in the file, not in the project, on faces that lie on the border of the block, look outward and do not hang over its edge.
+  One that is set stays. Items get none.
+- **`facing: true`** writes the blockstate with four directions (y 0, 90, 180, 270). Without it `sides.ts` compares the four sides in patches of 4x4 px,
+  so that grain does not count, and the answer says when the front is another picture than a side. A starter file that still is ours letter by letter is renewed.
+- **The code** (`blockCode.ts`): noOcclusion, the facing property and a VoxelShape of one to three boxes, turned for each direction. Said once per session.
+
+`causes.ts` names why box UV went wrong, with the `bb_edit` call that repairs it: a size a hair under a whole number, a cube whose `to` lies before its `from`.
+A size that differs from a whole number only by rounding noise (below 1e-7) is written whole: GeckoLib would round it down, Blockbench does not.
+
 ## Glow
 
 A picture called `*_glowmask`, `*_eyes` or `*_emissive`, or one with Blockbench's emissive mode, is a glow mask as long as it
@@ -45,6 +56,8 @@ from the grip is taken. In first person the item then leans back and moves in, a
 picture at the sides or the top. `stage.ts` in the plugin half holds the game's own chain of moves for both the picture and
 the measuring.
 
+The inventory picture also holds the slot as the game draws it at GUI scale 4, 2 and 1, without smoothing.
+
 ## Not verified here
 
 Nothing below was run in a real game; the checks follow the published sources.
@@ -52,6 +65,7 @@ Nothing below was run in a real game; the checks follow the published sources.
 - The files loaded by Minecraft 1.20.1 and 1.21.1, with and without GeckoLib, and the look of the result.
 - The Java classes compiled against Minecraft itself. They compile and run against stand-ins for the classes they use
   (`test/stubs.ts`), for both versions and both sets of names.
+- The lines of code for blocks: they compile and run against stand-ins too. That GeckoLib turns a block by the same facing property is from memory, its source was not read for it.
 - The poses of `bb_display` in the hand of a real player. The picture follows the game's own steps without its shading.
 - The glow layers and the bright faces. Names and keys follow the GeckoLib 4 wiki and the Forge and NeoForge documentation.
 - Expressions (Molang) in animations: only the game can evaluate them. The export lists the channels.

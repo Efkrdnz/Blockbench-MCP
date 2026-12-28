@@ -80,3 +80,32 @@ export function stubs(mappings: Mappings, version: MinecraftVersion): Record<str
 		} }`, [`${n.build}.${DONE}`, `${n.build}.${PART}`, `${n.geom}.ModelPart`, `${n.model}.${BASE}`, `${n.entity}.Entity`, `${n.anim}.${DEF}`]);
 	return files;
 }
+
+/** The same for a block: a class made of the lines that bb_export prints, and what it answers for each direction. */
+export function blockStubs(mappings: Mappings, lines: string[]): Record<string, string> {
+	const m = mappings === 'mojmap';
+	const start = 'In the constructor: ', body = lines.filter((line) => !line.startsWith('Block properties') && !line.startsWith(start));
+	const [BOX, JOIN, SHAPES, VIEW, CONTEXT, PLACE, STATES, HOME] = m
+		? ['box', 'or', 'Shapes', 'BlockGetter', 'CollisionContext', 'BlockPlaceContext', 'StateDefinition', 'BlockStateProperties']
+		: ['createCuboidShape', 'union', 'VoxelShapes', 'BlockView', 'ShapeContext', 'ItemPlacementContext', 'StateManager', 'Properties'];
+	const [SHAPE, DEFINE, PLACED] = m ? ['getShape', 'createBlockStateDefinition', 'getStateForPlacement'] : ['getOutlineShape', 'appendProperties', 'getPlacementState'];
+	const files = {
+		Direction: 'public enum Direction { NORTH, SOUTH, WEST, EAST; public enum Axis { X, Y, Z } public Axis getAxis() { return this == WEST || this == EAST ? Axis.X : Axis.Z; } public Direction getOpposite() { return values()[ordinal() ^ 1]; } }',
+		DirectionProperty: 'public class DirectionProperty {}',
+		[HOME]: `public class ${HOME} { public static final DirectionProperty HORIZONTAL_FACING = new DirectionProperty(); }`,
+		BlockState: `public class BlockState { final Direction facing; BlockState(Direction facing) { this.facing = facing; } public Direction ${m ? 'getValue' : 'get'}(DirectionProperty p) { return facing; } public BlockState ${m ? 'setValue' : 'with'}(DirectionProperty p, Direction d) { return new BlockState(d); } }`,
+		[STATES]: `public class ${STATES}<O, S> { public BlockState ${m ? 'any' : 'getDefaultState'}() { return new BlockState(null); } public static class Builder<O, S> { public Builder<O, S> add(DirectionProperty... p) { return this; } } }`,
+		VoxelShape: 'public record VoxelShape(String boxes) {}',
+		[SHAPES]: `public class ${SHAPES} { public static VoxelShape ${JOIN}(VoxelShape first, VoxelShape... more) { String all = first.boxes(); for (VoxelShape s : more) all += " " + s.boxes(); return new VoxelShape(all); } }`,
+		BlockPos: 'public class BlockPos {}', [VIEW]: `public interface ${VIEW} {}`, [CONTEXT]: `public interface ${CONTEXT} {}`,
+		[PLACE]: `public class ${PLACE} { public Direction ${m ? 'getHorizontalDirection' : 'getHorizontalPlayerFacing'}() { return Direction.SOUTH; } }`,
+		Block: `public class Block { protected final ${STATES}<Block, BlockState> stateDefinition = new ${STATES}<>(); private BlockState state = new BlockState(Direction.NORTH);
+			protected ${STATES}<Block, BlockState> getStateManager() { return stateDefinition; }
+			protected final void ${m ? 'registerDefaultState' : 'setDefaultState'}(BlockState s) { state = s; } public final BlockState ${m ? 'defaultBlockState' : 'getDefaultState'}() { return state; }
+			public static VoxelShape ${BOX}(double a, double b, double c, double d, double e, double f) { return new VoxelShape(a + "," + b + "," + c + "," + d + "," + e + "," + f); }
+			protected VoxelShape ${SHAPE}(BlockState s, ${VIEW} l, BlockPos p, ${CONTEXT} c) { return null; } protected void ${DEFINE}(${STATES}.Builder<Block, BlockState> b) {} public BlockState ${PLACED}(${PLACE} c) { return state; } }`,
+		Thing: `public class Thing extends Block { public Thing() { ${lines.filter((line) => line.startsWith(start)).map((line) => line.slice(start.length)).join(' ')} }\n${body.join('\n')}
+			public static void main(String[] args) { Thing t = new Thing(); System.out.println(t.${PLACED}(new ${PLACE}()).facing); for (Direction d : Direction.values()) System.out.println(d + " " + t.${SHAPE}(new BlockState(d), null, null, null).boxes()); } }`,
+	};
+	return Object.fromEntries(Object.entries(files).map(([name, text]) => [`thing/${name}.java`, `package thing;\n${text}\n`]));
+}

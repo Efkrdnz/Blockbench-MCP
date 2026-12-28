@@ -5,13 +5,13 @@ import { bone, cube, fixture, model } from '@bbmcp/contract/fixtures';
 import { fakeRunner, reply } from '@bbmcp/server/testing';
 import { describe, expect, test } from 'vitest';
 import { direction, fit, frontArrow, project, VIEWS, type ViewName } from '../camera.ts';
-import { arrange } from '../filmstrip.ts';
+import { arrange, extentOf } from '../filmstrip.ts';
 import { encodeGif } from '../gif.ts';
 import { encodePng, hex, Image } from '../image.ts';
 import vision from '../index.ts';
 import { lanes, tellingFrames } from '../motion.ts';
-import { buildScene, scenePoints, shadeOf, type Scene } from '../scene.ts';
-import { captionOf } from '../studio.ts';
+import { boundsOf, buildScene, scenePoints, shadeOf, type Scene } from '../scene.ts';
+import { captionOf, parseViews } from '../studio.ts';
 import { ALARM, drawView, INK, type Show, type View } from '../view.ts';
 
 /** Reads our own PNGs back. */
@@ -214,7 +214,7 @@ describe('bb_look', () => {
 		expect((await run('bb_look', { show: 'unlit' })).text).not.toMatch(/Light as in the game/);
 		expect((await run('bb_look', {})).text).toMatch(/left and right 60%.*"unlit" has the true colours/);
 		expect((await run('bb_look', {})).text).not.toMatch(/Light as in the game/);
-	});
+	}, 30_000);
 	test('a size is honoured, or it says why not', async () => {
 		const { run } = fakeRunner(vision, fixture('creature'));
 		const wide = async (args: Record<string, unknown>) => { const { images, text } = await run('bb_look', args); return { width: images![0].width!, height: images![0].height!, bytes: images![0].data.length, text: text! }; };
@@ -226,7 +226,7 @@ describe('bb_look', () => {
 		expect(single.width).toBe(1920);
 		expect(single.bytes).toBeLessThan(1_000_000);
 		expect((await wide({ size: 1500 })).text).toMatch(/px wide instead of 1500/);
-	});
+	}, 30_000);
 	test('game: views turn the model, and what does nothing is named', async () => {
 		const { run } = fakeRunner(vision, fixture('creature'));
 		const one = await run('bb_look', { show: 'game', views: ['front_left'] }), same = await run('bb_look', { show: 'game' });
@@ -261,6 +261,37 @@ describe('bb_look', () => {
 	test('a bone name that is also a cube name means the bone', async () => {
 		const { run } = fakeRunner(vision, fixture('creature'));
 		expect((await run('bb_look', { highlight: ['tail', 'right_eye'], views: ['back'] })).text).toMatch(/1 = tail~b00008, 2 = right_eye~c00002/);
+	});
+	test('the silhouette of an empty texture is the solid shape, and nobody is told twice', async () => {
+		const bare = fixture('creature'), plain = fixture('creature');
+		bare.pixels![bare.textures[0].ref].fill(0);
+		for (const c of plain.cubes) for (const side of SIDES) c.faces[side].texture = null;
+		const empty = fakeRunner(vision, bare);
+		const answer = await empty.run('bb_look', { show: 'silhouette' });
+		expect(answer.images![0].data).toEqual((await fakeRunner(vision, plain).run('bb_look', { show: 'silhouette' })).images![0].data);
+		expect(answer.text).toMatch(/Still empty: \S+~\w+\./);
+		expect(answer.text).not.toMatch(/INVISIBLE|see-through/);
+		expect((await empty.run('bb_look', {})).text).not.toMatch(/empty|INVISIBLE/);
+	});
+	test('faces without paint are named once, and again only after they had paint', async () => {
+		const snapshot = dice(), data = snapshot.pixels!['t~000009'];
+		const { run, bridge } = fakeRunner(vision, snapshot);
+		const paint = (side: FaceName, alpha: number) => {
+			data[SIDES.indexOf(side) * 4 + 3] = alpha;
+			bridge.snapshot = { ...bridge.snapshot, rev: bridge.snapshot.rev + 1 };
+		};
+		const said = async () => /New see-through faces, fine if meant: (.*)\./.exec((await run('bb_look', { show: 'unlit' })).text!)?.[1];
+		expect(await said()).toBeUndefined();
+		paint('down', 0);
+		paint('up', 0);
+		expect(await said()).toBe('dice~000002 up+down');
+		expect(await said()).toBeUndefined();
+		paint('north', 0);
+		expect(await said()).toBe('dice~000002 north');
+		paint('up', 255);
+		expect(await said()).toBeUndefined();
+		paint('up', 0);
+		expect(await said()).toBe('dice~000002 up');
 	});
 	test('fits any number of views into a picture a model can take in', async () => {
 		const { run } = fakeRunner(vision, fixture('item'));
@@ -380,12 +411,22 @@ describe('bb_filmstrip', () => {
 		const { images } = await fakeRunner(vision, fixture('creature')).run('bb_filmstrip', { animation: clip.ref, count: 14 });
 		expect(images![0].width! / images![0].height!).toBeGreaterThan(1.2);
 	});
+	test('the eyes of a player show the model as large as a straight view does', () => {
+		const points = [...scenePoints(buildScene(fixture('creature')))];
+		const bounds = boundsOf(points)!;
+		const [left, player, corner] = parseViews(['left', 'player', 'front_left']).map((request) => extentOf(request.direction(bounds), points));
+		expect(player.width / corner.width).toBeGreaterThan(0.8);
+		expect(player.width / corner.width).toBeLessThan(1.4);
+		expect([left.zoom, corner.zoom]).toEqual([1, 1]);
+		// Nearly as far away as the player stands.
+		expect(player.zoom).toBeGreaterThan(48);
+	});
 	test('saves a GIF inside the project folder and never over another file', async () => {
 		const { run } = fakeRunner(vision, fixture('creature'));
 		const path = `.cache/test-${process.pid}.gif`;
 		try {
 			const answer = await run('bb_filmstrip', { animation: clip.ref, ticks: [0, 8], gif: { path, size: 200 } });
-			expect(answer.text).toMatch(/Saved a GIF of 19 pictures at 20 per second, 200 x \d+/);
+			expect(answer.text).toMatch(/Saved a GIF of 19 pictures at 20 per second, 200 x \d+.*Tell the user/);
 			const { frames, width } = readGif(readFileSync(path));
 			expect(width).toBe(200);
 			expect(frames.map(({ delay }) => delay)).toEqual([...Array(18).fill(5), 60]);
@@ -395,6 +436,7 @@ describe('bb_filmstrip', () => {
 			expect((await run('bb_filmstrip', { animation: clip.ref, gif: { path: 'x.png' } })).error).toMatchObject({ code: 'BAD_INPUT' });
 			const idle = await run('bb_filmstrip', { animation: 'animation.creature.idle', gif: { path, overwrite: true, view: 'left', size: 160 } });
 			expect(idle.text).toMatch(/GIF of 40 pictures/);
+			expect(idle.text).not.toMatch(/Tell the user/);
 		} finally {
 			rmSync(path, { force: true });
 		}

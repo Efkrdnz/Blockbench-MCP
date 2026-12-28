@@ -6,6 +6,7 @@ import { SUB, type Stage } from './stage.ts';
 /** Pixels over which a straight knee softens. */
 const SOFT = 1.2;
 
+export type Knee = 'forward' | 'back';
 export interface Leg {
 	bone: Ref;
 	/** Shin, when the leg has a knee. */
@@ -23,7 +24,7 @@ export interface Leg {
 	floor: number;
 }
 
-export function legOf(rig: Rig, bone: Ref, knee: 'forward' | 'back' = 'forward'): Leg | null {
+export function legOf(rig: Rig, bone: Ref, knee: Knee = 'forward'): Leg | null {
 	const cubes = rig.cubes(bone);
 	if (!cubes.length) return null;
 	const low = Math.min(...cubes.flatMap((cube) => rig.corners(cube).map((p) => p[1])));
@@ -41,6 +42,12 @@ export function legOf(rig: Rig, bone: Ref, knee: 'forward' | 'back' = 'forward')
 		ground: apply(world, sole),
 		floor: lowest(rig, foot, world),
 	};
+}
+/** The way of nature: on four legs the front knees point forward and the hocks behind them back, as on a horse or a dog. Every other body has knees that point forward. */
+export function kneesOf(rig: Rig, legs: Ref[]): Map<Ref, Knee> {
+	const at = legs.map((bone) => ({ bone, z: apply(rig.world(bone), rig.bone(bone).pivot)[2] })).sort((a, b) => a.z - b.z);
+	const four = at.length === 4 && at[2].z - at[1].z > 1;
+	return new Map(at.map(({ bone }, i) => [bone, four && i > 1 ? 'back' : 'forward']));
 }
 function lowest(rig: Rig, cubes: Cube[], world: Matrix): number {
 	return Math.min(...cubes.flatMap((cube) => rig.corners(cube).map((p) => apply(world, p)[1])));

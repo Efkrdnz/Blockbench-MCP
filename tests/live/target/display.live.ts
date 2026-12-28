@@ -14,6 +14,8 @@ beforeEach(() => rig.reset());
 
 /** Everything the user could notice. */
 const view = () => rig.bb.eval(() => ({
+	// Places are worked out with each picture. Under load the first one may not be drawn yet.
+	fresh: void (Project as any).model_3d.updateWorldMatrix(true, true),
 	mode: Modes.selected.id,
 	selected: Outliner.selected.map((node) => node.uuid),
 	camera: (window as any).Preview.selected.camera.position.toArray(),
@@ -30,6 +32,8 @@ test('fit: pictures without touching the user\'s view, one undo step, values in 
 	expect(answer.images).toHaveLength(4);
 	mkdirSync('.cache', { recursive: true });
 	answer.images.forEach((image, i) => writeFileSync(`.cache/display-${i}.png`, image.data));
+	// Enlarged at 400 px, and beside it GUI scale 4, 2, 1 and scale 1 with larger pixels: 18 to the slot.
+	expect([16, 20].map((at) => answer.images[0].data.readUInt32BE(at))).toEqual([400 + 6 + 17 * 18, 400]);
 	expect(answer.text).toContain('thirdperson_righthand: rotation 0, -90, 10');
 
 	const repeat = await rig.tool('bb_display', { views: ['gui', 'firstperson', 'thirdperson', 'ground'] });

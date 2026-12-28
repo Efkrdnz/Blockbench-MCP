@@ -13,6 +13,8 @@ export interface Bitmap {
 	mode: 'default' | 'emissive' | 'additive';
 	/** Has pixels that are neither solid nor empty. */
 	soft: boolean;
+	/** Nobody has painted on it yet. */
+	blank: boolean;
 }
 export interface Part {
 	ref: Ref;
@@ -79,10 +81,13 @@ export function bitmaps(snapshot: Snapshot): Map<Ref, Bitmap> {
 		// A picture taller than its UV space is an animation strip: show the first frame.
 		const wanted = texture.uvWidth / texture.uvHeight, ratio = texture.width / texture.height;
 		const frames = texture.frameTime === undefined ? 1 : Math.max(1, Math.ceil(wanted / ratio - 0.05));
-		let soft = false;
-		for (let i = 3; i < data.length && !soft; i += 4) soft = data[i] > 2 && data[i] < 250;
+		let soft = false, blank = true;
+		for (let i = 3; i < data.length && (!soft || blank); i += 4) {
+			soft ||= data[i] > 2 && data[i] < 250;
+			blank &&= data[i] <= 25;
+		}
 		out.set(texture.ref, {
-			ref: texture.ref, width: texture.width, height: texture.height / frames, data, soft,
+			ref: texture.ref, width: texture.width, height: texture.height / frames, data, soft, blank,
 			mode: texture.renderMode === 'emissive' ? 'emissive' : texture.renderMode === 'additive' ? 'additive' : 'default',
 		});
 	}

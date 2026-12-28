@@ -1,5 +1,5 @@
 import { apply, ToolError, type Ref } from '@bbmcp/contract';
-import { legOf, plant, type Leg } from './feet.ts';
+import { legOf, plant, type Knee, type Leg } from './feet.ts';
 import type { Curve } from './keys.ts';
 import { round } from './keys.ts';
 import type { Rig } from './space.ts';
@@ -8,10 +8,11 @@ import { SUB, type Stage } from './stage.ts';
 export type Gait = 'biped' | 'trot' | 'walk' | 'pace' | 'bound';
 export interface WalkPlan {
 	gait?: Gait;
-	legs: { bone: Ref; phase?: number }[];
-	knee?: 'forward' | 'back';
+	legs: { bone: Ref; phase?: number; knee?: Knee }[];
 	body?: Ref;
 	stride?: number;
+	/** Blocks per tick. Decides the stride. */
+	speed?: number;
 	lift?: number;
 	bob?: number;
 	sway?: number;
@@ -37,6 +38,8 @@ const LANDS: Record<Exclude<Gait, 'biped'>, [number, number, number, number]> = 
 export interface WalkReport {
 	gait: Gait;
 	stride: number;
+	/** What legs of this length do by themselves. */
+	natural: number;
 	/** Ground covered in one cycle, in blocks. */
 	blocks: number;
 	lands: { bone: Ref; tick: number; lifts: number }[];
@@ -44,6 +47,26 @@ export interface WalkReport {
 	pulled: { bone: Ref; by: number }[];
 	legs: Leg[];
 	body: Ref;
+}
+
+/**
+ * How far a foot travels on the ground, and with a speed also how many ticks a cycle takes. Fast entities first step quicker, then further.
+ * With `ticks` given only the stride is left to choose.
+ */
+export function steps(legs: Leg[], plan: Pick<WalkPlan, 'gait' | 'stride' | 'speed'>, ticks?: number): { gait: Gait; stride: number; natural: number; ticks?: number } {
+	const gait = plan.gait ?? (legs.length === 2 ? 'biped' : 'trot');
+	const reach = Math.min(...legs.map((leg) => leg.reach));
+	// A long flat foot shovels the ground when it swings far.
+	const sole = Math.max(...legs.map((leg) => leg.depth));
+	const natural = round(reach * 0.95 * Math.min(1, (0.6 * reach) / sole), 1);
+	if (!plan.speed) return { gait, natural, stride: plan.stride ?? natural, ticks };
+	const perTick = plan.speed * 16 * DUTY[gait];
+	if (ticks === undefined) {
+		const own = (plan.stride ?? natural) / perTick;
+		// An even number: half a cycle later the other side lands on a tick too.
+		ticks = Math.min(80, Math.max(6, 2 * Math.round((plan.stride || own >= 16 ? own : Math.min(16, own * 1.25)) / 2)));
+	}
+	return { gait, natural, stride: round(perTick * ticks, 2), ticks };
 }
 
 /** Lowest common parent of the legs: moving it moves everything the legs carry. */
@@ -54,6 +77,16 @@ function carrier(stage: Stage, legs: Leg[]): Ref {
 	return shared;
 }
 
+export function walkers(rig: Rig, plan: WalkPlan['legs']): Leg[] {
+	const legs = plan.map(({ bone, knee }) => {
+		const leg = legOf(rig, bone, knee);
+		if (!leg) throw new ToolError('BAD_INPUT', `${bone} contains no visible cube, so it has no foot.`);
+		return leg;
+	});
+	if (legs.length < 2) throw new ToolError('BAD_INPUT', 'A walk needs at least two legs.', 'Pass walk.legs with the bones that hold the legs.');
+	return legs;
+}
+
 /**
  * One walk cycle on the spot. Feet are planned first: on the floor they move back at one constant speed, in the air
  * they swing forward and start slowing down before they land. The body then sinks after each landing and rises over
@@ -62,13 +95,8 @@ function carrier(stage: Stage, legs: Leg[]): Ref {
 export function walk(stage: Stage, plan: WalkPlan): WalkReport {
 	const { rig, length: ticks } = stage;
 	if (!stage.loop) throw new ToolError('BAD_INPUT', 'A walk has to be a loop.', 'Set loop to "loop". One clip is one full cycle: every foot lands once.');
-	const legs = plan.legs.map(({ bone }) => {
-		const leg = legOf(rig, bone, plan.knee);
-		if (!leg) throw new ToolError('BAD_INPUT', `${bone} contains no visible cube, so it has no foot.`);
-		return leg;
-	});
-	if (legs.length < 2) throw new ToolError('BAD_INPUT', 'A walk needs at least two legs.', 'Pass walk.legs with the bones that hold the legs.');
-	const gait: Gait = plan.gait ?? (legs.length === 2 ? 'biped' : 'trot');
+	const legs = walkers(rig, plan.legs);
+	const { gait, stride, natural } = steps(legs, plan, ticks);
 	const duty = DUTY[gait];
 	const x = (leg: Leg) => leg.ground[0], z = (leg: Leg) => leg.ground[2];
 	const middle = legs.reduce((sum, leg) => sum + z(leg), 0) / legs.length;
@@ -83,9 +111,6 @@ export function walk(stage: Stage, plan: WalkPlan): WalkReport {
 		return frac((right ? 0.5 : 0) + row * 0.5 + row * 0.04);
 	});
 	const reach = Math.min(...legs.map((leg) => leg.reach));
-	// A long flat foot shovels the ground when it swings far.
-	const sole = Math.max(...legs.map((leg) => leg.depth));
-	const stride = plan.stride ?? round(reach * 0.95 * Math.min(1, (0.6 * reach) / sole), 1);
 	const lift = plan.lift ?? Math.max(1, round(reach * 0.22, 1));
 	const uneven = plan.uneven ?? 0;
 	const way = plan.backwards ? -1 : 1;
@@ -142,7 +167,7 @@ export function walk(stage: Stage, plan: WalkPlan): WalkReport {
 		pulls = solve();
 	}
 	return {
-		gait, stride, body, legs,
+		gait, stride, natural, body, legs,
 		blocks: round(stride / duty / 16, 3),
 		lands: legs.map((leg, i) => ({ bone: leg.bone, tick: Math.round(frac(phases[i]) * ticks) % ticks, lifts: Math.round(frac(phases[i] + duty) * ticks) % ticks })),
 		dropped: round(drop, 2),

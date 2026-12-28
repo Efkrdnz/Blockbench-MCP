@@ -64,18 +64,26 @@ export function merge(old: Recipe, change: Recipe, refOf: (bone: string) => Ref)
 		said.push(`${layer} replaced`);
 	}
 	if (change.lag) recipe.lag = { ...old.lag, ...change.lag }, said.push('lag changed');
-	if (change.walk !== undefined) recipe.walk = change.walk && { ...old.walk, ...change.walk }, said.push(change.walk ? 'walk changed' : 'walk removed');
+	if (change.knees) recipe.knees = { ...old.knees, ...change.knees }, said.push('knees changed');
+	if (change.walk !== undefined) {
+		const was = { ...old.walk };
+		// Either of them decides the other.
+		if (change.walk?.speed) delete was.stride;
+		else if (change.walk?.stride) delete was.speed;
+		recipe.walk = change.walk && { ...was, ...change.walk };
+		said.push(change.walk ? 'walk changed' : 'walk removed');
+	}
 	return { recipe, said };
 }
 
 /** Names become handles, so that the recipe survives a renamed bone. */
-export function withHandles({ poses, lag, waves, walk, plant, steady, drag, ...rest }: Recipe, refOf: (bone: string) => Ref): Recipe {
+export function withHandles({ poses, lag, knees, waves, walk, plant, steady, drag, ...rest }: Recipe, refOf: (bone: string) => Ref): Recipe {
 	const keys = <T>(list: Record<string, T>) => Object.fromEntries(Object.entries(list).map(([name, value]) => [refOf(name), value]));
 	const on = <T extends { bone: string }>(list: T[]) => list.map((item) => ({ ...item, bone: refOf(item.bone) }));
 	return {
 		...rest,
 		...(poses && { poses: poses.map(({ bones, feet, ...pose }) => ({ ...pose, ...(bones && Object.keys(bones).length && { bones: keys(bones) }), ...(feet && Object.keys(feet).length && { feet: keys(feet) }) })) }),
-		...(lag && { lag: keys(lag) }), ...(waves && { waves: on(waves) }), ...(plant && { plant: plant.map(refOf) }), ...(steady && { steady: on(steady) }),
+		...(lag && { lag: keys(lag) }), ...(knees && { knees: keys(knees) }), ...(waves && { waves: on(waves) }), ...(plant && { plant: plant.map(refOf) }), ...(steady && { steady: on(steady) }),
 		...(drag && { drag: drag.map((chain) => ({ ...chain, bones: chain.bones.map(refOf) })) }),
 		...(walk && { walk: { ...walk, ...(walk.legs && { legs: on(walk.legs) }), ...(walk.body && { body: refOf(walk.body) }), ...(walk.arms && { arms: on(walk.arms) }) } }),
 	};

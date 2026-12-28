@@ -13,9 +13,10 @@ reacts to those before it:
    Strike poses in a row become one movement along the poses that only gets faster. A pose that would need the speed earlier is passed later, and the answer says when.
    Nothing overshoots into a pose that goes on.
 2. **Waves**: breathing (in faster than out), sines, single flicks.
-3. **Walk** (`walk.ts`): the feet are planned first, then the body falls onto them.
+3. **Walk** (`walk.ts`): the feet are planned first, then the body falls onto them. `walk.speed` in blocks per tick decides the stride and, without a
+   length, the ticks of a cycle: faster entities step quicker first, then further.
 4. **Planted feet** (`feet.ts`): legs are solved so that soles stay on the floor. A tilted foot stands on its edge. Stiff legs slide into the
-   hip, legs with a shin bend.
+   hip, legs with a shin bend: on four legs the front knees forward and the hocks back, `walk.knee` for all, `knees` for single legs.
 5. **Steady** and **drag** (`drag.ts`): the head keeps its direction, loose parts hang on damped springs in world space.
 
 `keys.ts` then writes the fewest keys that stay within about a tenth of a pixel. Authored keys that nothing else touched are kept as they are, so that
@@ -45,7 +46,7 @@ Read in the source of the GeckoLib plugin 4.2.5 and of GeckoLib 4 (branches 1.20
 
 ## Proof
 
-- `test/`: 76 tests without Blockbench.
+- `test/`: 78 tests without Blockbench.
 - `tests/live/animation/export.live.ts`: idle, walk and attack for a fox (GeckoLib) and a brute with knees (vanilla). Exported files are played by two small players that
   follow the games' rules (`players.ts`) and stay within 0.05° and 0.005 px of what Blockbench shows. Pictures of the clips land in `.cache/anim-*.png`.
 - `tests/live/animation/tools.live.ts`: undo and redo of whole clips, recipes, user edits, locks, the user's view, tick grid, Molang and sounds.
@@ -54,7 +55,8 @@ Read in the source of the GeckoLib plugin 4.2.5 and of GeckoLib 4 (branches 1.20
 
 - Nothing has run inside Minecraft. The vanilla player follows our knowledge of `KeyframeAnimations`, not its source. Only the Mojang-mapped Java was read back, not the Yarn one.
 - Thresholds in `analyse.ts`, default overshoot, stride and drag are chosen by eye on two bodies and the fixture.
-- Walks: `biped` and `trot` were looked at. `walk`, `pace`, `bound`, six legs and knees that point backwards only pass their tests.
+- Walks: `biped` and `trot` were looked at. `walk`, `pace`, `bound`, six legs only pass their tests.
+- That a mob walks at 2.2 times the square of its movement speed attribute is worked out from the game's friction, not measured.
 - Knees bend around the x axis only. There are no ankles: a foot tilts with its shin.
 - Drag has no gravity and does not notice collisions. A tail can pass through a leg.
 - Null objects with inverse kinematics, animation controllers and blend weights are neither read nor written. Sound and particle keys are kept, not made.

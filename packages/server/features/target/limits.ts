@@ -1,4 +1,5 @@
 import { type Ref, type Snapshot, type TargetProfile } from '@bbmcp/contract';
+import { shortCubes } from './causes.ts';
 import { glowMasks, mainTexture } from './glow.ts';
 import { rootBone } from './javaModel.ts';
 import { exportedCubes } from './quads.ts';
@@ -37,7 +38,9 @@ export function limitProblems(snapshot: Snapshot, profile: TargetProfile): Probl
 	if (cubeAngles) report('error', pick((cube) => cube.rotation.some((v) => !cubeAngles.some((angle) => near(v, angle)))), `have an angle other than ${cubeAngles.join(', ')}`);
 	if (limits.wholeSizes) {
 		// GeckoLib rounds the size down for box UV like Blockbench does; the game's own models do not round.
-		const fractional = pick((cube) => cube.boxUv && cube.to.some((v, i) => !near((v - cube.from[i]) % 1, 0) && !near(Math.abs((v - cube.from[i]) % 1), 1)));
+		const short = profile.format === 'modded_entity' ? [] : shortCubes(cubes);
+		for (const { cube, message } of short) report('note', [cube.ref], message);
+		const fractional = pick((cube) => cube.boxUv && !short.some((one) => one.cube === cube) && cube.to.some((v, i) => !near((v - cube.from[i]) % 1, 0) && !near(Math.abs((v - cube.from[i]) % 1), 1)));
 		report(profile.format === 'modded_entity' ? 'error' : 'note', fractional, profile.format === 'modded_entity' ? 'have box UV and a size that is not whole pixels: the game would shift their texture. Use a whole size and inflate' : 'have box UV and a size that is not whole pixels: texture pixels will not be square there');
 	}
 	if (profile.boxUv && profile.format === 'modded_entity') report('error', pick((cube) => !cube.boxUv), 'use per-face UV, which the game does not know for entities');

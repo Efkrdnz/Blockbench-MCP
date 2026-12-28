@@ -1,12 +1,12 @@
 import { add, apply, resolveRef, subtract, ToolError, type Channel, type Key, type Ref, type Snap, type Snapshot, type Vec3 } from '@bbmcp/contract';
 import { drag, steady } from './drag.ts';
 import { easing } from './easing.ts';
-import { legOf, plant, type Leg } from './feet.ts';
+import { kneesOf, legOf, plant, type Knee, type Leg } from './feet.ts';
 import { closeLoop, curveOf, fit, fitTrack, playable, round, roundFor, shiftLoop, tidy, TOLERANCE, type Curve, type Playback } from './keys.ts';
 import { length, Rig } from './space.ts';
 import { Stage, SUB } from './stage.ts';
 import { strikingChain } from '@bbmcp/quality';
-import { findLegs, walk, type Gait, type WalkReport } from './walk.ts';
+import { findLegs, steps, walk, walkers, type Gait, type WalkReport } from './walk.ts';
 
 export const ROLES = ['windup', 'strike', 'follow', 'recover'] as const;
 export type Role = (typeof ROLES)[number];
@@ -44,9 +44,11 @@ export interface WaveInput {
 export interface WalkInput {
 	gait?: Gait;
 	legs?: { bone: string; phase?: number }[];
-	knee?: 'forward' | 'back';
+	/** All legs of the walk. `knees` of the clip speaks for single ones. */
+	knee?: Knee;
 	body?: string;
 	stride?: number;
+	speed?: number;
 	lift?: number;
 	bob?: number;
 	sway?: number;
@@ -73,6 +75,8 @@ export interface ClipInput {
 	lag: Record<string, number>;
 	waves: WaveInput[];
 	walk?: WalkInput;
+	/** Leg bone to the way its knee points, in a walk and under planted feet. */
+	knees?: Record<string, Knee>;
 	plant: string[];
 	steady: { bone: string; amount: number; late: number }[];
 	drag: DragInput[];
@@ -267,6 +271,20 @@ export function closeCircle(poses: PoseInput[], length: number, find: (name: str
 	return { poses: [{ ...first, bones, feet, rest: first.rest || last.rest }, ...others.filter((pose) => pose !== first)], dropped: true };
 }
 
+/** The legs of a walk, each with its knee: as asked for this leg, as asked for all, or as nature has it. */
+function legsOf(rig: Rig, { walk, knees }: Pick<ClipInput, 'walk' | 'knees'>, find: (name: string) => Ref) {
+	const legs = walk?.legs?.map((leg) => ({ ...leg, bone: find(leg.bone) })) ?? findLegs(rig).map((bone) => ({ bone }));
+	const own = new Map(Object.entries(knees ?? {}).map(([name, way]) => [find(name), way])), usual = kneesOf(rig, legs.map(({ bone }) => bone));
+	const kneeOf = (bone: Ref): Knee => own.get(bone) ?? walk?.knee ?? usual.get(bone) ?? 'forward';
+	return { legs: legs.map((leg) => ({ ...leg, knee: kneeOf(leg.bone) })), kneeOf };
+}
+
+/** Ticks one cycle of this walk takes at its speed. */
+export function cycleOf(input: Pick<ClipInput, 'knees'> & { walk: WalkInput }, snapshot: Snapshot): number | undefined {
+	const rig = new Rig(snapshot);
+	return steps(walkers(rig, legsOf(rig, input, (name) => resolveRef(snapshot.bones, name, 'bone').ref).legs), input.walk).ticks;
+}
+
 /** A clip out of poses, waves, steps, planted feet and loose parts. Pure: reads a snapshot, returns keys. */
 export function compose(input: ClipInput, snapshot: Snapshot, playback: Playback): Composed {
 	const rig = new Rig(snapshot);
@@ -353,19 +371,27 @@ export function compose(input: ClipInput, snapshot: Snapshot, playback: Playback
 	}
 
 	// Steps and planted feet.
+	const { legs, kneeOf } = legsOf(rig, input, find);
 	if (input.walk) {
-		const { legs, body, arms, ...rest } = input.walk;
-		const chosen = legs?.map((leg) => ({ ...leg, bone: find(leg.bone) })) ?? findLegs(rig).map((bone) => ({ bone }));
-		out.walk = walk(stage, { ...rest, legs: chosen, body: body ? find(body) : undefined, arms: (arms ?? []).map((arm) => ({ ...arm, bone: find(arm.bone) })) });
+		const { body, arms, knee, ...rest } = input.walk;
+		out.walk = walk(stage, { ...rest, legs, body: body ? find(body) : undefined, arms: (arms ?? []).map((arm) => ({ ...arm, bone: find(arm.bone) })) });
 		if (out.walk.dropped) notes.push(`${out.walk.body} rides ${out.walk.dropped} px lower, so that the feet reach the ground at the ends of the stride.`);
 		for (const { bone, by } of out.walk.pulled) notes.push(`${bone} is pulled ${by} px out of its hip at the end of the stride. Shorten walk.stride or lower the body.`);
+		const { stride, natural } = out.walk;
+		if (rest.speed && rest.stride && Math.abs(rest.stride - stride) > 0.05) snapped.push({ ref: out.walk.body, field: 'walk.stride', asked: rest.stride, got: stride });
+		if (rest.speed && (stride > natural * 1.4 || stride < natural * 0.5)) {
+			const ticks = cycleOf({ ...input, walk: { ...input.walk, stride: undefined } }, snapshot)!;
+			warnings.push(`${rest.speed} blocks per tick with ${length} ticks per cycle makes a stride of ${stride} px, and legs like these take about ${natural}. ${ticks === length ? 'They are too short for this speed: take a slower one, gait "bound", or accept that the feet slide.' : `Length ${ticks} fits better.`}`);
+		}
+		const jointed = out.walk.legs.filter(({ lower }) => lower), back = jointed.filter((leg) => leg.knee < 0);
+		if (back.length && !knee) notes.push(`Knees point back on ${back.map(({ bone }) => bone).join(', ')}, forward on the others. knees changes single legs.`);
 	}
 	const walking = new Set(out.walk?.legs.map((leg) => leg.bone));
 	const placed = new Set([...input.plant, ...poses.flatMap((pose) => Object.keys(pose.feet ?? {}))].map(find));
 	for (const bone of placed) {
 		if (walking.has(bone)) throw new ToolError('BAD_INPUT', `${bone} already walks.`, 'Leave it out of plant and feet.');
 		if (moving.has(bone)) throw new ToolError('BAD_INPUT', `${bone} has angles in a pose and is also planted.`, 'Either say where the foot goes (feet, plant) or how the leg turns (bones).');
-		const leg = legOf(rig, bone, input.walk?.knee);
+		const leg = legOf(rig, bone, kneeOf(bone));
 		if (!leg) throw new ToolError('BAD_INPUT', `${bone} contains no visible cube, so it has no foot.`);
 		const list: Mark[] = poses.flatMap((pose) => {
 			const at = Object.entries(pose.feet ?? {}).find(([name]) => find(name) === bone)?.[1];

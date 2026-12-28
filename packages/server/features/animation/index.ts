@@ -2,7 +2,7 @@ import { resolveRef, ToolError, type Animation, type Snapshot } from '@bbmcp/con
 import { vec3 } from '@bbmcp/contract/schemas';
 import { defineFeature, defineTool, z, type ToolContext } from '../../core/api.ts';
 import { analyse, describe, table, type Plan } from './analyse.ts';
-import { compose, ROLES, type Composed } from './compose.ts';
+import { compose, cycleOf, ROLES, type Composed } from './compose.ts';
 import { edit, OPS, type Op } from './edit.ts';
 import { playbackOf, round } from './keys.ts';
 import { complete, keepEdits, merge, recipesOf, withHandles, type Recipe } from './recipe.ts';
@@ -73,7 +73,7 @@ const animate = defineTool({
 	effect: 'write',
 	input: {
 		name: z.string().min(1).max(80).describe('GeckoLib: misc.idle, move.walk, attack.bite. Vanilla: a Java name such as WALK'),
-		length: ticks.min(1).optional().describe('Ticks, needed for a new clip: idle 60-120, walk 20-40, attack 14-30. A loop returns to its pose at 0 by itself, so the last pose comes before the end'),
+		length: ticks.min(1).optional().describe('Ticks, needed for a new clip unless walk.speed decides it: idle 60-120, walk 20-40, attack 14-30. A loop returns to its pose at 0 by itself, so the last pose comes before the end'),
 		loop: z.enum(['once', 'loop', 'hold']).optional().describe('Default once'),
 		update: z.boolean().default(false).describe('Change the clip that has this name: everything left out stays as you wrote it last time. poses, lag and walk are merged, waves, plant, steady and drag are replaced as a whole. bb_motion with recipe shows what is stored'),
 		replace: z.boolean().default(false).describe('Rewrite the bone tracks of the clip that has this name from nothing but this call'),
@@ -98,9 +98,10 @@ const animate = defineTool({
 			.object({
 				gait: z.enum(['biped', 'trot', 'walk', 'pace', 'bound']).optional().describe('Default biped for 2 legs, trot for more. walk: four separate footfalls'),
 				legs: z.array(z.object({ bone: z.string(), phase: z.number().min(0).max(1).optional().describe('When it lands, share of the cycle') })).optional().describe('Default: bones called leg, paw or foot'),
-				knee: z.enum(['forward', 'back']).optional().describe('Which way knees point when the leg has a shin bone'),
+				knee: z.enum(['forward', 'back']).optional().describe('One way for all legs that have a shin bone. Default: forward, on four legs the hind ones back'),
 				body: z.string().optional().describe('Bone that sinks and sways. Default: the common parent of the legs'),
-				stride: z.number().min(0.5).max(64).optional().describe('Pixels a standing foot travels'),
+				speed: z.number().min(0.005).max(2).optional().describe('Blocks per tick the entity really moves. Stride and length follow from it, with length given only the stride. A mob whose movement speed attribute is 0.25 walks at about 0.14 (2.2 x its square), a player at 0.22'),
+				stride: z.number().min(0.5).max(64).optional().describe('Pixels a standing foot travels. Not together with speed and length'),
 				lift: z.number().min(0).max(16).optional(),
 				bob: z.number().min(0).max(4).optional().describe('Pixels up and down, twice per cycle'),
 				sway: z.number().min(0).max(4).optional().describe('Pixels towards the standing leg'),
@@ -113,6 +114,7 @@ const animate = defineTool({
 			.nullable()
 			.optional()
 			.describe('update: null takes it out'),
+		knees: z.record(z.string(), z.enum(['forward', 'back'])).optional().describe('Leg bone to the way its own knee points, in walk, plant and feet'),
 		plant: z.array(z.string()).max(12).optional().describe('Leg bones whose feet stay where they stand, whatever the body does'),
 		steady: z
 			.array(z.object({ bone: z.string(), amount: z.number().min(0).max(1).default(0.7), late: z.number().int().min(0).max(8).default(1) }))
@@ -139,10 +141,14 @@ const animate = defineTool({
 		const stored = old && (await recipesOf(ctx))[old.ref];
 		if (update && !stored) throw new ToolError('BAD_INPUT', `${old!.ref} was not made with bb_animate, so there is no recipe to update.`, 'Use bb_keys to change its keys, or replace: true to make it anew.');
 		const size = { length: length ?? (update ? old!.length : undefined), loop: loop ?? (update ? old!.loop : 'once') };
-		if (size.length === undefined) throw new ToolError('BAD_INPUT', 'A clip needs a length.', 'Pass length in ticks, 20 are one second.');
-
 		const refOf = (bone: string) => resolveRef(snapshot.bones, bone, 'bone').ref;
 		const { recipe, said } = update ? merge(stored!.input, given as Recipe, refOf) : { recipe: given as Recipe, said: [] };
+		if (given.walk?.speed && given.walk.stride && length) throw new ToolError('BAD_INPUT', 'speed, stride and length decide each other.', 'Pass speed and at most one of the other two.');
+		if (!length && recipe.walk?.speed && (!old || replace || (given.walk?.speed && !stored?.edited.length))) {
+			const cycle = cycleOf({ ...recipe, walk: recipe.walk }, snapshot)!;
+			if (!size.length || !recipe.poses?.some(({ t }) => t > cycle)) size.length = cycle;
+		}
+		if (size.length === undefined) throw new ToolError('BAD_INPUT', 'A clip needs a length.', 'Pass length in ticks, 20 are one second. For a walk also walk.speed decides it.');
 		const clip = { name, length: size.length, loop: size.loop };
 		const made = compose(complete(recipe, clip), snapshot, playback);
 		const text: string[] = [], notes = [...made.notes];
@@ -163,7 +169,9 @@ const animate = defineTool({
 		if (made.hit) text.push(`The blow lands on tick ${made.hit.t} (${round(made.hit.t / 20, 2)} s) with ${made.hit.bone}. Deal the damage on that tick.`);
 		if (made.walk) {
 			const { gait, stride, blocks, lands } = made.walk;
-			text.push(`${gait}, stride ${stride} px, ${blocks} blocks per cycle: right for an entity that moves ${round(blocks / clip.length, 3)} blocks per tick. At another speed scale the playback, or the feet slide.`);
+			text.push(recipe.walk?.speed
+				? `${gait} for ${recipe.walk.speed} blocks per tick: ${clip.length} ticks per cycle, stride ${stride} px, ${blocks} blocks per cycle.`
+				: `${gait}, stride ${stride} px, ${blocks} blocks per cycle: right for an entity that moves ${round(blocks / clip.length, 3)} blocks per tick. For another one pass walk.speed, or the feet slide.`);
 			notes.push(`Feet land: ${lands.map(({ bone, tick, lifts }) => `${bone} t${tick}, lifts t${lifts}`).join('; ')}`);
 		}
 		text.push(...(await measured(ctx, value.refs[0], { hit: made.hit, feet }, { limit: 6 }, made.warnings, notes)));
