@@ -212,7 +212,7 @@ export function symmetry(snapshot: Snapshot): string {
 		const side = sideOf(draft, node);
 		if (!side) {
 			const x = middle(draft, node);
-			if (node.kind === 'cube' && x !== null && Math.abs(x - plane) > 0.01) off.push(`${node.name} (${px(x - plane)} px)`);
+			if (node.kind === 'cube' && x !== null && Math.abs(x - plane) > 0.21) off.push(`${node.name} (${px(x - plane)} px)`);
 			else centred++;
 			continue;
 		}

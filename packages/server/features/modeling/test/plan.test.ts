@@ -109,7 +109,7 @@ test('numbers are snapped and every snap is reported', () => {
 	expect(build(mob(), { label: 'x', cubes: [{ name: 'snout', from: [-2.5, 1, 0], size: [5, 3, 1] }] }).snaps.list).toEqual([]);
 	const raw = build(mob(), { label: 'x', exact: true, cubes: [{ name: 'cube', from: [-2.3, 1.02, 0], size: [4.6, 3, 0.4], rotation: [17.3, 0, 0] }] });
 	expect(raw.snaps.list).toEqual([]);
-	expect(raw.after.cubes[0].from).toEqual([-2.3, 1.02, 0]);
+	raw.after.cubes[0].from.forEach((v, i) => expect(v).toBeCloseTo([-2.3, 1.02, 0][i], 3));
 });
 
 test('block models: angles, axes and the box are checked before anything happens', () => {
@@ -341,4 +341,33 @@ test('200 cubes are planned in well under a second', () => {
 	expect(performance.now() - start).toBeLessThan(1500);
 	expect(proportions(after)).toMatch(/200 cubes[^]*limits.cubes/);
 	expect(text).toBe('');
+});
+
+test('faces keep their texture when none is named, and names work with and without .png', () => {
+	const m = fixture('block'), body = m.cubes[0], worn = body.faces.north.texture!, { name } = m.textures.find((t) => t.ref === worn)!;
+	const size = body.to.map((v, i) => v - body.from[i]) as Vec3;
+	const again = (face: object, more: object = {}) => build(m, { label: 'x', replace: true, cubes: [{ name: body.name, from: body.from, size, rotation: body.rotation, faces: { north: { uv: [0, 0, 4, 4], ...face } } }], ...more });
+	const wears = (s: Snapshot) => get(s, 'cubes', body.name).faces.north;
+	expect(wears(again({ cullface: 'north' }).after)).toMatchObject({ texture: worn, uv: [0, 0, 4, 4], cullface: 'north' });
+	for (const known of [name, name.replace(/\.png$/, ''), worn]) expect(wears(again({ texture: known }).after).texture, known).toBe(worn);
+	expect(() => again({ texture: 'nowhere' })).toThrow(/no texture is called "nowhere"/);
+	const spec = again({ texture: 'nowhere~123456' }, { exact: true });
+	expect(spec.text).toContain('No texture is called "nowhere~123456"');
+	expect(wears(spec.after).texture).toBe(worn);
+	// A new cube with one face spelled out wears the same as its neighbours on all sides.
+	const { after } = build(m, { label: 'x', cubes: [{ name: 'knob', from: [0, 0, 0], size: [1, 1, 1], faces: { up: { uv: [0, 0, 1, 1] } } }] });
+	expect(Object.values(get(after, 'cubes', 'knob').faces).every((face) => face.texture)).toBe(true);
+});
+
+test('bb_edit takes a bare name as long as only one part has it', () => {
+	const { after } = build(mob(), zombie);
+	expect(get(edit(after, { label: 'x', change: [{ ref: 'torso', size: [8, 11, 4] }], remove: ['skull'] }).after, 'cubes', 'torso').to[1]).toBe(23);
+	expect(() => edit(after, { label: 'x', change: [{ ref: 'left_leg', move: [0, 1, 0] }] })).toThrow(/left_leg/);
+});
+
+test('a hair to the side is no mistake, and stays when the size changes', () => {
+	const { after } = build(block(), { label: 'x', exact: true, cubes: [{ name: 'fang', from: [7.05, 0, 7], size: [2, 4, 2] }] });
+	expect(symmetry(after)).not.toContain('Nearly in the middle');
+	expect(get(edit(after, { label: 'x', change: [{ ref: 'fang', size: [4, 4, 2] }] }).after, 'cubes', 'fang').from[0]).toBeCloseTo(6.05);
+	expect(get(edit(after, { label: 'x', exact: true, change: [{ ref: 'fang', size: [1.9, 4, 2], hold: 'center' }] }).after, 'cubes', 'fang').from[0]).toBeCloseTo(7.1);
 });

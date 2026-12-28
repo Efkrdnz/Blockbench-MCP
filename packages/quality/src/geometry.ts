@@ -1,5 +1,5 @@
-import type { Bone, Ref, Vec3 } from './contract.ts';
-import { apply, boneTransforms } from './contract.ts';
+import type { Bone, FaceName, Ref, Vec3 } from './contract.ts';
+import { apply, boneTransforms, FACES, rotation } from './contract.ts';
 import { contains, dot, pointOn, type CubeFacts, type FaceFacts, type Facts } from './facts.ts';
 import { boxOf, outlines, overlapDepth, sharedPlanes, type Clash } from './space.ts';
 import type { Finding, Rule, Severity } from './types.ts';
@@ -37,6 +37,28 @@ function relief(cube: CubeFacts, cubes: readonly CubeFacts[]): number {
 }
 const FLAT = 3;
 
+/** Cubes, and bones with cubes, that continue each other in one curve: horn, tail, blade. Their angles belong together. */
+function curves(facts: Facts): Set<Ref> {
+	const out = new Set<Ref>(), turned = (item?: { rotation: Vec3 }) => !!item && item.rotation.some((a) => a !== 0);
+	const bends = (a: CubeFacts, b: CubeFacts) => {
+		const [p, q] = [boxOf(a), boxOf(b)];
+		// One side stays the same and is about as long, the other two turn around it by a step, and they reach into each other.
+		return p.axes.some((axis, i) => Math.abs(dot(axis, q.axes[i])) > 0.9999 && Math.abs(p.half[i] - q.half[i]) < 0.8 && Math.abs(dot(p.axes[(i + 1) % 3], q.axes[(i + 1) % 3])) < 0.9998) && overlapDepth(p, q) > -0.05;
+	};
+	for (const [ref, own] of facts.inBone) {
+		const list = own.filter(({ cube }) => turned(cube));
+		list.forEach((a, i) => list.slice(i + 1).forEach((b) => bends(a, b) && out.add(a.ref).add(b.ref)));
+		const bone = ref ? facts.bones.get(ref) : undefined, parent = bone?.parent ? facts.bones.get(bone.parent) : undefined;
+		// A stretch of the curve may be straight.
+		for (const straight of own.filter(({ cube }) => !turned(cube))) {
+			const next = list.filter((b) => bends(straight, b));
+			if (next.some((b) => out.has(b.ref) || vec(b.cube.rotation) !== vec(next[0].cube.rotation))) for (const cube of [straight, ...next]) out.add(cube.ref);
+		}
+		if (facts.snapshot.project.boneRig && turned(bone) && turned(parent) && own.some((a) => (facts.inBone.get(parent!.ref) ?? []).some((b) => bends(a, b)))) out.add(bone!.ref).add(parent!.ref);
+	}
+	return out;
+}
+
 /** Where a model of this kind starts to get busy. The one number for it: tools that talk about the count ask this rule. */
 const MOST = { entity: 40, block: 30, item: 30 };
 const budget: Rule = {
@@ -61,10 +83,10 @@ const useless: Rule = {
 	about: 'cubes that show neither in the outline nor in relief',
 	check(facts) {
 		if (facts.cubes.length < 3) return [];
-		const share = outlineShare(facts);
+		const share = outlineShare(facts), curved = curves(facts);
 		const total = facts.cubes.reduce((sum, cube) => sum + cube.volume, 0);
 		const wrapped = (cube: CubeFacts) => facts.cubes.some((other) => other !== cube && other.overlay && cube.corners.every((corner) => contains(other, corner, 0.01)));
-		return solid(facts).filter((cube) => cube.opaque && !cube.overlay && !wrapped(cube) && share(cube) < 0.75).flatMap((cube) => {
+		return solid(facts).filter((cube) => cube.opaque && !cube.overlay && !curved.has(cube.ref) && !wrapped(cube) && share(cube) < 0.75).flatMap((cube) => {
 			const shown = cube.faces.reduce((sum, face) => sum + face.exposed * face.area, 0);
 			if (shown < 0.5) return [find('geo.silhouette_useless', 'tell', [cube.ref], `${cube.cube.name} (${dims(cube)}) is completely inside other cubes. Nobody can see it.`, { fix: 'Delete it.' })];
 			// Large cubes hidden behind others in outline (a body under wings) still carry the model. Small ones are decoration.
@@ -79,11 +101,16 @@ const subpixel: Rule = {
 	about: 'sizes and positions off the pixel grid',
 	check(facts) {
 		const out: Finding[] = [];
+		// 16.5175 - 15.5175 is a hair less than 1, and GeckoLib rounds it down to a picture 0 px wide.
+		const short = facts.snapshot.project.format === 'modded_entity' ? [] : solid(facts).filter((cube) => cube.cube.boxUv && cube.size.some((side) => whole(side) && Math.floor(side) < Math.round(side)));
 		const thin = solid(facts).filter((cube) => !cube.overlay && cube.size.some((side) => side > 0 && side < 0.999));
 		const boxes = solid(facts).filter((cube) => cube.cube.boxUv && !thin.includes(cube) && cube.size.some((side) => !whole(side)));
-		// A turned cube, and one that continues it, ends up between the pixels whatever the numbers say.
-		const turned = facts.cubes.filter(({ cube }) => cube.rotation.some((a) => a !== 0));
-		const odd = solid(facts).filter((cube) => !thin.includes(cube) && !boxes.includes(cube) && cube.cube.inflate === 0 && !turned.some((other) => other === cube || overlapDepth(boxOf(other), boxOf(cube)) > -0.05) && [...cube.cube.from, ...cube.cube.to].some((v) => !whole(v, 0.25) && Math.abs(v * 2 - Math.round(v * 2)) / 2 > 0.105));
+		// A turned cube, and whatever continues it, ends up between the pixels whatever the numbers say.
+		const between = solid(facts).filter((cube) => !thin.includes(cube) && !boxes.includes(cube) && cube.cube.inflate === 0 && [...cube.cube.from, ...cube.cube.to].some((v) => !whole(v, 0.25) && Math.abs(v * 2 - Math.round(v * 2)) / 2 > 0.105));
+		const carried = facts.cubes.filter(({ cube }) => cube.rotation.some((a) => a !== 0));
+		for (const one of carried) for (const cube of between) if (!carried.includes(cube) && overlapDepth(boxOf(one), boxOf(cube)) > -0.05) carried.push(cube);
+		const odd = between.filter((cube) => !carried.includes(cube));
+		if (short.length) out.push(find('geo.subpixel', 'tell', short.map((c) => c.ref), `${plural(short.length, 'box UV cube')} a hair smaller than whole pixels: ${names(short.map((c) => c.cube.name))}. GeckoLib rounds the size down, so the texture loses a pixel and the export is refused.`, { fix: `bb_edit puts it right when the size is set again, e.g. {"ref":"${short[0].ref}","size":[${short[0].size.map((side) => num(side))}]}.` }));
 		if (thin.length) out.push(find('geo.subpixel', 'tell', thin.map((c) => c.ref), `${plural(thin.length, 'cube')} thinner than one pixel: ${names(thin.map((c) => `${c.cube.name} ${dims(c)}`))}. They shimmer at a distance and their texture is squeezed.`, { limit: '1 px', fix: 'Make them 1 px thick, turn them into a flat plane (size 0 on one axis), or paint them.' }));
 		if (boxes.length) out.push(find('geo.subpixel', 'tell', boxes.map((c) => c.ref), `${plural(boxes.length, 'box UV cube')} with a fractional size: ${names(boxes.map((c) => `${c.cube.name} ${dims(c)}`))}. Box UV rounds the size down, so the pixels are stretched.`, { fix: 'Use whole sizes. To grow a cube slightly, use inflate.' }));
 		if (odd.length) out.push(find('geo.subpixel', facts.kind === 'entity' ? 'note' : 'tell', odd.map((c) => c.ref), `${plural(odd.length, 'cube')} at positions like ${vec(odd[0].cube.from)}: ${names(odd.map((c) => c.cube.name))}.`, { limit: 'whole pixels, .5 to centre an odd width', fix: 'Move the corners to whole pixels. A nudge of up to 0.1 px against flickering is fine.' }));
@@ -102,8 +129,8 @@ const angles: Rule = {
 			if (bad.length) out.push(find('geo.odd_angle', 'error', bad.map((c) => c.ref), `${names(bad.map((c) => `${c.cube.name} is turned ${vec(c.cube.rotation)}`), 3)}. ${facts.profile!.label} loads only ${allowed.filter((a) => a > 0).join(' or ')} degrees around one axis.`, { fix: 'Turn each cube around one axis by 22.5 or 45 degrees, either way.' }));
 			return out;
 		}
-		const turned = [...facts.cubes.map((c) => ({ ref: c.ref, name: c.cube.name, rotation: c.cube.rotation })), ...(facts.snapshot.project.boneRig ? facts.snapshot.bones : [])];
-		const crooked = turned.filter(({ rotation }) => rotation.some((a) => !whole(a, 0.5)));
+		const curved = curves(facts), turned = [...facts.cubes.map((c) => ({ ref: c.ref, name: c.cube.name, rotation: c.cube.rotation })), ...(facts.snapshot.project.boneRig ? facts.snapshot.bones : [])];
+		const crooked = turned.filter(({ ref, rotation }) => !curved.has(ref) && rotation.some((a) => !whole(a, 0.5)));
 		if (crooked.length) out.push(find('geo.odd_angle', 'note', crooked.map((c) => c.ref), `Crooked angles: ${names(crooked.map((c) => `${c.name} ${vec(c.rotation)}`), 3)}.`, { limit: 'whole or half degrees', fix: 'Round them. 22.5 and 45 read cleanest for a static tilt.' }));
 		return out;
 	},
@@ -113,9 +140,9 @@ const manyAngles: Rule = {
 	id: 'geo.too_many_angles', area: 'geometry', severity: 'note', from: 'form',
 	about: 'every part tilted by another angle',
 	check(facts) {
-		const byAngle = new Map<string, Ref[]>();
+		const byAngle = new Map<string, Ref[]>(), curved = curves(facts);
 		const add = (ref: Ref, rotation: Vec3) => {
-			for (const a of rotation) if (Math.abs(a) > 0.01) byAngle.set(num(Math.abs(a), 1), [...(byAngle.get(num(Math.abs(a), 1)) ?? []), ref]);
+			if (!curved.has(ref)) for (const a of rotation) if (Math.abs(a) > 0.01) byAngle.set(num(Math.abs(a), 1), [...(byAngle.get(num(Math.abs(a), 1)) ?? []), ref]);
 		};
 		for (const { cube } of facts.cubes) add(cube.ref, cube.rotation);
 		if (facts.snapshot.project.boneRig) for (const bone of facts.snapshot.bones) add(bone.ref, bone.rotation);
@@ -146,6 +173,14 @@ function shownAt(face: FaceFacts, point: Vec3): number | null | undefined {
 	const rgb = face.grid.rgb[row * face.grid.w + col];
 	return rgb < 0 ? null : rgb;
 }
+/** Nobody can see a face that lies inside this cube. A side that is switched off only opens it to those who look the other way. */
+const hides = (cube: CubeFacts, face: FaceFacts) => !cube.plane && cube.faces.every(({ grid }) => !grid || grid.rgb.every((v) => v >= 0))
+	&& FACES.every((side) => cube.faces.some((f) => f.face === side) || dot(outward(cube, side), face.normal) < -0.99);
+const AXIS = { east: 0, west: 0, up: 1, down: 1, south: 2, north: 2 } as const;
+const outward = ({ matrix }: CubeFacts, side: FaceName): Vec3 => {
+	const i = AXIS[side], sign = side === 'west' || side === 'down' || side === 'north' ? -1 : 1, column: Vec3 = [matrix[i], matrix[4 + i], matrix[8 + i]];
+	return column.map((v) => (v * sign) / Math.hypot(...column)) as Vec3;
+};
 /** Share of the patch where both faces are visible and show different colours. Undefined without pixels. */
 function flicker(clash: Clash, cubes: readonly CubeFacts[]): { open: number; differs?: number } {
 	const samples: Vec3[] = [];
@@ -153,7 +188,7 @@ function flicker(clash: Clash, cubes: readonly CubeFacts[]): { open: number; dif
 	let open = 0, differs = 0, known = 0;
 	for (const p of samples) {
 		const lifted = p.map((v, i) => v + clash.a.normal[i] * 0.03) as Vec3;
-		if (cubes.some((cube) => cube !== clash.a.cube && cube !== clash.b.cube && cube.opaque && contains(cube, lifted))) continue;
+		if (cubes.some((cube) => cube !== clash.a.cube && cube !== clash.b.cube && contains(cube, lifted) && hides(cube, clash.a))) continue;
 		const [a, b] = [shownAt(clash.a, p), shownAt(clash.b, p)];
 		// One of them is see-through here: nothing to fight about.
 		if (a === null || b === null) continue;
@@ -163,6 +198,12 @@ function flicker(clash: Clash, cubes: readonly CubeFacts[]): { open: number; dif
 		if (a !== b) differs++;
 	}
 	return { open: open / samples.length, differs: known ? differs / known : undefined };
+}
+/** Just enough in front of the other face, in the numbers bb_edit takes: along the cube's own axis, so its outline stays. */
+function across({ cube: { cube }, face }: FaceFacts, { snapshot }: Facts): string {
+	const step: Vec3 = [0, 0, 0];
+	step[AXIS[face]] = face === 'west' || face === 'down' || face === 'north' ? -0.05 : 0.05;
+	return apply(rotation(cube.rotation, snapshot.project.eulerOrder), step).map((v) => num(v, 3)).join();
 }
 const zfight: Rule = {
 	id: 'geo.zfight', area: 'geometry', severity: 'error', from: 'blockout',
@@ -196,7 +237,7 @@ const zfight: Rule = {
 				const [{ smaller }] = group;
 				return find('geo.zfight', severity, [...new Set(group.flatMap((pair) => [pair.smaller.cube.ref, pair.other.cube.ref]))], `Faces in the same plane flicker${group.every(({ apart }) => apart) ? ' while both bones are at rest' : ''}: ${names(group.map((pair) => say(pair.smaller, pair.other)), 8)}.`, {
 					measured: `${num(group.reduce((sum, { area }) => sum + area, 0), 1)} px² shared`,
-					fix: `Put one of ${group.length > 1 ? 'each pair' : 'them'} clearly in front, 1 px or more, or give ${group.length > 1 ? 'it' : smaller.cube.cube.name} inflate 0.05 or -0.05.`,
+					fix: `Put one of ${group.length > 1 ? 'each pair' : 'them'} 1 px or more in front. Where the surface should stay flat, move one by a hair across it${group.length > 1 ? ', e.g.' : ':'} bb_edit with exact: true and {"ref":"${smaller.cube.ref}","move":[${across(smaller, facts)}]}. Inflate would change the outline too.`,
 				});
 			});
 		});
@@ -237,7 +278,8 @@ const sameSize: Rule = {
 	id: 'geo.same_size', area: 'geometry', severity: 'tell', from: 'form',
 	about: 'no big, medium and small shapes',
 	check(facts) {
-		const boxes = solid(facts).filter((cube) => !cube.overlay);
+		// The cubes of a horn or a blade are one shape.
+		const curved = curves(facts), boxes = solid(facts).filter((cube) => !cube.overlay && !curved.has(cube.ref));
 		if (boxes.length < 5) return [];
 		// Four equal legs are one decision, not four.
 		const sizes = new Map<string, CubeFacts[]>();

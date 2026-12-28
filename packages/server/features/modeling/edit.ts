@@ -8,7 +8,7 @@ import { plainName } from './names.ts';
 import type { EditInput } from './schema.ts';
 import { boneAngles, checkBounds, cubeAngles, limitsOf, onGrid, Snaps, wholeSize, type Limits } from './snap.ts';
 import { afterResize } from './uv.ts';
-import { add, centreOf, map3, round, same, SIDE, SIDES, sizeOf, subtract, tidy, type Side } from './space.ts';
+import { add, centreOf, keepWhole, map3, round, same, SIDE, SIDES, sizeOf, subtract, tidy, type Side } from './space.ts';
 
 type ChangeItem = EditInput['change'][number];
 
@@ -98,9 +98,9 @@ function changeCube(draft: Draft, cube: DraftCube, item: ChangeItem, rules: Rule
 	let from = cube.from, size = before;
 	if (item.size) {
 		size = rules.exact ? tidy(item.size) : rules.snaps.vector(ref, 'size', item.size, wholeSize(cube.name, item.size));
-		if (item.hold) from = held(cube, size, item.hold);
+		if (item.hold) from = held(cube, size, item.hold, rules.exact);
 		// A skull in the middle should not grow to one side only because nobody said so.
-		else if (Math.abs(centreOf(cube)[0] - draft.plane) < 0.01 && size[0] !== before[0]) from = [round(draft.plane - size[0] / 2), from[1], from[2]];
+		else if (Math.abs(centreOf(cube)[0] - draft.plane) < 0.21 && size[0] !== before[0]) from = [round(centreOf(cube)[0] - size[0] / 2), from[1], from[2]];
 	}
 	// What was placed goes with its pivot. A turned cube that only grows keeps it, otherwise the side that is held would swing.
 	let by: Vec3 = [0, 0, 0];
@@ -120,17 +120,18 @@ function changeCube(draft: Draft, cube: DraftCube, item: ChangeItem, rules: Rule
 	else cube.origin = tidy(add(cube.origin, by));
 	if (item.rotation) cube.rotation = rules.snaps.vector(ref, 'rotation', item.rotation, cubeAngles(cube.name, item.rotation, rules.limits, rules.exact));
 	if (item.inflate !== undefined) cube.inflate = item.inflate;
+	if (item.size && cube.boxUv) keepWhole(cube);
 	if (resized) keepDensity(cube, before);
 }
 
-function held(cube: DraftCube, size: Vec3, hold: Side | 'center'): Vec3 {
+function held(cube: DraftCube, size: Vec3, hold: Side | 'center', exact: boolean): Vec3 {
 	const c = centreOf(cube);
 	const from = map3((i) => c[i] - size[i] / 2);
 	if (hold !== 'center') {
 		const { axis, sign } = SIDE[hold];
 		from[axis] = sign > 0 ? cube.to[axis] - size[axis] : cube.from[axis];
 	}
-	return from.map((v) => round(v, 0.5)) as Vec3;
+	return exact ? tidy(from) : (from.map((v) => round(v, 0.5)) as Vec3);
 }
 
 function copyPart(draft: Draft, source: DraftBone | DraftCube, item: EditInput['copy'][number], snaps: Snaps, exact: boolean): void {

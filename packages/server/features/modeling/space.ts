@@ -32,6 +32,20 @@ export const round = (value: number, step = 1e-4) => {
 export const tidy = (v: Vec3): Vec3 => v.map((n) => round(n)) as Vec3;
 export const same = (a: readonly number[], b: readonly number[], within = 1e-4) => a.every((v, i) => Math.abs(v - b[i]) <= within);
 export const sizeOf = (cube: Pick<Cube, 'from' | 'to'>): Vec3 => tidy(subtract(cube.to, cube.from));
+/**
+ * GeckoLib rounds the difference of both corners down before it reads the texture, and 16.5175 - 15.5175 is a hair less
+ * than 1. The cube moves by 0.0001 until its whole sides are whole.
+ */
+export function keepWhole(cube: Pick<Cube, 'from' | 'to'>): void {
+	for (const i of [0, 1, 2]) {
+		const side = Math.round(cube.to[i] - cube.from[i]), start = cube.from[i];
+		if (cube.to[i] - start >= side || side - (cube.to[i] - start) > 1e-3) continue;
+		for (let k = 0; k < 20 && !(cube.to[i] - cube.from[i] >= side); k++) {
+			cube.from[i] = round(start + Math.ceil(k / 2) * (k % 2 ? -1e-4 : 1e-4));
+			cube.to[i] = round(cube.from[i] + side);
+		}
+	}
+}
 export const centreOf = (box: Pick<Cube, 'from' | 'to'>): Vec3 => map3((i) => (box.from[i] + box.to[i]) / 2);
 export const boxCentre = (box: Box): Vec3 => map3((i) => (box.min[i] + box.max[i]) / 2);
 export const boxSize = (box: Box): Vec3 => tidy(subtract(box.max, box.min));

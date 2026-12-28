@@ -2,7 +2,7 @@ import { apply, cubeCorners, cubeTransform, rotation, type Cube, type Snapshot, 
 import { gatherFacts, review } from '@bbmcp/quality';
 import { expect, test } from 'vitest';
 import { closeBend, euler } from '../chain.ts';
-import { block, build, get, mob } from './help.ts';
+import { block, build, edit, get, mob } from './help.ts';
 
 type Chain = NonNullable<Parameters<typeof build>[1]['chain']>[number];
 const chain = (model: Snapshot, item: Chain, more: object = {}) => build(model, { label: 'x', chain: [item], ...more });
@@ -24,7 +24,7 @@ function looksJoined(s: Snapshot, label: string): void {
 	expect(review(s, { stage: 'final', rules: ['geo.zfight', 'geo.floating'] }).findings, label).toEqual([]);
 }
 
-const FANG: Chain = { name: 'fang', at: [8, 10, 8], direction: 'top', toward: 'right', taper: 1, segments: [{ length: 5, width: 4 }, { length: 4, bend: 22.5 }, { length: 4, bend: 22.5 }, { length: 3, bend: 22.5 }] };
+const FANG = { name: 'fang', at: [8, 10, 8], direction: 'top', toward: 'right', taper: 1, segments: [{ length: 5, width: 4 }, { length: 4, bend: 22.5 }, { length: 4, bend: 22.5 }, { length: 3, bend: 22.5 }] } satisfies Chain;
 
 test('a fang on a block: one axis, allowed angles, past 45 degrees the box lies down', () => {
 	const { after, text, snaps } = chain(block(), FANG);
@@ -73,7 +73,7 @@ test('a slanted tusk points where it was told to, and its twin mirrors it', () =
 });
 
 test('a tail with a bone per segment: straight boxes, the bends sit in the bones', () => {
-	const tail: Chain = { name: 'tail', bone: 'body', at: [0, 12, 8], direction: 'back', toward: 'bottom', taper: 1, bones: true, segments: [{ length: 6, width: 4, bend: 20 }, { length: 6, bend: 15 }, { length: 5, bend: -30 }, { length: 5, bend: -20 }] };
+	const tail = { name: 'tail', bone: 'body', at: [0, 12, 8], direction: 'back', toward: 'bottom', taper: 1, bones: true, segments: [{ length: 6, width: 4, bend: 20 }, { length: 6, bend: 15 }, { length: 5, bend: -30 }, { length: 5, bend: -20 }] } satisfies Chain;
 	const base = { bones: [{ name: 'body' }], cubes: [{ name: 'torso', bone: 'body', from: [-4, 6, -8] as Vec3, size: [8, 8, 16] as Vec3 }] };
 	const { after } = chain(mob(), tail, base);
 	const bones = [1, 2, 3, 4].map((i) => get(after, 'bones', `tail_${i}`) as Snapshot['bones'][number]);
@@ -97,6 +97,106 @@ test('segments that are too short for their bend are lengthened or called out', 
 	expect(text).toMatch(/Too short for their bends[^]*claw_2 at least \d+ long/);
 	expect(chain(mob(), { name: 'claw', at: [0, 4, 0], direction: 'front', toward: 'bottom', edge: 'center', segments: [{ length: 4, width: 4 }, { length: 1, bend: 60 }, { length: 3 }] }).snaps.list).toMatchObject([{ ref: 'claw_2', field: 'length' }]);
 	expect(() => chain(mob(), { name: 'claw', at: [0, 4, 0], direction: 'front', toward: 'bottom', segments: [{ length: 4 }] })).toThrow(/width/);
+});
+
+/** Pixels of the side view, 16 to a model pixel, for a chain that goes up and bends to the front. */
+function sideView(s: Snapshot): { filled: (y: number, z: number) => boolean; rows: { y: number; runs: [number, number][] }[] } {
+	const parts = row(s).map((part) => ({ ...part, x: part.corners.reduce((sum, c) => sum + c[0], 0) / 8 }));
+	const filled = (y: number, z: number) => parts.some(({ holds, x }) => holds([x, y, z], 1e-3));
+	const rows = [];
+	for (let y = 0.03; y < 32; y += 1 / 16) {
+		const runs: [number, number][] = [];
+		for (let z = -16; z < 32; z += 1 / 16) if (filled(y, z)) (runs.length && z - runs[runs.length - 1][1] < 0.07 ? (runs[runs.length - 1][1] = z) : runs.push([z, z]));
+		if (runs.length) rows.push({ y, runs });
+	}
+	return { filled, rows };
+}
+
+test('a blade has two smooth outlines: no hole, no notch, no flicker, whole sizes', () => {
+	for (const [model, blade] of [
+		[block(), { length: 15, width: 5, bend: 67.5, lean: -22.5 }], [block(), { length: 14, width: 4, bend: 45 }], [block(), { length: 18, width: 6, thickness: 3, bend: 67.5, tip: 2 }],
+		[mob(), { length: 15, width: 4, bend: 80, lean: -20 }], [mob(), { length: 12, width: 3, thickness: 3, bend: 60 }],
+	] as [Snapshot, NonNullable<Chain['blade']>][]) {
+		const label = JSON.stringify(blade), { after, text } = chain(model, { name: 'fang', at: [8, 0, 8], direction: 'top', toward: 'front', blade });
+		expect(after.cubes.length, label).toBeLessThanOrEqual(9);
+		expect(text).toMatch(/fang: \d cubes, \d along the back and \d along the edge/);
+		for (const cube of after.cubes) {
+			expect(cube.inflate).toBe(0);
+			for (const side of cube.to.map((v, i) => v - cube.from[i])) expect(Math.abs(side - Math.round(side)), label).toBeLessThan(1e-3);
+			// Only sideways off the middle, and only by a hair.
+			expect(Math.abs((cube.from[0] + cube.to[0]) / 2 - 8), label).toBeLessThan(0.21);
+		}
+		const { rows } = sideView(after);
+		rows.forEach(({ runs, y }) => expect(runs.length, `${label} hole at ${y}`).toBe(1));
+		// From one row to the next neither outline jumps: its steepest part leans by 80 degrees, a ledge would be flat.
+		rows.slice(1).forEach(({ runs: [[front, back]], y }, i) => {
+			const [[f, b]] = rows[i].runs;
+			if (y < rows[rows.length - 1].y - 1.5) expect(Math.max(Math.abs(front - f), Math.abs(back - b)), `${label} step at ${y}`).toBeLessThan(0.4);
+		});
+		expect(review(after, { stage: 'final', areas: ['geometry'] }).findings.filter((f) => f.rule !== 'geo.same_size'), label).toEqual([]);
+	}
+});
+
+test('blades of all sorts can be built, and one that cannot says what to change', () => {
+	let failed = 0, count = 0;
+	for (const length of [12, 20]) for (const width of [2, 3, 5]) for (const bend of [45, 67.5, 90]) for (const lean of [-22.5, 0]) {
+		count++;
+		try {
+			const { after } = chain(block(), { name: 'fang', at: [8, 0, 8], direction: 'top', toward: 'front', blade: { length, width, bend, lean } });
+			expect(review(after, { stage: 'final', rules: ['geo.zfight', 'geo.floating', 'geo.odd_angle'] }).findings, `${length} ${width} ${bend} ${lean}`).toEqual([]);
+		} catch (error) {
+			expect(String(error)).toMatch(/cannot narrow/);
+			failed++;
+		}
+	}
+	// Only the short, wide and nearly straight ones.
+	expect(failed / count).toBeLessThan(0.2);
+	expect(() => chain(block(), { name: 'fang', at: [8, 0, 8], direction: 'top', toward: 'front', blade: { length: 6, width: 8, bend: 45 } })).toThrow(/cannot narrow from 8 to 1/);
+	expect(() => chain(block(), { name: 'fang', at: [8, 0, 8], direction: 'top', toward: 'front' })).toThrow(/either `segments` or `blade`/);
+});
+
+test('a blade on a creature: slanted, mirrored, and shorter the next time', () => {
+	const tusk = (length: number) => ({ name: 'left_tusk', bone: 'head', at: [-3, 6, -4], direction: [-2, 0, -1], toward: 'top', mirror: true, blade: { length, width: 3, thickness: 3, bend: 75 } }) as Chain;
+	const head = { bones: [{ name: 'head' }], cubes: [{ name: 'snout', bone: 'head', from: [-4, 4, -6] as Vec3, size: [8, 6, 10] as Vec3 }] };
+	const first = chain(mob(), tusk(12), head).after, own = (s: Snapshot) => s.cubes.filter((c) => /tusk/.test(c.name));
+	expect(own(first).filter((c) => /^right_tusk/.test(c.name))).toHaveLength(own(first).length / 2);
+	expect(review(first, { stage: 'final', rules: ['geo.zfight', 'geo.odd_angle', 'geo.too_many_angles', 'geo.subpixel', 'geo.silhouette_useless'] }).findings).toEqual([]);
+	// Rebuilt as a plain chain: the edge row goes on both sides, what stays keeps its identity and its texture.
+	const { after, text } = chain(first, { ...tusk(12), blade: undefined, segments: [{ length: 5, width: 3 }, { length: 5, bend: 40 }] }, { ...head, replace: true });
+	expect(own(after).map((c) => c.name).sort()).toEqual(['left_tusk_1', 'left_tusk_2', 'right_tusk_1', 'right_tusk_2']);
+	expect(get(after, 'cubes', 'right_tusk_1').uuid).toBe(get(first, 'cubes', 'right_tusk_1').uuid);
+	expect(text).toMatch(/Rebuilt in place: 5 \([^)]*right_tusk_1[^]*New: none\. Removed, because this call does not list them: 12 \(/);
+});
+
+test('a chain says where it steps in and where its root shows', () => {
+	const holder = (z: number, size: number) => ({ cubes: [{ name: 'binding', from: [6.5, 8, z] as Vec3, size: [3, 3, size] as Vec3 }] });
+	const fang: Chain = { name: 'fang', at: [8, 10, 8], direction: 'top', toward: 'front', taper: 1, segments: [{ length: 4, width: 2, depth: 5, bend: -22.5 }, { length: 4, bend: 22.5, depth: 4, width: 2 }, { length: 4, bend: 22.5, depth: 3, width: 2 }, { length: 4, bend: 22.5, depth: 2, width: 1 }] };
+	const narrow = chain(block(), fang, holder(5.5, 5));
+	expect(narrow.text).toMatch(/The root of fang_1 is not quite inside binding: a corner stands 0\.\d px out of it/);
+	expect(narrow.once.join()).toMatch(/fang: its inner side has a step of up to 0\.8 px at fang_2, fang_3, fang_4\. With `blade`/);
+	expect(chain(block(), fang, holder(4, 8)).text).not.toContain('The root of');
+	expect(chain(mob(), { name: 'horn', at: [0, 8, 0], direction: 'top', toward: 'back', segments: [{ length: 6, width: 3 }, { length: 6, bend: 30 }] }).once).toEqual([]);
+});
+
+test('whole sizes stay whole when the format rounds them down', () => {
+	const floored = (s: Snapshot) => s.cubes.flatMap((c) => c.to.map((v, i) => Math.floor(v - c.from[i])));
+	// 16.5175 - 15.5175 is 0.9999999999999982.
+	const { after } = build(mob(), { label: 'x', exact: true, cubes: [{ name: 'tip', from: [-13.9611, 15.5175, -31.6689], size: [5, 1, 1] }] });
+	expect(floored(after)).toEqual([5, 1, 1]);
+	for (let k = 0; k < 40; k++) {
+		const at: Vec3 = [-3 - k * 0.137, 7 + k * 0.211, -9 - k * 0.373];
+		const s = chain(mob(), { name: 'left_tusk', at, direction: [-2, 0.3, -1], toward: 'top', taper: 1, mirror: true, segments: [{ length: 4, width: 3 }, { length: 4, bend: 35 }, { length: 4, bend: 35 }] }).after;
+		expect(floored(s)).toEqual([[4, 3, 3], [4, 2, 2], [4, 1, 1], [4, 3, 3], [4, 2, 2], [4, 1, 1]].flat().map((_v, i) => Math.round(s.cubes[Math.floor(i / 3)].to[i % 3] - s.cubes[Math.floor(i / 3)].from[i % 3])));
+		expect(floored(edit(s, { label: 'x', exact: true, change: [{ ref: 'left_tusk_3', move: [0.0513, 0.0171, 0.0333] }] }).after)).toEqual(floored(s));
+	}
+	// A model from elsewhere: called out, and putting the size again is enough.
+	const other = structuredClone(after);
+	Object.assign(other.cubes[0], { from: [0, 15.5175, 0], to: [5, 16.5175, 1] });
+	const [found] = review(other, { stage: 'final', rules: ['geo.subpixel'] }).findings;
+	expect(found).toMatchObject({ message: expect.stringContaining('a hair smaller than whole pixels: tip'), fix: expect.stringContaining('"size":[5,1,1]') });
+	const mended = edit(other, { label: 'x', change: [{ ref: 'tip', size: [5, 1, 1] }] }).after;
+	expect(floored(mended)).toEqual([5, 1, 1]);
+	expect(review(mended, { stage: 'final', rules: ['geo.subpixel'] }).findings).toEqual([]);
 });
 
 test('the maths', () => {

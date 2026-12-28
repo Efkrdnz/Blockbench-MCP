@@ -1,13 +1,13 @@
-import { FACES, ToolError, type FaceName, type Snapshot, type Vec2, type Vec3, type Vec4 } from '@bbmcp/contract';
+import { FACES, parseRef, ToolError, type FaceName, type Snapshot, type Vec2, type Vec3, type Vec4 } from '@bbmcp/contract';
 import type { Change } from '../../../plugin/features/modeling/wire.ts';
-import { planChain } from './chain.ts';
+import { planChain, type ChainPlan } from './chain.ts';
 import { Draft, type DraftBone, type DraftCube, type DraftNode } from './draft.ts';
 import { apart, findJoint, pickSupport, type Joint, type JointHint, type Part } from './joints.ts';
 import { mirrorPart, sideOf, twinOf } from './mirror.ts';
 import { isCore, plainName, sided } from './names.ts';
 import { boneAngles, checkBounds, cubeAngles, limitsOf, onGrid, Snaps, wholeSize, type Limits } from './snap.ts';
 import type { BuildInput } from './schema.ts';
-import { add, centreOf, map3, same, SIDE, sizeOf, subtract, tidy } from './space.ts';
+import { add, centreOf, map3, round, same, SIDE, sizeOf, subtract, tidy, TOUCH } from './space.ts';
 
 export interface Plan {
 	change: Change;
@@ -57,7 +57,7 @@ export function planBuild(snapshot: Snapshot, asked: BuildInput): Plan {
 	}
 
 	// 2. cubes
-	const listed = new Set<string>();
+	const listed = new Set<string>(), unknown = new Map<string, string[]>();
 	for (const item of cubes) {
 		const given = exact || worked.has(item);
 		const old = draft.taken('cube', item.name) as DraftCube | undefined;
@@ -86,17 +86,22 @@ export function planBuild(snapshot: Snapshot, asked: BuildInput): Plan {
 		if (item.shade !== undefined) cube.shade = item.shade;
 		if (item.visible !== undefined) cube.visible = item.visible;
 		if (item.export !== undefined) cube.export = item.export;
-		if (item.faces) readFaces(draft, cube, item.faces);
-		else if (!reuse) firstFaces(draft, cube);
+		if (!reuse) firstFaces(draft, cube);
+		if (item.faces) for (const name of readFaces(draft, cube, item.faces, exact)) unknown.set(name, [...(unknown.get(name) ?? []), item.name]);
 		checkBounds(item.name, from, to, limits);
 		listed.add(cube.uuid);
 		if (item.index !== undefined) places.push({ node: cube, index: item.index });
 		if (item.mirror) mirrors.push(cube);
 	}
+	for (const [name, parts] of unknown) lines.push(`No texture is called "${name}"${snapshot.textures.length ? `, there is ${snapshot.textures.map((t) => t.name).join(', ')}` : ''}. ${[...new Set(parts)].join(', ')} kept what they had.`);
 	if (replace) {
-		for (const { name, segments } of input.chain) dropOldTail(draft, name, segments.length);
-		for (const bone of named) for (const child of draft.childrenOf(bone.uuid)) if (child.kind === 'cube' && !listed.has(child.uuid)) draft.remove(child);
+		// The other side is made again further down. Its cubes stay, so that they keep their place on the texture.
+		const twins = new Set(mirrors.flatMap((node) => sided(node.name).twin ?? []));
+		for (const { name, mirror } of input.chain) for (const own of mirror ? [name, sided(name).twin ?? name] : [name]) dropOldChain(draft, own, new Set([...bones, ...cubes].map((item) => (own === name ? item.name : (sided(item.name).twin ?? '')))));
+		for (const bone of named) for (const child of draft.childrenOf(bone.uuid)) if (child.kind === 'cube' && !listed.has(child.uuid) && !twins.has(child.name)) draft.remove(child);
 	}
+
+	lines.push(...chains.flatMap(({ roots }) => peeking(draft, roots)));
 
 	// 3. joints, now that every shape is known
 	lines.push(...settleJoints(draft, joints));
@@ -112,7 +117,9 @@ export function planBuild(snapshot: Snapshot, asked: BuildInput): Plan {
 
 	for (const { node, index } of places.sort((a, b) => a.index - b.index)) draft.place(node, node.parent, index);
 	const folders = bones.length && !limits.bones ? ['Bones are only folders in this format: they group cubes in the outliner and never turn.'] : [];
-	return { change: draft.change(input.label), snaps, lines, once: [...folders, ...outerFaces(draft)] };
+	const change = draft.change(input.label);
+	if (replace) lines.push(...rebuilt(draft, change));
+	return { change, snaps, lines, once: [...folders, ...outerFaces(draft), ...chains.flatMap(({ hints }) => hints)] };
 }
 
 /** Names as Java and the outliner like them, wherever this call mentions them. */
@@ -130,14 +137,32 @@ function plainNames(input: BuildInput, snaps: Snaps): BuildInput {
 	for (const item of out.cubes) if (item.on) item.on = { ...item.on, cube: known(item.on.cube) };
 	return out;
 }
-/** A chain that is built again with fewer segments loses the rest. */
-function dropOldTail(draft: Draft, name: string, count: number): void {
-	for (let i = count + 1; ; i++) {
-		const old = [draft.taken('bone', `${name}_${i}`), draft.taken('cube', `${name}_${i}`)].filter((node) => !!node);
-		if (!old.length) return;
-		for (const node of old) if (draft.nodes.has(node.uuid)) draft.remove(node);
-	}
+/** A chain that is built again with fewer cubes, or as a blade, loses the rest. */
+function dropOldChain(draft: Draft, name: string, now: Set<string>): void {
+	const own = new RegExp(`^${name.replace(/[^\w]/g, '\\$&')}_(edge_)?\\d+$`);
+	for (const node of [...draft.nodes.values()]) if (own.test(node.name) && !now.has(node.name) && !node.fresh && draft.nodes.has(node.uuid)) draft.remove(node);
 }
+/** The list of single changes is long and may be cut. This says that nothing got lost. */
+function rebuilt(draft: Draft, change: Change): string[] {
+	const name = (uuid: string) => draft.nodes.get(uuid)?.name ?? draft.original(uuid)!.name;
+	const list = (uuids: string[]) => `${uuids.length} (${uuids.slice(0, 12).map(name).join(', ')}${uuids.length > 12 ? ` and ${uuids.length - 12} more` : ''})`;
+	const kept = change.update.map(({ uuid }) => uuid), made = change.create.map(({ uuid }) => uuid);
+	if (!kept.length && !change.remove.length) return [];
+	return [`Rebuilt in place: ${kept.length ? list(kept) : 'nothing'}. New: ${made.length ? list(made) : 'none'}. Removed, because this call does not list them: ${change.remove.length ? list(change.remove) : 'none'}.`];
+}
+/** The root of a chain sits in something. Where that is a little too narrow, its end shows on the outside. */
+function peeking(draft: Draft, roots: ChainPlan['roots']): string[] {
+	for (const { name, corners } of roots) {
+		const root = draft.taken('cube', name)!;
+		for (const holder of draft.cubes) {
+			if (holder.parent !== root.parent || holder.rotation.some((v) => v !== 0) || roots.some((other) => other.name === holder.name)) continue;
+			const off = corners.map((corner) => Math.max(...map3((i) => Math.max(holder.from[i] - corner[i], corner[i] - holder.to[i])))), most = Math.max(...off);
+			if (off.some((v) => v < -TOUCH) && most > TOUCH && most < 1) return [`The root of ${name} is not quite inside ${holder.name}: a corner stands ${round(most, 0.1)} px out of it. Move \`at\` or make ${holder.name} bigger.`];
+		}
+	}
+	return [];
+}
+
 /** Which face of a left part looks outwards is mixed up again and again while painting. */
 export function outerFaces(draft: Draft): string[] {
 	const side = (node: DraftCube) => (sideOf(draft, node) === 'left' ? 'west' : 'east');
@@ -230,18 +255,37 @@ export function keepDensity(cube: DraftCube, before: Vec3): boolean {
 	return changed;
 }
 
-function readFaces(draft: Draft, cube: DraftCube, faces: NonNullable<CubeInput['faces']>): void {
+/** Returns the textures that do not exist. */
+function readFaces(draft: Draft, cube: DraftCube, faces: NonNullable<CubeInput['faces']>, exact: boolean): string[] {
+	const { project, textures } = draft.snapshot, missing: string[] = [];
 	for (const face of FACES) {
 		const data = faces[face];
 		if (data === undefined) continue;
+		const before = cube.faces[face].texture;
 		if (data === false) {
 			cube.faces[face].texture = null;
 			continue;
 		}
-		const nothing = draft.snapshot.project.singleTexture ? undefined : false;
-		const texture = data.texture === undefined ? nothing : (draft.snapshot.textures.find((t) => t.ref === data.texture || t.name === data.texture)?.uuid ?? nothing);
+		// Left out it stays as it is. A spec says of every face what it wears, also that it wears nothing.
+		let texture = cube.fresh && exact ? (project.singleTexture ? undefined : false) : before === null ? (project.singleTexture ? undefined : (commonTexture(draft, cube) ?? false)) : before;
+		if (data.texture !== undefined) {
+			const found = textureCalled(textures, data.texture);
+			if (found) texture = found.uuid;
+			else if (exact) missing.push(data.texture);
+			else throw new ToolError('NOT_FOUND', `${cube.name} ${face}: no texture is called "${data.texture}".`, textures.length ? `There is ${textures.map((t) => t.ref).join(', ')}. Leave \`texture\` out to keep what the face wears.` : 'There is none yet. Leave `texture` out and make it with bb_texture.');
+		}
 		cube.faces[face] = { uv: data.uv, rotation: data.rotation ?? 0, texture, cullface: data.cullface ?? '', tint: data.tint ?? -1 };
 	}
+	return missing;
+}
+/** By handle, or by its name with or without .png as long as only one has it. */
+function textureCalled(textures: Snapshot['textures'], asked: string): Snapshot['textures'][number] | undefined {
+	const plain = (name: string) => name.toLowerCase().replace(/\.png$/, '');
+	const known = textures.find((t) => t.ref === asked) ?? textures.find((t) => t.uuid.replace(/-/g, '').slice(0, 6) === parseRef(asked).id);
+	if (known) return known;
+	const hits = [(t: { name: string }) => t.name === asked, (t: { name: string }) => plain(t.name) === plain(asked)].map((test) => textures.filter(test)).find((list) => list.length) ?? [];
+	if (hits.length > 1) throw new ToolError('AMBIGUOUS', `${hits.length} textures are called "${asked}".`, `Use a handle: ${hits.map((t) => t.ref).join(', ')}.`);
+	return hits[0];
 }
 
 /** What a bone can hang on: the cubes of the nearest bone above it, or else something bigger it touches. */
