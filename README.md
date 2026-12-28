@@ -8,8 +8,8 @@ running game.
 
 ## Install
 
-Windows: run `npm ci && npm run installer` and double-click `dist/Install-Blockbench-MCP.cmd`. It sets up the server, the
-Blockbench plugin, Claude Code and Codex. Anywhere else: `node dist/blockbench-mcp.mjs`. [What it does exactly](packages/installer/README.md).
+Windows: run `npm ci && npm run installer` and double-click `packages/installer/dist/Install-Blockbench-MCP.cmd`. It sets up the server, the
+Blockbench plugin, Claude Code and Codex. Anywhere else: `node packages/installer/dist/blockbench-mcp.mjs`. [What it does exactly](packages/installer/README.md).
 
 Targets: GeckoLib 4 (Forge 1.20.1, NeoForge and Fabric 1.21.1), vanilla-style entities, Java block and item models.
 
