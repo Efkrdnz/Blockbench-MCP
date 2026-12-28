@@ -33,7 +33,7 @@ async function build(name: string, mappings: Mappings, version: MinecraftVersion
 		return file;
 	});
 	const { ok, stdout, stderr } = await run('javac', ['-encoding', 'UTF-8', '-nowarn', '-d', join(folder, 'out'), ...files]);
-	return { ok, errors: (stdout + stderr).split('\n').filter((line) => line.includes('error:')), folder };
+	return { ok, errors: (stdout + stderr).split(/\r?\n/).filter((line) => line.includes('error:')), folder };
 }
 
 function quadsOf(output: string): Quad[] {
@@ -90,7 +90,7 @@ describe.skipIf(!usable).concurrent.each(MAPPINGS)('the code for a block, %s', (
 		const shapes = async (name: string, boxes: Parameters<typeof blockCode>[0]['boxes']) => {
 			const { errors, folder } = await build(`block-${name}-${mappings}`, mappings, '1.20.1', blockStubs(mappings, blockCode({ to, facing: true, full: false, boxes })));
 			expect(errors).toEqual([]);
-			return (await run('java', ['-cp', join(folder, 'out'), 'thing.Thing'])).stdout.trim().split('\n');
+			return (await run('java', ['-cp', join(folder, 'out'), 'thing.Thing'])).stdout.trim().split(/\r?\n/);
 		};
 		// A step in the west and a post in the north-west: no two directions alike.
 		expect(await shapes('odd', [[0, 0, 0, 4, 8, 16], [0, 8, 0, 2, 16, 3]])).toEqual([
