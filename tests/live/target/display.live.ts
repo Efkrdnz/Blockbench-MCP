@@ -14,6 +14,8 @@ beforeEach(() => rig.reset());
 
 /** Everything the user could notice. */
 const view = () => rig.bb.eval(() => ({
+	// Places are worked out with each picture. Under load the first one may not be drawn yet.
+	fresh: void (Project as any).model_3d.updateWorldMatrix(true, true),
 	mode: Modes.selected.id,
 	selected: Outliner.selected.map((node) => node.uuid),
 	camera: (window as any).Preview.selected.camera.position.toArray(),
@@ -24,8 +26,6 @@ const view = () => rig.bb.eval(() => ({
 test('fit: pictures without touching the user\'s view, one undo step, values in the export', async () => {
 	await rig.open('item');
 	await rig.bb.eval(() => void Cube.all[1].select());
-	// Under load the first picture of the user's view may not be drawn yet, and places are worked out with it.
-	await rig.bb.eval(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 	const before = await view();
 	const answer = await rig.tool('bb_display', { fit: 'handheld', grip: [8, 3, 8], views: ['gui', 'firstperson', 'thirdperson', 'ground'] });
 	expect(await view()).toEqual(before);
