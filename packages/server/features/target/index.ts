@@ -22,6 +22,7 @@ interface Settings {
 	mappings?: Mappings;
 	package?: string;
 	particle?: string;
+	facing?: boolean;
 	/** Fingerprints of the files as we wrote them. A file that still has its fingerprint may be replaced without asking. */
 	written?: Record<string, string>;
 }
@@ -37,7 +38,7 @@ const where = {
 	mappings: z.enum(MAPPINGS).optional().describe('Names used in Java classes. Read from the build files when left out'),
 	package: z.string().regex(/^[a-z_][\w]*(\.[a-z_][\w]*)*$/i, 'must be a Java package').optional().describe('Vanilla entities: package of the model class. Default: <package of the mod>.client.model'),
 };
-type Where = { [K in keyof typeof where]?: z.infer<(typeof where)[K]> } & { particle?: string };
+type Where = { [K in keyof typeof where]?: z.infer<(typeof where)[K]> } & { particle?: string; facing?: boolean };
 
 function merge(stored: Settings, input: Where): Settings {
 	const out: Settings = { ...stored };
@@ -58,6 +59,7 @@ function merge(stored: Settings, input: Where): Settings {
 	if (input.mappings) out.mappings = input.mappings;
 	if (input.package) out.package = input.package;
 	if (input.particle) out.particle = input.particle;
+	if (input.facing !== undefined) out.facing = input.facing;
 	return out;
 }
 
@@ -179,8 +181,9 @@ const exporter = defineTool({
 	name: 'bb_export',
 	title: 'Export for the game',
 	description: [
-		'Writes everything the game needs for the project\'s target into the mod: block or item model, GeckoLib model and animations, or Java model and animation classes, plus the texture and its glow mask. Says which lines of code the mod needs.',
+		'Writes everything the game needs for the project\'s target into the mod: block or item model, GeckoLib model and animations, or Java model and animation classes, plus the texture and its glow mask. Says which lines of code the mod needs: for a block its properties, its facing and a VoxelShape that fits.',
 		'Before anything is written, the files are read back the way Minecraft or GeckoLib reads them and compared with the model: every face, its piece of the texture, every bone, every animated channel at every tick. If something differs, nothing is written and you are told what.',
+		'Faces on the border of a block get their cullface in the file; one set by hand stays.',
 		'Files that someone changed by hand since the last export are left alone unless overwrite is set. check_only does it all except writing.',
 	].join('\n'),
 	scope: 'project',
@@ -188,6 +191,7 @@ const exporter = defineTool({
 	input: {
 		...where,
 		particle: z.string().max(200).optional().describe('Blocks and items: texture of the breaking particles, e.g. minecraft:block/spruce_planks, or a texture of the model. Remembered. Default: the model\'s own'),
+		facing: z.boolean().optional().describe('Blocks: the front (north) turns towards the player who places it. Writes the blockstate with four directions and gives the code for the property. false: it never turns. Remembered'),
 		check_only: z.boolean().default(false).describe('Compare and list the files, write nothing'),
 		companions: z.boolean().default(false).describe('Blocks: also write a simple blockstate and item model if the mod has none'),
 		overwrite: z.boolean().default(false).describe('Replace files that were changed by hand or come from elsewhere. Only when the user agrees'),
@@ -213,7 +217,11 @@ const exporter = defineTool({
 		if (input.particle && !/^java_block|block$|item$/.test(id)) throw new ToolError('BAD_INPUT', `particle is for blocks and items, not for ${id}.`);
 		if (input.particle && id === 'geckolib4.block' && !companions) throw new ToolError('BAD_INPUT', 'The particle texture stands in the block model, which is written only with companions: true.');
 		const kind = settings.kind ?? 'block';
-		const bundle = buildBundle(snapshot, compiled, { target: id, kind, to, companions, particle: settings.particle });
+		const block = (profile.format === 'java_block' && kind === 'block') || id === 'geckolib4.block';
+		if (input.facing !== undefined && !block) throw new ToolError('BAD_INPUT', 'facing is for blocks.');
+		// Asking for another number of directions is asking for the file that holds them.
+		const turns = profile.format === 'java_block' && (input.facing || (input.facing === false && settingsOf(snapshot).facing));
+		const bundle = buildBundle(snapshot, compiled, { target: id, kind, to, companions: companions || !!turns, particle: settings.particle, facing: settings.facing });
 
 		const { differences } = bundle;
 		const list = [...differences.slice(0, 12).map((line) => `  ${line}`), ...(differences.length > 12 ? [`  … ${differences.length - 12} more`] : [])].join('\n');
@@ -227,7 +235,8 @@ const exporter = defineTool({
 			const key = short(ctx, file.path);
 			const there = (await ctx.files.exists(file.path)) ? await ctx.files.read(file.path) : null;
 			const same = !!there && there.equals(Buffer.from(file.data));
-			if (there && file.starter) kept.push(key);
+			// A starter belongs to the mod's author as soon as it is not ours any more, letter by letter.
+			if (there && file.starter && (same || fingerprint(there) !== written[key])) kept.push(key);
 			else if (there && !same && !overwrite && fingerprint(there) !== written[key]) blocked.push(key);
 			else plan.push({ file, key, same });
 		}
@@ -256,7 +265,14 @@ const exporter = defineTool({
 		if (inAssets) lines.push(assets);
 		lines.push(...plan.map(({ key, file, same }) => `  ${inAssets && key.startsWith(assets) ? key.slice(assets.length) : key} · ${file.what}${same ? ' · unchanged' : ''}`));
 		if (kept.length) lines.push(`Already there, left as they are: ${kept.join(', ')}`);
-		if (bundle.usage.length) lines.push('In the mod:', ...bundle.usage.map((line) => `  ${line}`));
+		const state = settings.facing && bundle.files.find((file) => file.what === 'blockstate, four directions');
+		if (state && kept.includes(short(ctx, state.path)) && !(await ctx.files.read(state.path)).equals(Buffer.from(state.data))) lines.push(`That blockstate is not ours, so it was not given the four directions. It needs: ${JSON.stringify(JSON.parse(state.data as string))}`);
+		if (bundle.usage.length) {
+			const said = (ctx.session.data.get('target') as Map<string, string> | undefined) ?? new Map<string, string>(), usage = bundle.usage.join('\n');
+			ctx.session.data.set('target', said);
+			lines.push(...(said.get(snapshot.project.uuid) === usage ? ['In the mod: the same lines as before.'] : ['In the mod:', ...bundle.usage.map((line) => `  ${line}`)]));
+			said.set(snapshot.project.uuid, usage);
+		}
 		for (const text of [...bundle.notes, ...problems.map((problem) => describeProblem(problem).replace('[note] ', ''))]) lines.push(`Note: ${text}`);
 		if (!to.mod) lines.push('These are loose files. In the mod they belong under src/main/resources/assets/<mod id>, Java classes under src/main/java.');
 		return { text: lines.join('\n') };
@@ -271,7 +287,7 @@ const display = defineTool({
 	name: 'bb_display',
 	title: 'How an item sits in hand and inventory',
 	description: [
-		'Sets the display values of an item or block model and shows the result: inventory slot, first person, third person, dropped on the ground. Says for each slot which value moves what, and in first person how much of the screen the item covers.',
+		'Sets the display values of an item or block model and shows the result: inventory slot (large and at its true 64, 32 and 16 px), first person, third person, dropped on the ground. Says for each slot which value moves what, and in first person how much of the screen the item covers.',
 		'fit works all slots out from the model\'s real size. handheld: a sword, tool or staff, blade pointing up in the project; pass grip, the point where the fist closes, and edge, the side that strikes. First person is chosen so that the item stays in the picture. block: like a vanilla block.',
 		'slots sets single values, in degrees, pixels and factors; null clears a slot. Left-hand slots are normally left empty, the game mirrors the right hand.',
 		'Without fit and slots it only shows the current state.',
@@ -286,7 +302,7 @@ const display = defineTool({
 		size: z.number().min(0.1).max(4).default(1).describe('Size in the hand. 1: a model pixel is as large as a pixel of a vanilla sword'),
 		slots: z.partialRecord(z.enum(DISPLAY_SLOTS), slotValues.nullable()).optional().describe('Single slots, applied after fit'),
 		views: z.array(z.enum(Object.keys(VIEWS) as [View, ...View[]])).max(4).default(['gui', 'firstperson', 'thirdperson']).describe('Pictures to return'),
-		picture: z.number().int().min(160).max(1024).default(400).describe('Height of each picture in pixels'),
+		picture: z.number().int().min(160).max(1024).default(400).describe('Height of each picture in pixels. The inventory picture holds the true sizes as well'),
 	},
 	async run({ fit, grip, edge, yaw, size, slots, views, picture }, ctx) {
 		const snapshot = await ctx.snapshot();

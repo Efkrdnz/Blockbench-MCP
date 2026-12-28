@@ -23,6 +23,9 @@ an old revision or any pose can be drawn from any side.
 - `ctx.session.looks`: `kind` is `sheet` or `silhouette` for `bb_look`, `compare`, `filmstrip`. `views` holds the view names (`front`, `left`,
   `front_left`, ..., or `yaw/pitch`). A close-up, a part of the model or a pose is marked `front (partial)`: it does not count as having seen the model.
   `game` stands for the 16-block view. A filmstrip lists the animation handle first.
+- `toldOf(ctx)`: what this session has heard already. Faces without paint are named once, and again only after they had paint.
+- The silhouette of a texture without a single painted pixel is the solid shape.
+- A view with an eye (`player`) has a `zoom` in the filmstrip, so that the model is as large as in a straight view.
 - Default silhouette: front, left, front_left, top.
 - `rasterise` with `samples: 1` gives the number of the visible face per pixel, in Node, without Blockbench. Useful for silhouette and hidden-cube rules.
 

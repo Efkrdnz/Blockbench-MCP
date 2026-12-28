@@ -24,12 +24,16 @@ const view = () => rig.bb.eval(() => ({
 test('fit: pictures without touching the user\'s view, one undo step, values in the export', async () => {
 	await rig.open('item');
 	await rig.bb.eval(() => void Cube.all[1].select());
+	// Under load the first picture of the user's view may not be drawn yet, and places are worked out with it.
+	await rig.bb.eval(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 	const before = await view();
 	const answer = await rig.tool('bb_display', { fit: 'handheld', grip: [8, 3, 8], views: ['gui', 'firstperson', 'thirdperson', 'ground'] });
 	expect(await view()).toEqual(before);
 	expect(answer.images).toHaveLength(4);
 	mkdirSync('.cache', { recursive: true });
 	answer.images.forEach((image, i) => writeFileSync(`.cache/display-${i}.png`, image.data));
+	// Enlarged at 400 px, and beside it GUI scale 4, 2, 1 and scale 1 with larger pixels: 18 to the slot.
+	expect([16, 20].map((at) => answer.images[0].data.readUInt32BE(at))).toEqual([400 + 6 + 17 * 18, 400]);
 	expect(answer.text).toContain('thirdperson_righthand: rotation 0, -90, 10');
 
 	const repeat = await rig.tool('bb_display', { views: ['gui', 'firstperson', 'thirdperson', 'ground'] });

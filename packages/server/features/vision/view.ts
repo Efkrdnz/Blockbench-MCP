@@ -48,7 +48,7 @@ export function painter(show: Show, scene: Scene, colors?: (face: Face) => Rgb):
 	return (face, u, v, out) => {
 		const { bitmap } = face;
 		if (ghost(face)) return plain(GHOST, show === 'silhouette' ? 1 : soft(face.shade), out);
-		if (!bitmap) return plain(show === 'silhouette' ? INK : CLAY, show === 'silhouette' ? 1 : soft(face.shade), out);
+		if (!bitmap || (bitmap.blank && show === 'silhouette')) return plain(show === 'silhouette' ? INK : CLAY, show === 'silhouette' ? 1 : soft(face.shade), out);
 		const x = Math.max(0, Math.min(bitmap.width - 1, Math.floor(u))), y = Math.max(0, Math.min(bitmap.height - 1, Math.floor(v)));
 		const i = (y * bitmap.width + x) * 4;
 		const { data } = bitmap;
@@ -109,7 +109,11 @@ export function drawView(scene: Scene, camera: Camera, options: ViewOptions): Vi
 	const view: View = { image: reduce(raster, width, height), raster, camera, clashes: new Map() };
 	if (show !== 'silhouette') outlineFaces(view, scene, show);
 	if (clashes !== 'off') markClashes(view, scene);
-	if (options.invisible?.size && show !== 'clay' && show !== 'checker') drawInvisible(view, scene, options.invisible);
+	if (options.invisible?.size && show !== 'clay' && show !== 'checker') {
+		// The silhouette of an empty texture is the shape itself.
+		const solid = new Set(show === 'silhouette' ? scene.faces.filter(({ bitmap }) => bitmap?.blank).map(({ part }) => part) : []);
+		drawInvisible(view, scene, new Set([...options.invisible].filter((part) => !solid.has(part))));
+	}
 	if (options.fade) view.image.rect(0, 0, width, height, background, options.fade);
 	if (options.highlight?.size) drawHighlight(view, scene, options.highlight, background, samples);
 	if (options.label !== false) drawLabel(view, background);

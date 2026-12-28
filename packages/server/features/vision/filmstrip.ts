@@ -6,7 +6,7 @@ import { fitText, hex, Image, luminance, mix, textWidth, type Rgb } from './imag
 import { list } from './look.ts';
 import { gap, lanes, lowest, tellingFrames, type Lane } from './motion.ts';
 import { buildScene, scenePoints, type Bounds, type Scene } from './scene.ts';
-import { boundsOrThrow, current, num, parseViews, partsOf, png, remember, VIEW_HELP } from './studio.ts';
+import { boundsOrThrow, current, num, parseViews, partsOf, png, remember, toldOf, VIEW_HELP } from './studio.ts';
 import { backdrop, drawView, INK, mark, PAPER, type Show, type View } from './view.ts';
 
 const GHOSTLY = hex('#2f80ff');
@@ -135,21 +135,25 @@ export const filmstrip = defineTool({
 });
 
 interface Extent {
+	/** Picture pixels per model pixel at scale 1. More than 1 only for an eye that stands somewhere: things there get smaller with the distance. */
+	zoom: number;
 	x: number;
 	y: number;
 	width: number;
 	height: number;
 }
-/** What a view covers at one picture pixel per model pixel. */
-function extentOf(d: Direction, points: readonly Vec3[]): Extent {
-	const flat = points.map((point) => project({ ...d, scale: 1, cx: 0, cy: 0 }, point));
+/** What a view covers at one picture pixel per model pixel, with an eye: per model pixel in the middle of the model. */
+export function extentOf(d: Direction, points: readonly Vec3[]): Extent {
+	const zoom = d.eye ? points.reduce((sum, point) => sum + project({ ...d, scale: 1, cx: 0, cy: 0 }, point)[2], 0) / points.length : 1;
+	const flat = points.map((point) => project({ ...d, scale: zoom, cx: 0, cy: 0 }, point));
 	const [x, y, right, low] = flat.reduce(([x1, y1, x2, y2], [px, py]) => [Math.min(x1, px), Math.min(y1, py), Math.max(x2, px), Math.max(y2, py)], [Infinity, Infinity, -Infinity, -Infinity]);
-	return { x, y, width: right - x, height: low - y };
+	return { zoom, x, y, width: right - x, height: low - y };
 }
-const cellOf = ({ width, height }: Extent, scale: number) => ({ width: Math.max(72, Math.ceil(width * scale) + 2 * MARGIN), height: Math.max(48, Math.ceil(height * scale) + 2 * MARGIN) });
+type Size = Pick<Extent, 'width' | 'height'>;
+const cellOf = ({ width, height }: Size, scale: number) => ({ width: Math.max(72, Math.ceil(width * scale) + 2 * MARGIN), height: Math.max(48, Math.ceil(height * scale) + 2 * MARGIN) });
 function cameraFor(d: Direction, extent: Extent, scale: number): Camera {
 	const cell = cellOf(extent, scale);
-	return { ...d, scale, cx: Math.round((cell.width - extent.width * scale) / 2 - extent.x * scale), cy: Math.round((cell.height - extent.height * scale) / 2 - extent.y * scale) };
+	return { ...d, scale: scale * extent.zoom, cx: Math.round((cell.width - extent.width * scale) / 2 - extent.x * scale), cy: Math.round((cell.height - extent.height * scale) / 2 - extent.y * scale) };
 }
 
 export interface Arrangement {
@@ -168,7 +172,7 @@ export interface Arrangement {
  * The largest scale at which all moments fit into a picture between 4:3 and 16:9. A tall column of small poses is what a client scales down until
  * nothing is left to see. `extra` is the height of the chart below.
  */
-export function arrange(extents: Extent[], count: number, extra: number, size?: number): Arrangement {
+export function arrange(extents: Size[], count: number, extra: number, size?: number): Arrangement {
 	const widest = Math.max(...extents.map(({ width }) => width), 1e-3), highest = Math.max(...extents.map(({ height }) => height), 1e-3);
 	const top = size ? (size - 2 * MARGIN) / widest : Math.min(40, 560 / widest, 560 / highest);
 	// Whoever asks for a size gets it as long as the picture stays whole for the client.
@@ -216,7 +220,9 @@ async function saveGif(ctx: ToolContext, wish: GifWish, scenes: Scene[], times: 
 	if (!look.loop) delays[delays.length - 1] = 60;
 	const data = encodeGif(frames, delays);
 	const path = await ctx.files.write(wish.path, data, { overwrite: wish.overwrite });
-	return `Saved a GIF of ${frames.length} pictures at 20 per second, ${cell.width} x ${cell.height}, ${Math.ceil(data.length / 1024)} kB: ${path}. Any browser plays it. Tell the user.`;
+	const told = toldOf(ctx), first = !told.gif;
+	told.gif = true;
+	return `Saved a GIF of ${frames.length} pictures at 20 per second, ${cell.width} x ${cell.height}, ${Math.ceil(data.length / 1024)} kB: ${path}.${first ? ' Any browser plays it. Tell the user where it is.' : ''}`;
 }
 
 /** Outline of the pose shown before, where the current one does not cover it. */

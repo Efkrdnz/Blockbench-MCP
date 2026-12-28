@@ -65,18 +65,45 @@ export function drawDisplay(view: DisplayView, display: Record<string, DisplayVa
 
 	const { renderer } = Screencam.NoAAPreview;
 	renderer.setPixelRatio(1);
-	// First person is a whole screen, because what counts is how much of it the item covers.
-	const width = view === 'firstperson' ? Math.round((options.size * 16) / 9) : options.size, height = options.size;
-	renderer.setSize(width, height, false);
 	renderer.setClearColor(0x9fb4c8, 1);
-	try {
+	/** The renderer draws every picture into the same canvas. */
+	const shoot = (width: number, height: number): HTMLCanvasElement => {
+		renderer.setSize(width, height, false);
 		renderer.render(scene, camera);
-		const picture: string = renderer.domElement.toDataURL('image/png');
-		return { data: Uint8Array.from(atob(picture.slice(picture.indexOf(',') + 1)), (c) => c.charCodeAt(0)), width, height };
+		return renderer.domElement;
+	};
+	try {
+		// First person is a whole screen, because what counts is how much of it the item covers.
+		const picture = view === 'gui' ? slotSheet(shoot, options.size) : shoot(view === 'firstperson' ? Math.round((options.size * 16) / 9) : options.size, options.size);
+		const { width, height } = picture, url = picture.toDataURL('image/png');
+		return { data: Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (c) => c.charCodeAt(0)), width, height };
 	} finally {
 		renderer.setClearColor(0x000000, 0);
 		for (const thing of spare) thing.dispose();
 	}
+}
+
+/** GUI scales of the game. A slot is 18 pixels wide at scale 1, the item in it 16. */
+const SCALES = [4, 2, 1], SLOT_SIZE = 18, GAP = 6;
+/** The slot enlarged, beside it as the game draws it at GUI scale 4, 2 and 1, and below the smallest one again with every pixel enlarged. */
+function slotSheet(shoot: (width: number, height: number) => HTMLCanvasElement, size: number): HTMLCanvasElement {
+	const sheet = document.createElement('canvas'), true4 = SLOT_SIZE * SCALES[0];
+	const factor = Math.max(1, Math.floor((size - true4 - GAP) / SLOT_SIZE));
+	const right = Math.max(SCALES.reduce((sum, scale) => sum + SLOT_SIZE * scale + GAP, -GAP), SLOT_SIZE * factor);
+	[sheet.width, sheet.height] = [size + GAP + right, size];
+	const paper = sheet.getContext('2d')!;
+	paper.imageSmoothingEnabled = false;
+	paper.fillStyle = '#c6c6c6';
+	paper.fillRect(0, 0, sheet.width, sheet.height);
+	paper.drawImage(shoot(size, size), 0, 0);
+	let x = size + GAP;
+	for (const scale of SCALES) {
+		const side = SLOT_SIZE * scale;
+		paper.drawImage(shoot(side, side), x, 0);
+		if (scale === 1) paper.drawImage(sheet, x, 0, side, side, size + GAP, true4 + GAP, side * factor, side * factor);
+		x += side + GAP;
+	}
+	return sheet;
 }
 
 function put(object: any, m: Matrix) {

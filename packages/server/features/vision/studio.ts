@@ -10,6 +10,19 @@ export interface Take {
 	meshes: Mesh[];
 }
 
+/** What this session has been told already. */
+interface Told {
+	light?: boolean;
+	gif?: boolean;
+	/** Per project: parts and faces without paint. */
+	bare: Map<string, Set<string>>;
+}
+export function toldOf({ session }: ToolContext): Told {
+	const told = (session.data.get('vision') as Told | undefined) ?? { bare: new Map() };
+	session.data.set('vision', told);
+	return told;
+}
+
 const SURFACES = ['mesh', 'texture_mesh', 'billboard'];
 
 export async function current(ctx: ToolContext, motion?: Ref[]): Promise<Take> {

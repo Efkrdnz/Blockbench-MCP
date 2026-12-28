@@ -10,7 +10,8 @@ import { boxQuads, writeJavaAnimations, writeJavaModel, type JavaOptions } from 
 import { MAPPINGS, MINECRAFT, type Mappings, type MinecraftVersion } from '../mod.ts';
 import { compareQuads, snapshotQuads, transformQuad, type Quad } from '../quads.ts';
 import { awkward } from './models.ts';
-import { stubs } from './stubs.ts';
+import { blockCode } from '../blockCode.ts';
+import { blockStubs, stubs } from './stubs.ts';
 
 /** Compiles the generated classes with a real Java compiler and lets them build their model. Skipped where there is no JDK 17. */
 const javac = spawnSync('javac', ['-version'], { encoding: 'utf8' });
@@ -80,5 +81,25 @@ describe.skipIf(!usable).concurrent.each(MINECRAFT.flatMap((minecraft) => MAPPIN
 		expect(ok).toBe(false);
 		expect(errors).toHaveLength(1);
 		expect(errors[0]).toMatch(/ResourceLocation|Identifier|fromNamespaceAndPath|\bof\b|cannot find symbol/);
+	}, 60_000);
+});
+
+describe.skipIf(!usable).concurrent.each(MAPPINGS)('the code for a block, %s', (mappings) => {
+	test('compiles, faces the player, and its shape turns like the model', async ({ expect }) => {
+		const to = { folder: '.', mod: true, resources: '', java: '', modId: 'm', name: 'n', package: 'p', minecraft: '1.20.1', mappings } as const;
+		const shapes = async (name: string, boxes: Parameters<typeof blockCode>[0]['boxes']) => {
+			const { errors, folder } = await build(`block-${name}-${mappings}`, mappings, '1.20.1', blockStubs(mappings, blockCode({ to, facing: true, full: false, boxes })));
+			expect(errors).toEqual([]);
+			return (await run('java', ['-cp', join(folder, 'out'), 'thing.Thing'])).stdout.trim().split('\n');
+		};
+		// A step in the west and a post in the north-west: no two directions alike.
+		expect(await shapes('odd', [[0, 0, 0, 4, 8, 16], [0, 8, 0, 2, 16, 3]])).toEqual([
+			'NORTH',
+			'NORTH 0.0,0.0,0.0,4.0,8.0,16.0 0.0,8.0,0.0,2.0,16.0,3.0',
+			'SOUTH 12.0,0.0,0.0,16.0,8.0,16.0 14.0,8.0,13.0,16.0,16.0,16.0',
+			'WEST 0.0,0.0,12.0,16.0,8.0,16.0 0.0,8.0,14.0,3.0,16.0,16.0',
+			'EAST 0.0,0.0,0.0,16.0,8.0,4.0 13.0,8.0,0.0,16.0,16.0,2.0',
+		]);
+		expect((await shapes('long', [[0, 0, 5, 16, 6, 11]])).slice(1)).toEqual(['NORTH', 'SOUTH', 'WEST', 'EAST'].map((side, i) => `${side} ${i < 2 ? '0.0,0.0,5.0,16.0,6.0,11.0' : '5.0,0.0,0.0,11.0,6.0,16.0'}`));
 	}, 60_000);
 });

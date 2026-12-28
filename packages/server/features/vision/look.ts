@@ -1,9 +1,9 @@
 import type { Ref, Vec3 } from '@bbmcp/contract';
-import { defineTool, z, type Attachment, type ToolOutput } from '../../core/api.ts';
+import { defineTool, z, type Attachment, type ToolContext, type ToolOutput } from '../../core/api.ts';
 import type { Direction } from './camera.ts';
 import { Image, mix, type Rgb } from './image.ts';
 import { addGhosts, buildScene, GHOSTS, scenePoints, unpainted, type Face, type GhostId, type Scene } from './scene.ts';
-import { boundsOrThrow, current, deskOf, frameSheet, fromEyes, measure, num, parseViews, partsOf, png, poseAt, remember, userCamera, VIEW_HELP, type Request, type Take } from './studio.ts';
+import { boundsOrThrow, current, deskOf, frameSheet, fromEyes, measure, num, parseViews, partsOf, png, poseAt, remember, toldOf, userCamera, VIEW_HELP, type Request, type Take } from './studio.ts';
 import { drawRig } from './rig.ts';
 import { drawAtlas } from './atlas.ts';
 import { backdrop, drawView, INK, mark, sheet, type Show, type View } from './view.ts';
@@ -75,7 +75,8 @@ export const look = defineTool({
 		text.unshift(`Model ${measure(bounds)}, from y ${num(bounds.min[1])} to ${num(bounds.max[1])}.`);
 		if (scene.hidden.length) text.push(`Not drawn, hidden by the user: ${list(scene.hidden)}.`);
 		const bare = unpainted(scene);
-		if (mode !== 'clay' && mode !== 'rig') text.push(...bareNotes(scene, bare));
+		// The uv sheet lists empty faces itself.
+		if (mode !== 'clay' && mode !== 'rig' && mode !== 'uv') text.push(...bareNotes(ctx, scene, bare));
 		const partial = !!(only || input.focus || pose);
 		const seen = (view: string) => (partial ? `${view} (partial)` : view);
 
@@ -133,8 +134,9 @@ export const look = defineTool({
 		if (fights.length) text.push(`Faces in the same place (magenta, flickers in the game): ${list(fights, 6, '; ')}.`);
 
 		// Once per session is enough.
-		if (mode === 'textured' && !ctx.session.data.has('vision')) {
-			ctx.session.data.set('vision', { light: true });
+		const told = toldOf(ctx);
+		if (mode === 'textured' && !told.light) {
+			told.light = true;
 			text.push('Light as in the game: top 100%, front and back 80%, left and right 60%, underside 50% of the painted brightness. show "unlit" has the true colours.');
 		}
 		const images = [main];
@@ -239,10 +241,31 @@ function drawGame(scene: Scene, views: { name: string; yaw: number }[]): Image {
 	return sheet([...shots.map(([near, far]) => [near.day, near.night, far.day, far.night]), large]);
 }
 
-export function bareNotes(scene: Scene, { parts, faces }: ReturnType<typeof unpainted>): string[] {
+/** Parts and faces without paint, each one once until somebody paints it: many are left empty on purpose. */
+export function bareNotes(ctx: ToolContext, scene: Scene, { parts, faces }: ReturnType<typeof unpainted>): string[] {
+	const { bare } = toldOf(ctx), { uuid } = ctx.project();
+	const told = bare.get(uuid) ?? new Set<string>();
+	bare.set(uuid, told);
+	const nameOf = (face: Face) => `${scene.parts[face.part].ref} ${face.side ?? 'surface'}`;
+	const news = (names: string[], all: string[]) => {
+		const now = new Set(names), fresh = [...now].filter((name) => !told.has(name));
+		for (const name of all) if (now.has(name)) told.add(name);
+		else told.delete(name);
+		return fresh;
+	};
+	const blank = new Set(scene.faces.flatMap(({ bitmap }) => (bitmap?.blank ? bitmap.ref : [])));
+	const onBlank = new Set(scene.faces.filter(({ bitmap }) => bitmap?.blank).map(({ part }) => part));
 	const out: string[] = [];
-	if (parts.size) out.push(`INVISIBLE, nothing is painted where their faces point: ${list([...parts].map((part) => scene.parts[part].ref))} (dotted magenta).`);
-	if (faces.length) out.push(`See-through faces, nothing painted on them: ${list(faces.map((face) => `${scene.parts[face.part].ref}${face.side ? ` ${face.side}` : ''}`))}.`);
+	const empty = news([...blank], scene.faces.flatMap(({ bitmap }) => bitmap?.ref ?? []));
+	if (empty.length) out.push(`Still empty: ${list(empty)}. show "clay" and "silhouette" have the shape.`);
+	const invisible = news([...parts].filter((part) => !onBlank.has(part)).map((part) => scene.parts[part].ref), scene.parts.map(({ ref }) => ref));
+	if (invisible.length) out.push(`INVISIBLE, nothing is painted where their faces point: ${list(invisible)} (dotted magenta).`);
+	const open = new Map<string, string[]>();
+	for (const name of news(faces.filter(({ bitmap }) => !bitmap?.blank).map(nameOf), scene.faces.map(nameOf))) {
+		const [ref, side] = name.split(' ');
+		open.set(ref, [...(open.get(ref) ?? []), side]);
+	}
+	if (open.size) out.push(`New see-through faces, fine if meant: ${list([...open].map(([ref, sides]) => `${ref} ${sides.join('+')}`), 6)}.`);
 	return out;
 }
 

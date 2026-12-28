@@ -1,5 +1,7 @@
-import { resolveRef, TARGETS, ToolError, type Animation, type Snapshot, type TargetId } from '@bbmcp/contract';
+import { resolveRef, TARGETS, ToolError, type Animation, type FaceName, type Snapshot, type TargetId, type Vec3 } from '@bbmcp/contract';
+import { blockCode, fillsBlock, onBorder, outline } from './blockCode.ts';
 import { readBlockModel, type BlockModelJson, type DisplayJson } from './blockModel.ts';
+import { explain } from './causes.ts';
 import { bakedKeys, boneOf, checkTracks, gameKeys, isExpression, LIMITS, type GameTrack, type Player } from './curves.ts';
 import { playGeoAnimations, writeGeoAnimations, type Effects, type GeoAnimationJson } from './geoAnimation.ts';
 import { readGeo, type GeoJson } from './geoModel.ts';
@@ -9,6 +11,7 @@ import { resourceName, unique } from './names.ts';
 import { paths, type Destination, type Kind } from './placement.ts';
 import { decodePng, encodePng } from './png.ts';
 import { compareBones, compareQuads, snapshotQuads } from './quads.ts';
+import { otherSide } from './sides.ts';
 
 export interface OutputFile {
 	path: string;
@@ -35,6 +38,8 @@ export interface BundleOptions {
 	companions: boolean;
 	/** Texture of the breaking particles: a resource such as minecraft:block/stone, or a texture of the model. */
 	particle?: string;
+	/** Blocks: the front turns towards whoever places it. Undefined: nobody has thought about it. */
+	facing?: boolean;
 }
 /** What Blockbench's own exporter delivers. */
 export interface Compiled {
@@ -50,7 +55,13 @@ export function toJson(value: unknown): string {
 }
 
 /** `snapshot` needs pixels, and motion when the target has animations. */
-export function buildBundle(snapshot: Snapshot, compiled: Compiled, { target, kind, to, companions, particle }: BundleOptions): Bundle {
+export function buildBundle(snapshot: Snapshot, compiled: Compiled, options: BundleOptions): Bundle {
+	const bundle = build(snapshot, compiled, options);
+	bundle.differences = explain(snapshot, bundle.differences);
+	return bundle;
+}
+
+function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, companions, particle, facing }: BundleOptions): Bundle {
 	const bundle: Bundle = { files: [], differences: [], checked: [], notes: [], usage: [] };
 	const at = paths(target, kind, to);
 	const profile = TARGETS[target];
@@ -79,6 +90,11 @@ export function buildBundle(snapshot: Snapshot, compiled: Compiled, { target, ki
 		if (chosen.link ?? chosen.ref) out.textures.particle = chosen.link ?? links.get(chosen.ref!)!;
 		if (kind === 'block') warnParticle(bundle, snapshot, chosen.ref);
 		const { textures: _textures, parent: _parent, ...rest } = model;
+		if (kind === 'block' && rest.elements) {
+			rest.elements = structuredClone(rest.elements);
+			const culled = cull(out, rest.elements);
+			if (culled) bundle.notes.push(`cullface set on ${culled} face${culled === 1 ? '' : 's'} at the block border, so that a solid neighbour hides ${culled === 1 ? 'it' : 'them'}.`);
+		}
 		if (shining.length) {
 			const ids = new Map(textures.map((t) => [t.ref, t.id]));
 			const key = to.loader === 'neoforge' && to.minecraft !== '1.20.1' ? 'neoforge_data' : 'forge_data';
@@ -96,9 +112,14 @@ export function buildBundle(snapshot: Snapshot, compiled: Compiled, { target, ki
 		const read = readBlockModel(JSON.parse(text)).map((quad) => ({ ...quad, texture: back.get(quad.texture!) }));
 		compare(bundle, [...quads, ...shining], read);
 		if (kind === 'item' && !Object.keys(compiled.display).length) bundle.notes.push('No display values yet: the item will sit wrong in the hand and the inventory. Set them with bb_display.');
-		if (companions && kind === 'block') starters(bundle, at, to, { parent: `${to.modId}:block/${to.name}` });
-		if (kind === 'block' && !rest.render_type && [...used].some((ref) => hasHoles(snapshot, ref))) {
-			bundle.notes.push(`The texture has transparent pixels. ${to.mappings === 'yarn' ? 'Register the block with BlockRenderLayerMap as cutout' : 'Add "render_type": "minecraft:cutout" to the model or set the cutout render type in code'}, otherwise they show up black.`);
+		if (companions && kind === 'block') starters(bundle, at, to, { parent: `${to.modId}:block/${to.name}` }, facing);
+		if (kind === 'item') return bundle;
+		const holes = [...used].some((ref) => hasHoles(snapshot, ref));
+		bundle.usage.push(...blockCode({ to, facing: !!facing, full: !holes && fillsBlock(snapshot), boxes: outline(snapshot) }));
+		const other = facing === undefined && otherSide(snapshot);
+		if (other) bundle.notes.push(`The ${other} looks clearly different from the front, but the blockstate has one variant, so the front always points north. Pass facing: true for a block that turns towards the player, facing: false if it should not.`);
+		if (!rest.render_type && holes) {
+			bundle.notes.push(`The texture has transparent pixels. ${to.mappings === 'yarn' || to.loader === 'fabric' ? 'Register the block with BlockRenderLayerMap as cutout' : 'Add "render_type": "minecraft:cutout" to the model or set the cutout render type in code'}, otherwise they show up black.`);
 		}
 		return bundle;
 	}
@@ -119,6 +140,8 @@ export function buildBundle(snapshot: Snapshot, compiled: Compiled, { target, ki
 	if (profile.format === 'geckolib_model') {
 		const geo = structuredClone(compiled.geo!);
 		geo['minecraft:geometry'][0].description.identifier = `geometry.${to.name}`;
+		// 4.999999999 is what a computer makes of 5. Blockbench lays out box UV for 5, GeckoLib would for 4.
+		for (const cube of geo['minecraft:geometry'][0].bones?.flatMap((bone) => bone.cubes ?? []) ?? []) cube.size = cube.size.map((v) => (Math.abs(v - Math.round(v)) < 1e-7 ? Math.round(v) : v)) as Vec3;
 		const text = toJson(geo);
 		bundle.files.unshift({ path: at.geo, data: text, what: 'GeckoLib model' });
 		const read = readGeo(JSON.parse(text));
@@ -146,6 +169,7 @@ export function buildBundle(snapshot: Snapshot, compiled: Compiled, { target, ki
 		}
 		if (at.group === 'armor') bundle.usage.push(`Files lie under geo/armor, animations/armor and textures/armor. Point your GeoModel at ${to.modId}:geo/armor/${to.name}.geo.json.`);
 		else bundle.usage.push(`new Defaulted${at.group[0].toUpperCase()}${at.group.slice(1)}GeoModel<>(${identifier(to.name)}) finds all of them.`);
+		if (target === 'geckolib4.block') bundle.usage.push(...blockCode({ to, facing: !!facing, full: false, boxes: outline(snapshot, true) }));
 		if (glow) bundle.usage.push('Glow: addRenderLayer(new AutoGlowingGeoLayer<>(this)); in the constructor of the renderer.');
 		if (snapshot.animations.length) bundle.usage.push(`Animation names: ${snapshot.animations.map((a) => a.name).join(', ')}`);
 		return bundle;
@@ -291,8 +315,24 @@ function pushTexture(bundle: Bundle, snapshot: Snapshot, ref: string, path: stri
 	}
 }
 
-function starters(bundle: Bundle, at: ReturnType<typeof paths>, to: Destination, item: BlockModelJson): void {
-	bundle.files.push({ path: at.blockstate, data: toJson({ variants: { '': { model: `${to.modId}:block/${to.name}` } } }), what: 'blockstate', starter: true });
+/** Gives faces on the border their cullface where nobody has set one, and says how many. */
+function cull(head: BlockModelJson, elements: NonNullable<BlockModelJson['elements']>): number {
+	let count = 0;
+	for (const element of elements) {
+		const quads = readBlockModel({ ...head, elements: [element] });
+		Object.entries(element.faces).forEach(([side, face], i) => {
+			if (face.cullface || !onBorder(quads[i], side as FaceName)) return;
+			face.cullface = side;
+			count++;
+		});
+	}
+	return count;
+}
+
+function starters(bundle: Bundle, at: ReturnType<typeof paths>, to: Destination, item: BlockModelJson, facing?: boolean): void {
+	const model = `${to.modId}:block/${to.name}`;
+	const variants = facing ? Object.fromEntries(['north', 'east', 'south', 'west'].map((side, i) => [`facing=${side}`, { model, ...(i && { y: i * 90 }) }])) : { '': { model } };
+	bundle.files.push({ path: at.blockstate, data: toJson({ variants }), what: facing ? 'blockstate, four directions' : 'blockstate', starter: true });
 	bundle.files.push({ path: at.itemModel, data: toJson(item), what: 'item model', starter: true });
 }
 

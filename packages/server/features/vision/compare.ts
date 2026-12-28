@@ -44,7 +44,7 @@ export const compare = defineTool({
 		const show: Show = input.show;
 		const scenes = [before, later].map((take) => buildScene(take.snapshot, { meshes: take.meshes }));
 		const bare = scenes.map(unpainted);
-		const text = [title, ...(show === 'clay' ? [] : bareNotes(scenes[1], bare[1]))];
+		const text = [title, ...(show === 'clay' || later !== now ? [] : bareNotes(ctx, scenes[1], bare[1]))];
 		const images: Image[] = [];
 		const looked: string[] = [];
 		const shown = scenes.filter((scene) => scene.faces.length);
