@@ -131,6 +131,7 @@ export class Runner {
 	}
 
 	#find(handle: string | undefined): OpenProject & { instance: string } {
+		if (!this.#bridge.peers.length) throw new ToolError('NO_BLOCKBENCH', 'The connection to Blockbench was just lost.', 'If it was closed, ask the user to open it again. Then call bb_status and bb_context.');
 		const projects = openProjects(this.#bridge.peers);
 		if (!projects.length) throw new ToolError('NO_PROJECT', 'No project is open in Blockbench.', 'Create one with bb_project.');
 		if (handle) {
