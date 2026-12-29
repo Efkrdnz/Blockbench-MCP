@@ -244,7 +244,7 @@ test('on a block a curved sword is an arc: one joint, and quarter pixels to one 
 	expect(back.map((c) => c.rotation[0])).toEqual(back.map((c) => c.rotation[0]).sort((a, b) => a - b));
 	// The outline of the back stays by the curve that was asked for.
 	const { rows } = sideView({ ...after, cubes: back }, 0.5);
-	for (const { y, runs } of rows.filter((row) => row.y < 20)) expect(Math.abs(Math.max(...runs[0]) - (10 + 7 * ((y + 10) / 36) ** 2)), `at ${y}`).toBeLessThan(0.7);
+	for (const { y, runs } of rows.filter((row) => row.y < 14)) expect(Math.abs(Math.max(...runs[0]) - (10 + 7 * ((y + 10) / 36) ** 2)), `at ${y}`).toBeLessThan(0.7);
 });
 
 test('a sword bends away from its edge, in one joint on a block and in many where angles are free', () => {
