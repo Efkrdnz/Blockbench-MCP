@@ -8,6 +8,7 @@ import { match } from '../match.ts';
 import { planTrace } from '../plan.ts';
 import { groups } from '../picture.ts';
 import type { PartInput } from '../schema.ts';
+import { thickness, type Body } from '../relief.ts';
 import { planSkin, straighten } from '../skin.ts';
 import { segments, spine } from '../spine.ts';
 import { asSprite } from '../sprite.ts';
@@ -74,6 +75,29 @@ test('no hole: every side of a box that is not covered by its own part is painte
 	}
 });
 
+test('twice as fine: same boxes, more drawing, every face as large on the texture as before', () => {
+	const reading = read(lantern(), note, { size: 40 }), parts: PartInput[] = [{ name: 'blade', area: 'rest', role: 'blade', ramp: 'glass' }];
+	const coarse = trace(gecko(), reading, parts), fine = trace(gecko(), reading, parts, { pixels: 2 });
+	const shape = ({ model }: typeof fine) => model.cubes.map(({ from, to, faces }) => [from, to, FACES.map((face) => faces[face].uv)]);
+	expect(shape(fine).map(([from, to]) => [from, to])).toEqual(shape(coarse).map(([from, to]) => [from, to]));
+	const [texture] = fine.model.textures;
+	expect(texture.width).toBe(2 * fine.model.project.uvWidth);
+	for (const c of fine.model.cubes) for (const face of ['north', 'south'] as const) {
+		const [a, b, x, y] = c.faces[face].uv;
+		expect([Math.abs(x - a), Math.abs(y - b)]).toEqual([c.to[0] - c.from[0], c.to[1] - c.from[1]]);
+	}
+	const { picture } = fine.plan.drawings[0], small = coarse.plan.drawings[0].picture, at = (p: typeof picture, x: number, y: number) => p.data.subarray((y * p.w + x) * 4, (y * p.w + x) * 4 + 4).join();
+	expect([picture.w, picture.h]).toEqual([small.w * 2, small.h * 2]);
+	let differ = 0;
+	for (let y = 0; y < small.h; y++) for (let x = 0; x < small.w; x++) {
+		const own = [0, 1, 2, 3].map((i) => at(picture, x * 2 + (i & 1), y * 2 + (i >> 1)));
+		// Nothing of a filled pixel is empty, and nothing beside the outline is filled.
+		expect(own.every((c) => c.endsWith(',255'))).toBe(at(small, x, y).endsWith(',255'));
+		if (new Set(own).size > 1) differ++;
+	}
+	expect(differ).toBeGreaterThan(10);
+});
+
 test('a second call touches only the parts it names', () => {
 	const reading = axe(), { plan, model } = trace(block(), reading, PARTS);
 	reading.note = plan.note;
@@ -125,6 +149,16 @@ test('traced from a picture: turned upright, few boxes, and close to the picture
 	expect(plan.palette.ramps.map(({ name }) => name).sort()).toEqual(['glass', 'wood']);
 	// A model that is not like it gets no good mark.
 	expect(match({ ...model, cubes: model.cubes.slice(0, 2) }, [], reading, 'front').outline).toBeLessThan(0.6);
+});
+
+test('a long blade is thinner at its free end than at the guard, whichever way up it is drawn', () => {
+	const w = 9, h = 50, on = new Uint8Array(w * h), joined = new Uint8Array(w * h);
+	for (let y = 0; y < h; y++) for (let x = 1; x < 8; x++) (y < 40 ? on : joined)[y * w + x] = 1;
+	const body: Body = { form: 'sharp', depth: 4, edge: 1, bevel: 1, sides: ['left'], steps: 4 }, up = thickness({ w, h, on, joined }, body);
+	const middle = [2, 14, 35].map((y) => up[y * w + 5]);
+	expect(middle).toEqual([2, 3, 4]);
+	const down = thickness({ w, h, on: on.slice().reverse(), joined: joined.slice().reverse() }, { ...body, sides: ['right'] });
+	expect([...down].reverse()).toEqual([...up]);
 });
 
 test('a bent claw becomes a few straight pieces that get thinner and end at its tip', () => {

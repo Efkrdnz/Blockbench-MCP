@@ -6,8 +6,7 @@ import { MATERIALS as PAINT, type Material } from './materials.ts';
 import { REFERENCE } from './reference.ts';
 import { TOPICS as KINDS } from './topics.ts';
 
-const TOPICS: Record<string, string> = { ...KINDS, reference: REFERENCE, flat: FLAT };
-const TOPICS: Record<string, string> = { ...KINDS, flat: FLAT, effects: EFFECTS };
+const TOPICS: Record<string, string> = { ...KINDS, reference: REFERENCE, flat: FLAT, effects: EFFECTS };
 const MATERIALS: Record<string, Material> = { ...PAINT, ...CUTOUTS };
 
 const names = [...Object.keys(TOPICS), ...Object.keys(MATERIALS)] as [string, ...string[]];

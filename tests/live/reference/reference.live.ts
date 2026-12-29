@@ -120,6 +120,31 @@ test('a photo of a thing: traced, compared, and the comparison notices when a pa
 	expect((await rig.attempt('bb_reference', { picture: 'nothing.png' })).text).toMatch(/NOT_FOUND/);
 });
 
+test('twice as fine: the texture has twice the pixels, and takes more from the picture', async () => {
+	const shades = async (pixels: 1 | 2) => {
+		await rig.reset();
+		await start('geckolib4.item');
+		await rig.tool('bb_reference', { picture: 'blade.png', size: 40 });
+		const { text } = await rig.tool('bb_trace', { pixels, parts: [{ name: 'blade', area: 'rest', role: 'blade', ramp: 'glass' }] });
+		expect(Number(/(\d+)%/.exec(text)![1])).toBeGreaterThan(80);
+		return rig.bb.eval(() => {
+			const { width, height, canvas } = Texture.all[0], { data } = canvas.getContext('2d')!.getImageData(0, 0, width, height), by = width / (Project as any).texture_width;
+			// Model pixels with more than one colour in them.
+			let mixed = 0;
+			for (let y = 0; y < height; y += by) for (let x = 0; x < width; x += by) {
+				const own = new Set<string>();
+				for (let i = 0; i < by * by; i++) own.add([...data.slice(((y + Math.floor(i / by)) * width + x + (i % by)) * 4, ((y + Math.floor(i / by)) * width + x + (i % by)) * 4 + 4)].join());
+				if (own.size > 1) mixed++;
+			}
+			return { by, mixed };
+		});
+	};
+	expect(await shades(1)).toEqual({ by: 1, mixed: 0 });
+	const fine = await shades(2);
+	expect(fine.by).toBe(2);
+	expect(fine.mixed).toBeGreaterThan(20);
+});
+
 test('a drawing laid over a box from the side paints all six sides, as one undo step', async () => {
 	await start('geckolib4.entity');
 	await rig.tool('bb_reference', { picture: 'blade.png', size: 40 });

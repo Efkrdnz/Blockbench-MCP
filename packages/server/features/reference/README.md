@@ -1,0 +1,42 @@
+# reference: from a picture or a sprite to a model
+
+The AI understands the picture (what is blade, claw, grip), these tools measure, place, paint and compare. The plugin half (`packages/plugin/features/reference`)
+only turns files into pixels, because Blockbench is a browser and reads every format. Building goes through `flat.apply`, so each call is one undo step.
+
+| Tool | What it does |
+| --- | --- |
+| `bb_reference` | reads a file, or a picture the user dragged into Blockbench. Cuts the thing out, takes shine and lightning apart, turns it upright, lays a grid over it, names its materials |
+| `bb_trace` | areas of that grid become parts: boxes with a thickness for their role, painted from the picture. Called again it touches only the named parts |
+| `bb_skin` | lays the picture over a model that is built already: `view` for all of it at once, `faces` for single sides seen at an angle |
+| `bb_match` | picture, model and difference from the same side, with two numbers |
+
+| File | What it does |
+| --- | --- |
+| `cutout.ts` | background, soft shine, holes. Pixel art without an empty pixel is a tile, all of it belongs to it |
+| `sprite.ts` | finds pixel art, also enlarged, and brings it back to its own size |
+| `grid.ts` | the model grid on the picture at any angle; which pixels are filled, tips included |
+| `palette.ts`, `shade.ts` | materials, ramps, shades in clusters instead of noise, the drawn outline left out |
+| `bolts.ts`, `effects.ts` | lines of light, and the `bb_effect` call that follows from them |
+| `relief.ts` | thickness from outline and role (sharp, round, plate, flat), few boxes from that, the rest one flat drawing in the middle |
+| `spine.ts` | curved claws as a few straight pieces |
+| `plan.ts` | everything about one trace before anything is changed |
+| `skin.ts`, `wrap.ts` | the picture on sides of cubes |
+| `match.ts`, `show.ts` | comparison and the pictures in the answers |
+| `state.ts` | what is remembered in the project (`ext.reference`), so that work goes on after a restart |
+
+## Decisions
+
+- **Sprites** keep every pixel from the front and, mirrored, from behind. Only thickness is added.
+- **Thickness** follows the role: a blade is thin at its sharp sides and towards its free end, a grip is as deep as wide, `over` parts stand out on both sides.
+- **Level of detail** decides size on the grid, number of thicknesses, smallest box and budget of cubes. The front outline stays the same whatever the budget is.
+- **`pixels: 2`** (or `pixels` in the brief) samples the picture twice as finely for the texture. Shape and boxes stay. For this `flat.apply` and `flat/sheet.ts` know patches with several pixels per model pixel.
+- **Fronts stay in one piece** on the texture, so a part can be repainted like any sprite.
+
+## Known weak spots, and what was not tested
+
+- A picture with a busy background needs `solid` and `empty` points by hand. There is no recognition of things.
+- Claws below 3 px become stubs. Curved ones are stairs unless they are turned, and turned pieces show small steps at their joints.
+- The back is a mirror image. What only the side would show has to be built.
+- `bb_skin view` gives each cube its main material; a face with eyes and mouth has to be painted afterwards. It paints whole model pixels, also on a finer texture.
+- Targets with box UV only (vanilla entities) cannot be traced, only skinned.
+- Not tested: inside the game, Blockbench on Windows and macOS, photographs (only drawings and renders).

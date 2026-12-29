@@ -17,8 +17,8 @@ export interface Layout {
 	shared: number;
 }
 
-/** Places pictures on the texture and points the faces at them. The same drawing is stored once, however often and whichever way round it is used. */
-export function layOut(snapshot: Snapshot, texture: Texture | undefined, skins: readonly Skin[], freed: ReadonlySet<string>, square: boolean): Layout {
+/** `fine`: pixels per model pixel in the pictures. Places pictures on the texture and points the faces at them. The same drawing is stored once, however often and whichever way round it is used. */
+export function layOut(snapshot: Snapshot, texture: Texture | undefined, skins: readonly Skin[], freed: ReadonlySet<string>, square: boolean, fine = 1): Layout {
 	const { uvWidth, uvHeight, singleTexture } = snapshot.project;
 	const others = snapshot.textures.filter((t) => t !== texture);
 	const fixed = !singleTexture && others.length > 0;
@@ -27,8 +27,8 @@ export function layOut(snapshot: Snapshot, texture: Texture | undefined, skins: 
 	const sizes = fixed ? [[uvWidth, uvHeight] as Vec2] : [...(empty ? [] : [[uvWidth, uvHeight] as Vec2]), ...sizesFor(square).filter(([w, h]) => empty || (w >= uvWidth && h >= uvHeight && w * h > uvWidth * uvHeight))];
 	const taken = occupied(snapshot, texture, freed);
 	for (const size of sizes) {
-		const sheet = new Sheet(size, taken);
-		if (skins.every((skin) => sheet.add(skin))) return { size, patches: [...taken.clear, ...sheet.patches], shared: sheet.shared };
+		const sheet = new Sheet(size, taken, fine);
+		if (skins.every((skin) => sheet.add(skin))) return { size, patches: [...taken.clear, ...(fine > 1 ? sheet.patches.map((patch) => ({ ...patch, w: patch.w / fine, h: patch.h / fine, fine })) : sheet.patches)], shared: sheet.shared };
 	}
 	throw new ToolError('BAD_INPUT', fixed ? `The drawings do not fit on ${texture?.ref ?? 'the texture'}: with several textures its ${uvWidth}x${uvHeight} px cannot grow.` : 'The drawings do not fit on a 512x512 texture.', fixed ? 'Draw on a texture of their own: pass a new name as `texture`.' : 'Draw fewer or smaller planes, or use one drawing several times with like.');
 }

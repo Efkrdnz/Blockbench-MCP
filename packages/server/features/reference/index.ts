@@ -154,7 +154,7 @@ const trace = defineTool({
 				else parts.push(item);
 			}
 			if (!parts.length) throw new ToolError('BAD_INPUT', 'No parts yet.', 'Say what the thing consists of, see the example.');
-			const plan = planTrace(snapshot, reading, parts, { label: input.label, detail, named: input.parts.map(({ name }) => name), ...(typeof cubes === 'number' ? { cubes } : {}), ...(input.at ? { at: input.at as Vec3 } : {}), ...(input.texture ? { texture: input.texture } : {}) });
+			const plan = planTrace(snapshot, reading, parts, { label: input.label, detail, named: input.parts.map(({ name }) => name), pixels: input.pixels ?? (snapshot.meta.brief as { pixels?: number } | undefined)?.pixels ?? 1, ...(typeof cubes === 'number' ? { cubes } : {}), ...(input.at ? { at: input.at as Vec3 } : {}), ...(input.texture ? { texture: input.texture } : {}) });
 			const asText = (drawings: typeof plan.drawings) => drawings.flatMap(({ name, rows, x, y, angle, piece }) => [piece ? `${name}_${piece}, box along its curve (repaint it with bb_paint):` : `${name}, rows_at [${x},${y}]${angle ? ` on its own grid, turned by ${angle}` : ''}:`, ...rows.map((row) => `  ${row}`)]);
 			if (!plan.uuids.length && !plan.sketch.remove.length) return { text: ['Nothing changed: the parts already look like this.', ...plan.lines, ...(input.grid ? ['Pixels as traced, without what was painted later:', ...asText(plan.drawings.filter(({ name }) => !input.parts.length || input.parts.some((part) => part.name === name)))] : [])].join('\n') };
 			const { value } = await ctx.call<Sketched>('flat.apply', plan.sketch);

@@ -102,10 +102,10 @@ function drawOn(texture: BB.Texture, patches: readonly Patch[], uvWidth: number)
 		surface.ctx.putImageData(old, 0, 0);
 		surface.offset = [0, 0];
 	}
-	for (const { x, y, w, h, rgba } of patches) {
+	for (const { x, y, w, h, rgba, fine: own = 1 } of patches) {
 		const small = Uint8ClampedArray.from(atob(rgba), (c) => c.charCodeAt(0)), large = new ImageData(w * fine, h * fine);
 		for (let row = 0; row < h * fine; row++) for (let col = 0; col < w * fine; col++) {
-			const from = (Math.floor(row / fine) * w + Math.floor(col / fine)) * 4;
+			const from = (Math.floor((row * own) / fine) * w * own + Math.floor((col * own) / fine)) * 4;
 			large.data.set(small.subarray(from, from + 4), (row * w * fine + col) * 4);
 		}
 		for (let frame = 0; frame < frames; frame++) surface.ctx.putImageData(large, x * fine, y * fine + (frame * height) / frames);

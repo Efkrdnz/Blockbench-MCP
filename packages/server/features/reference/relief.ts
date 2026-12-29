@@ -38,8 +38,8 @@ export function thickness(shape: Shape, body: Body): Uint8Array {
 	if (form === 'plate') return out.map((_, i) => (on[i] ? depth : 0));
 	const both = Uint8Array.from(on, (v, i) => v | joined[i]);
 	if (form === 'sharp') {
-		const away = distanceTo(shape, both, body.sides);
-		for (let i = 0; i < w * h; i++) if (on[i]) out[i] = Math.min(depth, body.edge + Math.max(0, Math.round(((away[i] - 1) / body.bevel) * (depth - body.edge))));
+		const away = distanceTo(shape, both, body.sides), slim = taper(shape, depth);
+		for (let i = 0; i < w * h; i++) if (on[i]) out[i] = Math.min(slim(i), body.edge + Math.max(0, Math.round(((away[i] - 1) / body.bevel) * (depth - body.edge))));
 	} else {
 		// Like a stick or a horn: as thick as it is wide at that place, thinner towards both sides.
 		for (let i = 0; i < w * h; i++) {
@@ -49,6 +49,22 @@ export function thickness(shape: Shape, body: Body): Uint8Array {
 		}
 	}
 	return fewer(out, on, body.steps);
+}
+
+/** A long blade gets thinner towards its free end, as a forged one does. Otherwise it looks like a plank from its edge. */
+function taper({ w, h, on, joined }: Shape, depth: number): (i: number) => number {
+	const xs: number[] = [], ys: number[] = [];
+	on.forEach((v, i) => v && (xs.push(i % w), ys.push(Math.floor(i / w))));
+	const [x1, x2, y1, y2] = [xs, ys].flatMap((list) => [list.reduce((a, b) => Math.min(a, b), Infinity), list.reduce((a, b) => Math.max(a, b), -Infinity)]);
+	const tall = y2 - y1 >= x2 - x1, [from, to] = tall ? [y1, y2] : [x1, x2], long = to - from + 1, along = (i: number) => (tall ? Math.floor(i / w) : i % w);
+	// It hangs on the side where the rest of the thing is.
+	let weight = 0;
+	joined.forEach((v, i) => v && (weight += Math.sign(along(i) - (from + to) / 2)));
+	if (depth < 3 || !weight || long < 2 * (tall ? x2 - x1 + 1 : y2 - y1 + 1)) return () => depth;
+	return (i) => {
+		const t = (weight > 0 ? along(i) - from : to - along(i)) / long;
+		return t < 0.17 ? Math.ceil(depth / 2) : t < 0.4 ? Math.ceil(depth * 0.75) : depth;
+	};
 }
 
 /** Pixels to the nearest sharp side. 1 is the edge itself. */

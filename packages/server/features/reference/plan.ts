@@ -8,7 +8,7 @@ import { layOut, type Skin } from '../flat/sheet.ts';
 import { Draft, type DraftBone, type DraftCube } from '../modeling/draft.ts';
 import { checkBounds, limitsOf } from '../modeling/snap.ts';
 import { tidy } from '../modeling/space.ts';
-import { outline, sample, toGrid, toPicture, turned } from './grid.ts';
+import { outline, sample, toGrid, toPicture, turned, type Frame } from './grid.ts';
 import { hexOf, toRgb, type Lab } from './picture.ts';
 import { ramp as makeRamp } from './palette.ts';
 import { segments, spine, widerEnd, type Segment } from './spine.ts';
@@ -26,6 +26,7 @@ export interface TracePlan {
 	/** Cubes made in this call. */
 	uuids: string[];
 	/** What each built part shows from the front, with the shade of every pixel as text. */
+	/** `picture` is as fine as the texture, `rows` have one character per model pixel. */
 	drawings: { name: string; picture: Picture; rows: string[]; x: number; y: number; angle: number; piece?: number }[];
 }
 
@@ -36,6 +37,8 @@ export interface TraceOptions {
 	texture?: string;
 	/** Parts of this call. The others are built again only when their pixels have changed. */
 	named: readonly string[];
+	/** Texture pixels per model pixel for a new texture. An existing one keeps its own. */
+	pixels?: number;
 	/** Number of cubes agreed in the brief. */
 	cubes?: number;
 }
@@ -66,6 +69,11 @@ interface Work {
 	rest: Uint8Array;
 	depths: Uint8Array;
 	picture: Picture;
+	/** Where its grid lies in the picture, to look closer than one model pixel. */
+	frame: Frame;
+	keep?: (picture: number) => boolean;
+	/** The same with as many pixels as the texture has. */
+	fine: Picture;
 	shades: string[];
 	/** Where its rows start. */
 	corner?: Vec2;
@@ -87,6 +95,8 @@ class Tracer {
 	readonly #uuids: string[] = [];
 	/** Parts that are not on the grid of the picture. */
 	readonly #slanted = new Set<number>();
+	/** Texture pixels per model pixel. */
+	readonly #fine: number;
 	readonly #w: number;
 	readonly #h: number;
 
@@ -97,6 +107,8 @@ class Tracer {
 		this.#java = snapshot.project.format === 'java_block';
 		this.#palette = structuredClone(snapshot.meta.palette ?? { ramps: [], locked: false });
 		[this.#w, this.#h] = [reading.frame.w, reading.frame.h];
+		const { known } = this.#texture();
+		this.#fine = known ? Math.max(1, Math.round(known.width / snapshot.project.uvWidth)) : options.pixels ?? 1;
 	}
 
 	run(): TracePlan {
@@ -244,8 +256,8 @@ class Tracer {
 		return list.map(({ at, direction, length, width: wide }): Work => {
 			const angle = ((((direction + 45) % 90) + 90) % 90) - 45, quarter = ((Math.round((direction - angle) / 90) % 4) + 4) % 4;
 			const box = quarter % 2 ? { x: quarter === 1 ? 0 : -length, y: -wide / 2, w: length, h: wide } : { x: -wide / 2, y: quarter === 0 ? -length : 0, w: wide, h: length };
-			const sampled = sample(cut, turned(frame, at, angle, box), (i) => kept.has(i)), full = new Uint8Array(box.w * box.h).fill(1);
-			return { ...this.#work(item, { w: box.w, h: box.h, on: full, joined: new Uint8Array(full.length), tones: tonesOf(this.#reading, sampled, full, item.streaks), angle, x: box.x, y: box.y, about: [at[0], at[1]] }), piece: true };
+			const own_ = turned(frame, at, angle, box), keep = (i: number) => kept.has(i), sampled = sample(cut, own_, keep), full = new Uint8Array(box.w * box.h).fill(1);
+			return { ...this.#work(item, { w: box.w, h: box.h, on: full, joined: new Uint8Array(full.length), tones: tonesOf(this.#reading, sampled, full, item.streaks), angle, x: box.x, y: box.y, about: [at[0], at[1]], frame: own_, keep }), piece: true };
 		});
 	}
 	/** How well boxes along a curve fill its outline: shared area by the area of both. */
@@ -270,7 +282,7 @@ class Tracer {
 		const { sampled } = this.#reading, on = new Uint8Array(this.#w * this.#h);
 		for (const k of own) on[k] = 1;
 		const joined = Uint8Array.from(owner, (n, k) => Number(!on[k] && n >= 0 && !this.#slanted.has(n)));
-		return this.#work(item, { w: this.#w, h: this.#h, on, joined, tones: tonesOf(this.#reading, sampled, on, item.streaks), angle: 0, x: 0, y: 0, about: [0, 0] });
+		return this.#work(item, { w: this.#w, h: this.#h, on, joined, tones: tonesOf(this.#reading, sampled, on, item.streaks), angle: 0, x: 0, y: 0, about: [0, 0], frame: this.#reading.frame });
 	}
 	/** The part is sampled again from the picture, on a grid that follows its own direction. */
 	#turned(item: PartInput, own: number[], owner: Int16Array, n: number, angle: number): Work {
@@ -287,24 +299,25 @@ class Tracer {
 		}
 		const box = { x: Math.floor(x1) - 1, y: Math.floor(y1) - 1, w: Math.ceil(x2) - Math.floor(x1) + 2, h: Math.ceil(y2) - Math.floor(y1) + 2 };
 		const own_ = turned(frame, about, angle, box), width = cut.source.w;
-		const sampled = sample(cut, own_, (at) => {
+		const keep = (at: number) => {
 			const [gx, gy] = toGrid(frame, [(at % width) + 0.5, Math.floor(at / width) + 0.5]).map(Math.floor);
 			if (gx < 0 || gy < 0 || gx >= w || gy >= this.#h) return false;
 			// Tips that the straight grid could not show count as well, as long as nobody else has them.
 			return wanted.has(gy * w + gx) || (owner[gy * w + gx] < 0 && [gy * w + gx - 1, gy * w + gx + 1, gy * w + gx - w, gy * w + gx + w].some((k) => owner[k] === n));
-		});
+		};
+		const sampled = sample(cut, own_, keep);
 		const on = outline(sampled);
-		return this.#work(item, { w: box.w, h: box.h, on, joined: new Uint8Array(on.length), tones: tonesOf(this.#reading, sampled, on, item.streaks), angle, x: box.x, y: box.y, about });
+		return this.#work(item, { w: box.w, h: box.h, on, joined: new Uint8Array(on.length), tones: tonesOf(this.#reading, sampled, on, item.streaks), angle, x: box.x, y: box.y, about, frame: own_, keep });
 	}
-	#work(item: PartInput, rest: Omit<Work, 'item' | 'blocks' | 'rest' | 'depths' | 'picture' | 'shades'>): Work {
-		return { ...rest, item: { ...item, role: item.role ?? 'mass' }, blocks: [], rest: new Uint8Array(rest.on.length), depths: new Uint8Array(rest.on.length), picture: blank(rest.w, rest.h), shades: [] };
+	#work(item: PartInput, rest: Omit<Work, 'item' | 'blocks' | 'rest' | 'depths' | 'picture' | 'fine' | 'shades'>): Work {
+		return { ...rest, item: { ...item, role: item.role ?? 'mass' }, blocks: [], rest: new Uint8Array(rest.on.length), depths: new Uint8Array(rest.on.length), picture: blank(rest.w, rest.h), fine: blank(0, 0), shades: [] };
 	}
 
 	/* ---------- colours ---------- */
 
 	#paint(works: Work[]): void {
 		const { note, cut } = this.#reading;
-		const pools = new Map<string, Work[]>();
+		const pools = new Map<string, Work[]>(), closer = new Map<Work, Uint8Array>(), F = this.#fine;
 		for (const work of works) {
 			const name = work.item.ramp ?? work.item.name.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^[^a-z]+/, '').slice(0, 24);
 			pools.set(name, [...(pools.get(name) ?? []), work]);
@@ -313,7 +326,7 @@ class Tracer {
 			const cells = own.flatMap(({ tones }) => tones.filter((tone): tone is Tone => !!tone && !Number.isNaN(tone.light)));
 			let known = this.#palette.ramps.find((ramp) => ramp.name === name);
 			if (!known) {
-				const count = own.find(({ item }) => item.shades)?.item.shades ?? (cells.length < 40 ? 4 : 5);
+				const count = own.find(({ item }) => item.shades)?.item.shades ?? (cells.length < 40 ? 4 : this.#fine > 1 ? 6 : 5);
 				known = { name, colors: rampFrom(cells.map(({ color }) => color), count, spanOf(cells.map(({ light }) => light))) };
 				this.#palette.ramps.push(known);
 				this.#lines.push(`New ramp ${name}: ${known.colors.join(' ')}.`);
@@ -323,6 +336,7 @@ class Tracer {
 				const list = work.tones.flatMap((tone, k) => (tone && !Number.isNaN(tone.light) ? [{ k, light: tone.light }] : []));
 				const shades = shadesOf(list, work.w, work.h, known.colors.length, span);
 				work.shades = [...work.on].map((v, k) => (v ? LETTERS[shades.get(k) ?? 0] : '_'));
+				if (this.#fine > 1) closer.set(work, this.#closer(work, known.colors.length, span));
 			}
 		}
 		const colors = new Colors(this.#palette);
@@ -337,6 +351,8 @@ class Tracer {
 				on.forEach((v, k) => v && picture.data.set(data.subarray(k * 4, k * 4 + 4), k * 4));
 				work.shades = [...on].map((v) => (v ? '#' : '_'));
 			}
+			const fine = (work.fine = larger(picture, F)), shades = closer.get(work);
+			if (shades) for (let k = 0; k < fine.w * fine.h; k++) if (fine.data[k * 4 + 3]) fine.data.set(legend.get(LETTERS[shades[k]])!, k * 4);
 			const first = trim(picture), [x, y] = item.rows_at ?? [first.x + (work.angle ? work.x : 0), first.y + (work.angle ? work.y : 0)];
 			work.corner = [x, y];
 			if (!item.rows) continue;
@@ -360,8 +376,18 @@ class Tracer {
 					picture.data.set(color, k * 4);
 				}
 				work.shades[k] = char;
+				for (let i = 0; i < F * F; i++) fine.data.set(picture.data.subarray(k * 4, k * 4 + 4), ((py * F + Math.floor(i / F)) * fine.w + px * F + (i % F)) * 4);
 			}));
 		}
+	}
+
+	/** Shade of every texture pixel, where the texture is finer than the model. The outline stays that of the boxes. */
+	#closer(work: Work, steps: number, span: [number, number]): Uint8Array {
+		const F = this.#fine, [w, h] = [work.w * F, work.h * F], coarse = (k: number) => Math.floor(k / w / F) * work.w + Math.floor((k % w) / F);
+		const on = Uint8Array.from({ length: w * h }, (_, k) => work.on[coarse(k)]);
+		const near = tonesOf(this.#reading, sample(this.#reading.cut, { ...work.frame, cell: work.frame.cell / F, w, h }, work.keep), on, work.item.streaks);
+		const list = near.flatMap((tone, k) => (tone && !Number.isNaN(tone.light) ? [{ k, light: tone.light }] : [])), shades = shadesOf(list, w, h, steps, span, 2, 3);
+		return on.map((v, k) => (v ? shades.get(k) ?? Math.max(0, LETTERS.indexOf(work.shades[coarse(k)])) : 0));
 	}
 
 	/* ---------- thickness ---------- */
@@ -387,7 +413,7 @@ class Tracer {
 		for (const work of works) if (work.piece) Object.assign(work, { blocks: [{ x: 0, y: 0, w: work.w, h: work.h, depth: work.item.over ? Math.max(...plain[works.indexOf(work)]) : Math.max(1, Math.min(work.item.depth ?? 99, work.w, work.h)) }] });
 		let least = fine.least;
 		for (; ; least++) {
-			works.forEach((work, i) => !work.piece && Object.assign(work, boxes(work.w, work.h, work.on, plain[i], Math.min(work.item.depth ? fine.least : least, Math.max(2, Math.floor(work.on.reduce((a, b) => a + b, 0) / 5))))));
+			works.forEach((work, i) => !work.piece && Object.assign(work, boxes(work.w, work.h, work.on, plain[i], Math.min(work.item.depth ? Math.max(fine.least, Math.ceil(least / 3)) : least, Math.max(2, Math.floor(work.on.reduce((a, b) => a + b, 0) / 5))))));
 			const count = works.reduce((sum, { blocks }) => sum + blocks.length, 0);
 			if (count <= budget || least >= 24) {
 				if (least > fine.least + 3) this.#lines.push(`To stay near ${most} cubes, boxes below ${least} px were left to the flat drawing in the middle. If small claws or tips became flat, give them a depth, or agree on more cubes in the brief (limits.cubes).`);
@@ -419,18 +445,19 @@ class Tracer {
 		const built: Record<string, string> = {}, skins: Skin[] = [], freed = new Set<string>(), after: (() => void)[] = [], drawings: TracePlan['drawings'] = [];
 		const texture = this.#texture();
 		let turn = 0, sheets = 0;
+		const F = this.#fine, part = ({ fine }: Work, { x, y, picture }: ReturnType<typeof trim>) => cut(fine, x * F, y * F, picture.w * F, picture.h * F);
 		for (const item of new Set(works.map((work) => work.item.name))) {
 			const own = works.filter((work) => work.item.name === item), [first] = own;
 			const made = own.map((work) => {
-				const { angle, blocks, rest, picture, w } = work, lift = angle || work.piece ? SHIFTS[turn++ % SHIFTS.length] : 0;
+				const { angle, blocks, rest, picture, fine, w } = work, lift = angle || work.piece ? SHIFTS[turn++ % SHIFTS.length] : 0;
 				const shown = trim(picture), sides = blocks.map((block) => this.#sides(work, block));
 				const rows = Array.from({ length: shown.picture.h }, (_, y) => work.shades.slice((shown.y + y) * w + shown.x, (shown.y + y) * w + shown.x + shown.picture.w).join(''));
-				return { work, lift, shown, sides, rows, print: [angle, work.about, work.x, work.y, lift, blocks, sides.map((s) => Object.entries(s).map(([face, p]) => [face, Buffer.from(p!.data).toString('base64')])), Buffer.from(rest).toString('base64'), Buffer.from(picture.data).toString('base64')] };
+				return { work, lift, shown, sides, rows, print: [angle, work.about, work.x, work.y, lift, blocks, sides.map((s) => Object.entries(s).map(([face, p]) => [face, Buffer.from(p!.data).toString('base64')])), Buffer.from(rest).toString('base64'), Buffer.from(fine.data).toString('base64')] };
 			});
 			const hash = (what: unknown) => createHash('sha1').update(JSON.stringify(what)).digest('base64').slice(0, 10);
 			// Which pixels it has, and what became of them. Only the first decides whether a part nobody named has to follow.
 			const [place_, look] = [hash([at, own.map(({ angle, about, x, y, w, on }) => [angle, about, x, y, w, Buffer.from(on).toString('base64')])]), hash(made.map((m) => m.print))];
-			made.forEach(({ work, shown, rows }, i) => drawings.push({ name: item, picture: shown.picture, rows, x: shown.x + (work.angle ? work.x : 0), y: shown.y + (work.angle ? work.y : 0), angle: work.angle, ...(work.piece ? { piece: i + 1 } : {}) }));
+			made.forEach(({ work, shown, rows }, i) => drawings.push({ name: item, picture: part(work, shown), rows, x: shown.x + (work.angle ? work.x : 0), y: shown.y + (work.angle ? work.y : 0), angle: work.angle, ...(work.piece ? { piece: i + 1 } : {}) }));
 			const bone = this.#draft.taken('bone', item) as DraftBone | undefined;
 			const [placeBefore, lookBefore] = (note.built[item] ?? '').split(' '), asked = this.#options.named.includes(item);
 			if (bone && !moved && placeBefore === place_ && (!asked || lookBefore === look)) {
@@ -453,7 +480,7 @@ class Tracer {
 			const count = own.reduce((sum, { blocks }) => sum + blocks.length, 0);
 			let number = 0;
 			for (const { work, lift, shown, sides } of made) {
-				const { angle, piece, blocks, rest, picture, about } = work, free = angle !== 0 || !!piece;
+				const { angle, piece, blocks, rest, fine, about } = work, free = angle !== 0 || !!piece;
 				const hinge = tidy([corner[0] - about[0], corner[1] - about[1], at[2]]);
 				const place = (x: number, y: number, bw: number, bh: number, depth: number, name: string, aside = 0): DraftCube => {
 					const [left, top] = free ? [hinge[0] - work.x - x, hinge[1] - work.y - y] : [corner[0] - x, corner[1] - y];
@@ -465,7 +492,7 @@ class Tracer {
 					return cube;
 				};
 				// The picture of the part stays in one piece on the texture, so that it can be repainted like any sprite.
-				const sheet = dummy(shown.picture);
+				const sheet = dummy(part(work, shown));
 				skins.push(sheet);
 				blocks.forEach((block, i) => {
 					const cube = place(block.x, block.y, block.w, block.h, block.depth, count > 1 ? `${item}_${++number}` : item);
@@ -481,9 +508,9 @@ class Tracer {
 					}
 				});
 				if (!rest.some(Boolean)) continue;
-				const small = blank(work.w, work.h);
-				rest.forEach((v, k) => v && small.data.set(picture.data.subarray(k * 4, k * 4 + 4), k * 4));
-				const { picture: flat, x, y } = trim(small), cube = place(x, y, flat.w, flat.h, 0, count ? `${item}_rim` : item, SHIFTS[sheets++ % SHIFTS.length]);
+				const small = blank(fine.w, fine.h);
+				for (let k = 0; k < fine.w * fine.h; k++) if (rest[Math.floor(k / fine.w / F) * work.w + Math.floor((k % fine.w) / F)]) small.data.set(fine.data.subarray(k * 4, k * 4 + 4), k * 4);
+				const { picture: flat, x: fx, y: fy } = trim(small), cube = place(fx / F, fy / F, flat.w / F, flat.h / F, 0, count ? `${item}_rim` : item, SHIFTS[sheets++ % SHIFTS.length]);
 				if (this.#java && !count) cube.shade = false;
 				const skin = dummy(flat);
 				skins.push(skin);
@@ -499,14 +526,14 @@ class Tracer {
 		this.#clear(works, freed);
 		// Tall pictures first: they fill the sheet best.
 		skins.sort((a, b) => b.faces.north!.h - a.faces.north!.h || b.faces.north!.w - a.faces.north!.w);
-		const layout = layOut(this.#snapshot, texture.known, skins, freed, this.#java);
+		const layout = layOut(this.#snapshot, texture.known, skins, freed, this.#java, F);
 		for (const set of after) set();
 		const { uvWidth, uvHeight } = this.#snapshot.project, grown = layout.size[0] !== uvWidth || layout.size[1] !== uvHeight;
 		const change = this.#draft.change(this.#options.label);
 		return {
 			sketch: {
 				label: this.#options.label, basis: change.basis, create: change.create, update: change.update, remove: change.remove, patches: layout.patches,
-				texture: { uuid: texture.uuid, ...(texture.known ? {} : { create: { name: texture.name, width: layout.size[0], height: layout.size[1] } }) },
+				texture: { uuid: texture.uuid, ...(texture.known ? {} : { create: { name: texture.name, width: layout.size[0] * F, height: layout.size[1] * F } }) },
 				...(grown ? { size: layout.size } : {}),
 			},
 			lines: this.#lines, palette: this.#palette, uuids: this.#uuids, drawings,
@@ -529,39 +556,31 @@ class Tracer {
 	 * The narrow sides of a box that stand out from the rest of its part, each as seen from outside. Where another part begins
 	 * the side is painted as well: that part may be changed or moved, and then a missing side would be a hole.
 	 */
-	#sides({ w, h, picture, on, depths }: Work, { x, y, w: bw, h: bh, depth }: Block): Partial<Record<FaceName, Picture>> {
+	#sides({ w, h, fine, on, depths }: Work, { x, y, w: bw, h: bh, depth }: Block): Partial<Record<FaceName, Picture>> {
 		const out: Partial<Record<FaceName, Picture>> = {};
 		const lower = (px: number, py: number) => (px < 0 || py < 0 || px >= w || py >= h ? 0 : depths[py * w + px]) < depth;
 		const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+		// From here on everything counts in texture pixels.
+		const F = this.#fine, [left, top, wide, tall, D] = [x * F, y * F, bw * F, bh * F, depth * F];
 		/** Pixel at this place along the side, `deep` pixels behind the front. Both flat sides look alike, so it counts from the nearer one. */
 		const show = (px: number, py: number, dx: number, dy: number, deep: number): number => {
-			let k = py * w + px;
-			for (let n = Math.min(deep, depth - 1 - deep); n > 0; n--) {
+			for (let n = Math.min(deep, D - 1 - deep); n > 0; n--) {
 				const [nx, ny] = [px + dx * n, py + dy * n];
-				if (nx < 0 || ny < 0 || nx >= w || ny >= h || !on[ny * w + nx]) continue;
-				k = ny * w + nx;
-				break;
+				if (nx >= 0 && ny >= 0 && nx < w * F && ny < h * F && on[Math.floor(ny / F) * w + Math.floor(nx / F)]) return ny * fine.w + nx;
 			}
-			return k;
+			return py * fine.w + px;
 		};
-		const put = (target: Picture, tx: number, ty: number, k: number) => target.data.set(picture.data.subarray(k * 4, k * 4 + 4), (ty * target.w + tx) * 4);
-		const D = range(depth);
-		if (range(bh).some((i) => lower(x + bw, y + i))) {
-			out.west = blank(depth, bh);
-			for (const i of range(bh)) for (const n of D) put(out.west, n, i, show(x + bw - 1, y + i, -1, 0, n));
-		}
-		if (range(bh).some((i) => lower(x - 1, y + i))) {
-			out.east = blank(depth, bh);
-			for (const i of range(bh)) for (const n of D) put(out.east, depth - 1 - n, i, show(x, y + i, 1, 0, n));
-		}
-		if (range(bw).some((i) => lower(x + i, y - 1))) {
-			out.up = blank(bw, depth);
-			for (const i of range(bw)) for (const n of D) put(out.up, bw - 1 - i, n, show(x + i, y, 0, 1, n));
-		}
-		if (range(bw).some((i) => lower(x + i, y + bh))) {
-			out.down = blank(bw, depth);
-			for (const i of range(bw)) for (const n of D) put(out.down, bw - 1 - i, depth - 1 - n, show(x + i, y + bh - 1, 0, -1, n));
-		}
+		const side = (face: FaceName, sw: number, sh: number, from: (tx: number, ty: number) => number) => {
+			const target = (out[face] = blank(sw, sh));
+			for (let ty = 0; ty < sh; ty++) for (let tx = 0; tx < sw; tx++) {
+				const k = from(tx, ty) * 4;
+				target.data.set(fine.data.subarray(k, k + 4), (ty * sw + tx) * 4);
+			}
+		};
+		if (range(bh).some((i) => lower(x + bw, y + i))) side('west', D, tall, (n, i) => show(left + wide - 1, top + i, -1, 0, n));
+		if (range(bh).some((i) => lower(x - 1, y + i))) side('east', D, tall, (n, i) => show(left, top + i, 1, 0, D - 1 - n));
+		if (range(bw).some((i) => lower(x + i, y - 1))) side('up', wide, D, (i, n) => show(left + wide - 1 - i, top, 0, 1, n));
+		if (range(bw).some((i) => lower(x + i, y + bh))) side('down', wide, D, (i, n) => show(left + wide - 1 - i, top + tall - 1, 0, -1, D - 1 - n));
 		return out;
 	}
 
@@ -582,6 +601,16 @@ const touches = ({ w, on }: Pick<Work, 'w' | 'on'>, k: number) => [k, k - 1, k +
 const SHIFTS = [0.05, -0.05, 0.1, -0.1, 0.075, -0.075];
 export type { Rgba };
 
+/** Every pixel as a square of pixels. */
+function larger(picture: Picture, by: number): Picture {
+	if (by === 1) return { ...picture, data: picture.data.slice() };
+	const out = blank(picture.w * by, picture.h * by);
+	for (let k = 0; k < out.w * out.h; k++) {
+		const from = (Math.floor(k / out.w / by) * picture.w + Math.floor((k % out.w) / by)) * 4;
+		out.data.set(picture.data.subarray(from, from + 4), k * 4);
+	}
+	return out;
+}
 /** A picture that needs a place on the texture. */
 function dummy(picture: Picture): Skin {
 	return { cube: { uuid: '', boxUv: false, faces: Object.fromEntries(FACES.map((f) => [f, { uv: [0, 0, 0, 0], rotation: 0, cullface: '', tint: -1 }])) } as unknown as DraftCube, faces: { north: picture } };

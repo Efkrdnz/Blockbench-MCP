@@ -9,6 +9,8 @@ export interface Patch {
 	h: number;
 	/** RGBA as base64. */
 	rgba: string;
+	/** Pixels in `rgba` per model pixel, 1 when left out. x, y, w and h are model pixels all the same. */
+	fine?: number;
 	/** Only this frame, from 0. Left out: all of them. */
 	frame?: number;
 }

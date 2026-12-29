@@ -49,6 +49,7 @@ export const traceInput = {
 	remove: z.array(z.string()).default([]).describe('Traced parts to take away; their pixels go to "rest" or stay empty'),
 	at: vec3.optional().describe('Where the middle of its lower edge stands. Default: centred in the block or on the ground'),
 	detail: z.enum(['plain', 'standard', 'detailed', 'showpiece']).optional().describe('Only when it should differ from the brief'),
+	pixels: z.union([z.literal(1), z.literal(2)]).optional().describe('Texture pixels per model pixel for the new texture. Left out: from the brief, else 1 as in Minecraft. 2 takes twice as much drawing over from the picture, for a showpiece that is looked at closely. An existing texture keeps its own; then every model of the mod should have it'),
 };
 export type TraceInput = z.infer<z.ZodObject<typeof traceInput>>;
 
