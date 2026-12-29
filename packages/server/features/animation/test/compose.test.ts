@@ -84,6 +84,40 @@ describe('poses', () => {
 		expect(ticksOf(charge, head)).toContain(12);
 		expect(ticksOf(charge, refOf(model, 'jaw'))).toContain(13);
 	});
+	test('hit may name the bone, also one that is only carried along', () => {
+		const model = creature(), [head, jaw] = ['head', 'jaw'].map((name) => refOf(model, name));
+		const named = (hit: string | true, from = swing) => make(model, { overlap: 1, poses: from.map((pose) => (pose.hit ? { ...pose, hit } : pose)) });
+		expect(named(true).hit).toEqual({ t: 9, bone: jaw });
+		const byHead = named('head');
+		expect(byHead.hit).toEqual({ t: 9, bone: head });
+		expect(keysOf(byHead, head).find((k) => k.easing === 'easeInQuad')!.t).toBe(9);
+		// The jaw has no pose here, so the head that carries it arrives on the tick.
+		const carried = named('jaw', swing.map((pose) => ({ ...pose, bones: pose.bones && { body: pose.bones.body, head: pose.bones.head } })));
+		expect(carried.hit).toEqual({ t: 9, bone: jaw });
+		expect(keysOf(carried, head).find((k) => k.easing === 'easeInQuad')!.t).toBe(9);
+		expect(() => make(model, { poses: [{ t: 4, hit: 'tail', bones: { head: { rot: [9, 0, 0] } } }] })).toThrow(/tail~\w+ is to land the blow, but neither/);
+	});
+	test('a held pose after a blow also stops what only the blow moved', () => {
+		const model = creature(), [head, jaw, tail] = ['head', 'jaw', 'tail'].map((name) => refOf(model, name));
+		const hold = (more: Partial<PoseInput>, after: Partial<PoseInput> = {}) => make(model, { length: 30, poses: [
+			{ t: 0, bones: { tail: { rot: [0, 0, 0] } } }, swing[0], { ...swing[1], overshoot: 0 }, { t: 12, role: 'follow', bones: { head: { rot: [-24, 0, 0] } }, ...more }, { t: 28, role: 'recover', bones: { head: { rot: [0, 0, 0] }, jaw: { rot: [-20, 0, 0] }, tail: { rot: [0, 30, 0] } }, overshoot: 0, ...after },
+		] });
+		const at = (made: Composed, bone: Ref, t: number) => curveOf(keysOf(made, bone))(t);
+		const held = hold({ hold: 7 });
+		for (const t of [9, 12, 15, 19]) expect(at(held, jaw, t)[0], `jaw at ${t}`).toBeCloseTo(2, 5);
+		expect(at(held, jaw, 23)[0]).toBeLessThan(-3);
+		expect(at(held, head, 19)[0]).toBeCloseTo(-24, 0);
+		// The tail was no part of the blow and goes on, and so does everything where nothing is held.
+		expect(at(held, tail, 15)[1]).toBeGreaterThan(8);
+		expect(at(hold({}), jaw, 15)[0]).toBeLessThan(0);
+		// What has nowhere to go gets no key.
+		expect(ticksOf(hold({ hold: 7 }, { bones: { head: { rot: [0, 0, 0] } } }), jaw)).not.toContain(19);
+		// Feet too.
+		const step = make(fox(), { length: 30, poses: [{ t: 8, role: 'strike', hit: true, bones: { body: { pos: [0, -1, -3] } }, feet: { left_front_leg: [0, 0, -4] } }, { t: 10, role: 'follow', hold: 8, bones: { body: { pos: [0, -1.2, -3] } } }, { t: 30, role: 'recover', rest: true }] });
+		const foot = footprint(fox(), step, 'left_front_leg', 'once');
+		expect(foot(18).at[2]).toBeCloseTo(foot(8).at[2], 0);
+		expect(foot(18).at[2]).toBeLessThan(foot(26).at[2] - 2);
+	});
 	test('a loop accepts its first pose again at the end', () => {
 		const model = creature(), head = (x: number) => ({ head: { rot: [x, 0, 0] as Vec3 } });
 		const loop = (...poses: PoseInput[]) => make(model, { loop: 'loop', poses });

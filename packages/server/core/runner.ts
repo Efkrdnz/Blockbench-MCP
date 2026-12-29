@@ -189,7 +189,7 @@ export class Runner {
 			const response = await bridge.request({ instance, method, params, project: target?.uuid, seen, tool: tool.name }, options.timeout);
 			if (response.sync) absorb(target?.uuid ?? response.sync.project, response.sync);
 			if (!response.ok) throw ToolError.fromBody(response.error);
-			if (changes > 1) console.error(`[bbmcp] ${tool.name} changed the model ${changes} times: that is ${changes} undo steps for one call`);
+			if (changes > 1 && method !== 'core.meta') console.error(`[bbmcp] ${tool.name} changed the model ${changes} times: that is ${changes} undo steps for one call`);
 			return { value: response.result as T, files: response.files ?? [], sync: response.sync };
 		};
 

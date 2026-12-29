@@ -1,7 +1,8 @@
 import { IDENTITY, multiply, rotation as rotate, ToolError, type Matrix, type Vec3 } from '@bbmcp/contract';
-import { planBlade, type BladeBox, type Flat } from './blade.ts';
+import { go, planBlade, type BladeBox, type Flat } from './blade.ts';
+import { planSword, type SwordShape } from './sword.ts';
 import type { BuildInput } from './schema.ts';
-import type { Limits, Snaps } from './snap.ts';
+import { checkBounds, Snaps, type Limits } from './snap.ts';
 import { map3, round, SIDE, tidy, type Side } from './space.ts';
 
 type ChainInput = BuildInput['chain'][number];
@@ -50,13 +51,28 @@ export function closeBend(a: number, b: number, bend: number): { ahead: number; 
 	return { ahead: (b - a * c) / s, back: (a - b * c) / s };
 }
 
-/** Works out a bent, tapering row of boxes, or a blade, as ordinary bones and cubes. */
+/** Works out a bent, tapering row of boxes, or a blade, as ordinary bones and cubes. A blade that is too long is told what fits. */
 export function planChain(input: ChainInput, limits: Limits, order: 'XYZ' | 'ZYX', snaps: Snaps): ChainPlan {
-	const { name, blade } = input;
-	if (!blade === !input.segments) throw new ToolError('BAD_INPUT', `${name}: a chain needs either \`segments\` or \`blade\`.`);
+	const plan = drawChain(input, limits, order, snaps), { name, at, blade, sword } = input, asked = (blade ?? sword)?.length, { bounds } = limits;
+	if (!asked || !bounds) return plan;
+	const over = (cubes: ChainPlan['cubes']) => Math.max(...cubes.flatMap(({ from, size }) => map3((i) => Math.max(bounds.min[i] - from![i], from![i] + size[i] - bounds.max[i]))));
+	const most = over(plan.cubes);
+	if (most <= 1e-4) return plan;
+	for (let length = Math.min(Math.ceil(asked) - 1, Math.ceil(asked - most + 1)), tries = 0; length >= (sword ? 8 : 4) && tries < 12; length--, tries++) {
+		try {
+			if (over(drawChain({ ...input, ...(sword ? { sword: { ...sword, length } } : { blade: { ...blade!, length } }) }, limits, order, new Snaps()).cubes) > 1e-4) continue;
+		} catch { continue; }
+		const [low, high] = [bounds.min[1], bounds.max[1]];
+		throw new ToolError('TARGET_LIMIT', `${name}: ${asked} px from ${tidy(at).join(', ')} on end outside of what ${limits.label} can hold. The longest that fits there is ${length}.`, `Models reach from ${low} to ${high}. For a longer one start lower: the grip may go down to y ${low}, then the blade can start near y ${low + 10} and be ${high - low - 10} long.`);
+	}
+	return plan;
+}
+function drawChain(input: ChainInput, limits: Limits, order: 'XYZ' | 'ZYX', snaps: Snaps): ChainPlan {
+	const { name, blade, sword } = input;
+	if ([blade, sword, input.segments].filter(Boolean).length !== 1) throw new ToolError('BAD_INPUT', `${name}: a chain needs either \`segments\`, \`blade\` or \`sword\`.`);
 	const out: ChainPlan = { bones: [], cubes: [], lines: [], hints: [], roots: [] };
-	const boned = !!input.bones && limits.bones && !blade;
-	if (input.bones && !boned) out.lines.push(blade ? `${name}: a blade is stiff, so it has no bones of its own.` : `${name}: nothing can move in ${limits.label}, so the segments are cubes without bones.`);
+	const stiff = !!(blade ?? sword), boned = !!input.bones && limits.bones && !stiff;
+	if (input.bones && !boned) out.lines.push(stiff ? `${name}: a blade is stiff, so it has no bones of its own.` : `${name}: nothing can move in ${limits.label}, so the segments are cubes without bones.`);
 
 	// The curve lies in one plane: t runs along it, n points to where it bends, w goes across.
 	const aligned = limits.singleAxis || !!limits.angles;
@@ -88,6 +104,20 @@ export function planChain(input: ChainInput, limits: Limits, order: 'XYZ' | 'ZYX
 	const twin = input.mirror ? { mirror: true } : {};
 	const tip = (at: Flat, angle: number) => `tip at ${place(at).map((value) => round(value, 0.1)).join(', ')}${angle ? `, bent ${round(angle, 0.1)} degrees in all` : ''}.`;
 
+	if (sword) {
+		const { boxes, point, holes, lost } = planSword(shapeSword(name, sword, step, snaps)), count = { back: 0, edge: 0, tip: 0 };
+		for (const { row, at, angle, length, low, high, thickness, shift } of boxes) {
+			// Turning around its own middle a cube needs the least room, and the blade can be longest.
+			const quarter = lying(angle), middle = go(at, angle, length / 2, (low + high) / 2), centre = tidy(place(middle)), wide = high - low;
+			const label = `${name}_${row === 'back' ? '' : `${row}_`}${++count[row]}`;
+			if (row === 'back' && count[row] === 1) root(label, at, angle, 0, low, high, thickness);
+			out.cubes.push({ name: label, bone: input.bone, ...box(centre, quarter, [-length / 2, -wide / 2], [length / 2, wide / 2], thickness, shift), pivot: centre, rotation: angles(tilt, angle - quarter), ...twin });
+		}
+		out.lines.push(`${name}: ${boxes.length} cubes, ${count.back} for the back, ${count.edge} for the edge (${name}_edge_*) and ${count.tip} for the point (${name}_tip_*), ${tip(point, 0)}`);
+		if (lost) out.lines.push(`${name}: ${lost} of the chips would sit in a joint or in the point and ${lost > 1 ? 'were' : 'was'} left out. Move \`at\` by a few pixels.`);
+		if (holes) out.lines.push(`${name}: a gap of a few tenths of a pixel stays open near the point. A length or width 1 px different closes it.`);
+		return out;
+	}
 	if (blade) {
 		const boxes = shapeBlade(name, blade, step, snaps), count = { back: 0, edge: 0 };
 		for (const { row, at, angle, length, low, high, thickness, shift } of boxes) {
@@ -125,6 +155,29 @@ export function planChain(input: ChainInput, limits: Limits, order: 'XYZ' | 'ZYX
 	out.lines.push(`${name}: ${segments.length} segments, ${tip([line[0] + u, line[1] + v], last.angle)}`, ...poking(segments));
 	if (!boned) out.hints.push(...steps(name, segments));
 	return out;
+}
+
+function shapeSword(name: string, asked: NonNullable<ChainInput['sword']>, step: number, snaps: Snaps): SwordShape {
+	const whole = (field: string, value: number, least = 1) => {
+		const got = Math.max(least, Math.round(value));
+		if (got !== value) snaps.note(name, `sword.${field}`, value, got);
+		return got;
+	};
+	const { double, groove, curve } = asked, sides = double ? 2 : 1, back = groove ? 3 : 1;
+	const width = whole('width', asked.width, double ? 3 : 2), wanted = whole('upper', asked.upper ?? width, double ? 3 : 2);
+	// Without a bend to hide it in, 22.5 degrees make a shoulder like that of a bottle.
+	const upper = step && !curve ? Math.max(width, wanted) : wanted, least = Math.min(width, upper);
+	const ground = asked.edge === undefined ? Math.max(1, Math.min(Math.floor(least / (double ? 3 : 2)), Math.floor((least - back) / sides))) : whole('edge', asked.edge);
+	if (least - ground * sides < back) throw new ToolError('BAD_INPUT', `${name}: ${least} px of width and ${ground} px of edge${double ? ' on both sides' : ''} leave ${Math.max(0, least - ground * sides)} px for the back${groove ? ', a groove needs 3' : ''}.`, 'Make it wider or the edge narrower.');
+	if (upper !== wanted) snaps.note(name, 'sword.upper', wanted, upper);
+	if (double && curve && upper !== width) throw new ToolError('BAD_INPUT', `${name}: with an edge on both sides a sword is either curved or changes its width.`, 'Leave out `curve`, `upper` or `double`.');
+	// A long cut on a back that bends as well would undo the bend.
+	const tip = double ? 'point' : curve ? 'slant' : (asked.tip ?? 'slant');
+	if (asked.tip && asked.tip !== tip) snaps.note(name, 'sword.tip', asked.tip, tip);
+	return {
+		length: whole('length', asked.length), width, upper, ground, curve, double, groove, step, thickness: whole('thickness', asked.thickness), tip,
+		chips: asked.chips.map((chip) => ({ at: chip.at, length: whole('chips.length', chip.length), depth: whole('chips.depth', chip.depth) })),
+	};
 }
 
 /** How many bends, and how much each: the point needs them, the number of cubes grows with them. */

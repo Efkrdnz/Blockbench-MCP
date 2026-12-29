@@ -100,13 +100,13 @@ test('segments that are too short for their bend are lengthened or called out', 
 });
 
 /** Pixels of the side view, 16 to a model pixel, for a chain that goes up and bends to the front. */
-function sideView(s: Snapshot): { filled: (y: number, z: number) => boolean; rows: { y: number; runs: [number, number][] }[] } {
+function sideView(s: Snapshot, slit = 0.07): { filled: (y: number, z: number) => boolean; rows: { y: number; runs: [number, number][] }[] } {
 	const parts = row(s).map((part) => ({ ...part, x: part.corners.reduce((sum, c) => sum + c[0], 0) / 8 }));
 	const filled = (y: number, z: number) => parts.some(({ holds, x }) => holds([x, y, z], 1e-3));
 	const rows = [];
 	for (let y = 0.03; y < 32; y += 1 / 16) {
 		const runs: [number, number][] = [];
-		for (let z = -16; z < 32; z += 1 / 16) if (filled(y, z)) (runs.length && z - runs[runs.length - 1][1] < 0.07 ? (runs[runs.length - 1][1] = z) : runs.push([z, z]));
+		for (let z = -16; z < 32; z += 1 / 16) if (filled(y, z)) (runs.length && z - runs[runs.length - 1][1] < slit ? (runs[runs.length - 1][1] = z) : runs.push([z, z]));
 		if (runs.length) rows.push({ y, runs });
 	}
 	return { filled, rows };
@@ -127,7 +127,7 @@ test('a blade has two smooth outlines: no hole, no notch, no flicker, whole size
 			expect(Math.abs((cube.from[0] + cube.to[0]) / 2 - 8), label).toBeLessThan(0.21);
 		}
 		const { rows } = sideView(after);
-		rows.forEach(({ runs, y }) => expect(runs.length, `${label} hole at ${y}`).toBe(1));
+		rows.forEach(({ runs, y }) => expect(runs.length, `${label} hole at ${y}: ${JSON.stringify(runs)}`).toBe(1));
 		// From one row to the next neither outline jumps: its steepest part leans by 80 degrees, a ledge would be flat.
 		rows.slice(1).forEach(({ runs: [[front, back]], y }, i) => {
 			const [[f, b]] = rows[i].runs;
@@ -152,7 +152,7 @@ test('blades of all sorts can be built, and one that cannot says what to change'
 	// Only the short, wide and nearly straight ones.
 	expect(failed / count).toBeLessThan(0.2);
 	expect(() => chain(block(), { name: 'fang', at: [8, 0, 8], direction: 'top', toward: 'front', blade: { length: 6, width: 8, bend: 45 } })).toThrow(/cannot narrow from 8 to 1/);
-	expect(() => chain(block(), { name: 'fang', at: [8, 0, 8], direction: 'top', toward: 'front' })).toThrow(/either `segments` or `blade`/);
+	expect(() => chain(block(), { name: 'fang', at: [8, 0, 8], direction: 'top', toward: 'front' })).toThrow(/either `segments`, `blade` or `sword`/);
 });
 
 test('a blade on a creature: slanted, mirrored, and shorter the next time', () => {
@@ -206,4 +206,68 @@ test('the maths', () => {
 	for (const order of ['XYZ', 'ZYX'] as const) for (const angles of [[10, 20, 30], [-80, 45, 170], [0, 0, -22.5]] as Vec3[]) {
 		euler(rotation(angles, order), order).forEach((v, i) => expect(v).toBeCloseTo(angles[i], 6));
 	}
+});
+
+const sword = (model: Snapshot, sword: NonNullable<Chain['sword']>, more: Partial<Chain> = {}) => chain(model, { name: 'blade', at: [8, -4, 8], direction: 'top', toward: 'front', sword, ...more });
+
+test('a sword reads as one clean blade: closed, outlines without steps, no flicker, whole sizes', () => {
+	const shapes: NonNullable<Chain['sword']>[] = [
+		{ length: 33, width: 5, upper: 4, curve: 5.5 }, { length: 32, width: 4, curve: 4.5 }, { length: 29, width: 4, upper: 7, curve: 8 }, { length: 33, width: 5, double: true, groove: true }, { length: 26, width: 4, tip: 'clip' }, { length: 14, width: 3, double: true },
+	];
+	for (const [model, most] of [[block(), 13], [mob(), 22]] as const) for (const shape of shapes) {
+		const label = `${model.project.format} ${JSON.stringify(shape)}`, { after, text, snaps } = sword(model, shape);
+		expect(after.cubes.length, label).toBeLessThanOrEqual(most);
+		expect(after.cubes.every(({ name }) => /^blade_((edge|tip)_)?\d+$/.test(name)), label).toBe(true);
+		expect(text, label).toMatch(/^blade: \d+ cubes, \d+ for the back, \d+ for the edge/);
+		expect([text.includes('stays open'), snaps.list], label).toEqual([false, []]);
+		for (const cube of after.cubes) {
+			for (const side of cube.to.map((v, i) => v - cube.from[i])) expect(Math.abs(side - Math.round(side)), label).toBeLessThan(1e-3);
+			expect(Math.abs((cube.from[0] + cube.to[0]) / 2 - 8), label).toBeLessThan(0.26);
+		}
+		const thick = (part: RegExp) => new Set(after.cubes.filter(({ name }) => part.test(name)).map((cube) => Math.round(cube.to[0] - cube.from[0])));
+		expect([thick(/^blade_\d/), thick(/edge|tip/)], label).toEqual([new Set([2]), new Set([1])]);
+		const { rows } = sideView({ ...after, cubes: after.cubes.map((cube) => ({ ...cube, from: [7, cube.from[1], cube.from[2]] as Vec3, to: [9, cube.to[1], cube.to[2]] as Vec3 })) }, 0.13), top = rows[rows.length - 1].y;
+		expect(Math.abs(top - shape.length + 4), label).toBeLessThan(2.1);
+		rows.forEach(({ runs, y }) => expect(runs.length, `${label} hole at ${y}: ${JSON.stringify(runs)}`).toBe(1));
+		rows.slice(1).forEach(({ runs: [[front, back]], y }, i) => {
+			const [[f, b]] = rows[i].runs;
+			if (y < top - 2.5) expect(Math.max(Math.abs(front - f), Math.abs(back - b)), `${label} step at ${y}`).toBeLessThan(0.3);
+		});
+		expect(review(after, { stage: 'final', rules: ['geo.zfight', 'geo.floating', 'geo.odd_angle', 'geo.bounds', 'geo.subpixel'] }).findings, label).toEqual([]);
+	}
+});
+
+test('a sword bends away from its edge, in one joint on a block and in many where angles are free', () => {
+	const backs = (s: Snapshot) => s.cubes.filter(({ name }) => /^blade_\d/.test(name)), shape = { length: 30, width: 4, curve: 5 };
+	expect(backs(sword(block(), shape).after).map((c) => c.rotation)).toEqual([[0, 0, 0], [22.5, 0, 0]]);
+	const angles = backs(sword(mob(), shape).after).map((c) => c.rotation[0]);
+	expect(angles.length).toBeGreaterThanOrEqual(5);
+	expect([...angles].sort((a, b) => a - b)).toEqual(angles);
+	const tip = (curve: number) => Number(/tip at [^,]+, [^,]+, (-?\d+(?:\.\d+)?)/.exec(sword(mob(), { ...shape, curve }).text)![1]);
+	expect(tip(5)).toBeGreaterThan(12);
+	expect(tip(-5)).toBeLessThan(8);
+	// What 22.5 degrees cannot show is said, not built.
+	expect(sword(block(), { length: 26, width: 5, upper: 4 }).snaps.list).toMatchObject([{ field: 'sword.upper', got: 5 }]);
+	expect(() => sword(block(), { length: 26, width: 4, groove: true, edge: 2 })).toThrow(/leave 2 px for the back, a groove needs 3/);
+	expect(() => sword(block(), { length: 26, width: 5, upper: 6, curve: 4, double: true })).toThrow(/either curved or changes its width/);
+});
+
+test('a chip breaks the outline of the edge once', () => {
+	const whole = sword(block(), { length: 30, width: 4 }).after, { after } = sword(block(), { length: 30, width: 4, chips: [{ at: 12, length: 3 }] });
+	expect(after.cubes.length).toBe(whole.cubes.length + 2);
+	const front = (y: number) => sideView(after).rows.find((row) => row.y >= y)!.runs[0][0];
+	expect(front(8) - front(4)).toBeCloseTo(1, 1);
+	expect(front(12)).toBeCloseTo(front(4), 1);
+});
+
+test('a blade that does not fit is told the largest that does', () => {
+	for (const shape of [{ sword: { length: 40, width: 4, curve: 5 } }, { sword: { length: 40, width: 5, double: true } }, { blade: { length: 40, width: 5, bend: 45 } }]) {
+		const item = { name: 'blade', at: [8, 4, 8], direction: 'top', toward: 'front', ...shape } as Chain;
+		let message = '';
+		try { chain(block(), item); } catch (error) { message = String(error); }
+		const most = Number(/The longest that fits there is (\d+)/.exec(message)?.[1]);
+		expect(most, message).toBeGreaterThan(24);
+		expect(() => chain(block(), { ...item, ...('sword' in shape ? { sword: { ...shape.sword, length: most } } : { blade: { ...shape.blade!, length: most } }) } as Chain)).not.toThrow();
+	}
+	expect(() => chain(mob(), { name: 'blade', at: [0, 4, 0], direction: 'top', toward: 'front', sword: { length: 60, width: 5, curve: 9 } })).not.toThrow();
 });

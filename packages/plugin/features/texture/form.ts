@@ -21,6 +21,7 @@ export interface Plot {
 }
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const along = (a: Vec3, d: Vec3, k: number): Vec3 => [a[0] + d[0] * k, a[1] + d[1] * k, a[2] + d[2] * k];
 function unit(v: Vec3): Vec3 {
 	const length = Math.hypot(...v) || 1;
@@ -48,9 +49,13 @@ export class Form {
 	readonly #shells: Solid[] = [];
 	readonly #transforms = new Map<string, Matrix>();
 	readonly #cubes: readonly Cube[];
+	/** Editor axis from head to tail: the longer one on the ground. */
+	readonly length: 0 | 2;
 
 	constructor(snapshot: Snapshot) {
 		this.#cubes = snapshot.cubes;
+		const reach = (axis: 0 | 2) => Math.max(...snapshot.cubes.map((cube) => cube.to[axis])) - Math.min(...snapshot.cubes.map((cube) => cube.from[axis]));
+		this.length = reach(0) > reach(2) + 0.5 ? 0 : 2;
 		const bones = boneTransforms(snapshot);
 		for (const cube of snapshot.cubes) {
 			const transform = cubeTransform(snapshot, cube, bones);
@@ -133,6 +138,44 @@ export class Form {
 	covers(plot: Plot): (x: number, y: number) => boolean {
 		return (x, y) => this.inside(along(plot.world(x, y), plot.out, 0.4 / plot.density));
 	}
+	/** Where two parts overlap, a sliver of the covered face often still shows. Which pixel of the same cube is seen right beside it? */
+	beside(plot: Plot, x: number, y: number, others: readonly Plot[]): { plot: Plot; x: number; y: number } | null {
+		const at = plot.world(x, y);
+		let best: { plot: Plot; x: number; y: number } | null = null, least = Infinity;
+		for (const other of others) {
+			if (other.face === plot.face || other.width < 1 || other.height < 1 || Math.abs(dot(other.out, plot.out)) > 0.5) continue;
+			const d = sub(other.world(0, 0), at), away = dot(d, other.out);
+			const pixel = [-dot(d, other.right) * other.density, dot(d, other.up) * other.density].map(Math.round);
+			const [px, py] = [Math.max(0, Math.min(other.width - 1, pixel[0])), Math.max(0, Math.min(other.height - 1, pixel[1]))];
+			if (away < least && !this.inside(along(other.world(px, py), other.out, 0.4 / other.density))) [least, best] = [away, { plot: other, x: px, y: py }];
+		}
+		return best;
+	}
+	/** Pixels of which only a thin strip stays in sight between another part and the edge of the face: too narrow to be drawn on. */
+	sliver(plot: Plot): (x: number, y: number) => boolean {
+		const { width, height, density } = plot, step = 0.1 * density;
+		const hidden = (x: number, y: number) => this.inside(along(plot.world(x, y), plot.out, 0.4 / density));
+		return (x, y) => [[1, 0], [0, 1]].some(([dx, dy]) => {
+			// Along the line through this pixel: how much of it is open, and does the strip lie between a part and the edge?
+			let from = 0, open = 0, wall = hidden(x, y), edge = false;
+			if (wall) {
+				// The middle is covered. Look for the strip inside the pixel.
+				const sign = [1, -1].find((side) => !hidden(x + dx * side * 0.49, y + dy * side * 0.49));
+				if (!sign) return false;
+				while (hidden(x + dx * sign * from, y + dy * sign * from)) from += step / 2;
+				[dx, dy] = [dx * sign, dy * sign];
+			}
+			for (const sign of wall ? [1] : [1, -1]) {
+				for (let k = 1; ; k++) {
+					const [px, py] = [x + dx * sign * (from + k * step), y + dy * sign * (from + k * step)];
+					if (px < -0.5 || py < -0.5 || px > width - 0.5 || py > height - 0.5) { edge = true; break; }
+					if (hidden(px, py)) { wall = true; break; }
+					if (++open * 0.1 > 0.7) return false;
+				}
+			}
+			return wall && edge;
+		});
+	}
 	/** How far the model goes on from here, up to `limit`. */
 	reach(point: Vec3, direction: Vec3, limit: number): number {
 		for (let k = 1; k <= limit; k++) if (!this.inside(along(point, direction, k))) return k - 1;
@@ -151,19 +194,29 @@ export const strokeAt = (at: number) => pick(STROKES, at) === '1';
 export const lockAt = (at: number) => pick(LOCKS, Math.round(at));
 export const toothAt = (at: number) => pick(TEETH, at);
 
+/** Materials are drawn in two sizes: for Minecraft's own pixels, and for textures twice as fine. */
+export const fineness = ({ density }: Pick<Plot, 'density'>): 1 | 2 => (density > 1.4 ? 2 : 1);
+
 /** hard: worn, lit edges (wood, stone, metal, bone). soft: a rounded form (fur, cloth, skin, leaves). none: only shadows. */
 export type Edges = 'hard' | 'soft' | 'none';
+/** How bright the game shows a face that looks this way. */
+export const dayOn = ([x, y, z]: Vec3) => x * x * 0.6 + y * y * (y > 0 ? 1 : 0.5) + z * z * 0.8;
 const UP: Vec3 = [0, 1, 0], DOWN: Vec3 = [0, -1, 0];
 
 /** Steps along the ramp for every pixel of a face. */
 export function lightOn(form: Form, plot: Plot, edges: Edges | 'contact'): (x: number, y: number) => number {
 	const { width, height, out, right, up } = plot;
-	const unitPx = 1 / plot.density;
+	const unitPx = 1 / plot.density, fine = fineness(plot);
 	const left = right.map((v) => -v) as Vec3, down = up.map((v) => -v) as Vec3;
 	const steep = Math.abs(out[1]) < 0.75;
 	// On posts and grips broken edges and teeth would fall apart into camouflage: there the light goes in whole rows.
-	const narrow = Math.min(width, height) < 4;
-	const stroke = (i: number) => narrow || strokeAt(i), tooth = (i: number) => (narrow ? 0 : edges === 'soft' ? lockAt(i) : toothAt(i));
+	const narrow = Math.min(width, height) < 4 * fine;
+	const stroke = (i: number) => narrow || strokeAt(i), tooth = (i: number) => {
+		if (narrow) return 0;
+		const teeth = edges === 'soft' ? lockAt : toothAt;
+		// Twice as fine: the teeth stay as large as they were and get a slanted side.
+		return fine === 1 ? teeth(i) : teeth(i >> 1) + teeth((i + 1) >> 1);
+	};
 	const seed = Math.round((plot.cube.from[0] + plot.cube.from[1] * 3 + plot.cube.from[2] * 5) * plot.density) + { north: 0, east: 7, south: 13, west: 19, up: 23, down: 29 }[plot.face];
 	return (x, y) => {
 		const at = plot.world(x, y);
@@ -173,13 +226,16 @@ export function lightOn(form: Form, plot: Plot, edges: Edges | 'contact'): (x: n
 		let step = 0;
 		// What stands above or on the left keeps the light away. On a floor every wall does.
 		const beside = !steep ? [left, right, up, down] : narrow ? [up] : [left, up];
-		const under = steep && form.inside(along(along(at, out, 0.6 * unitPx), UP, 2 * unitPx));
+		const under = steep && form.inside(along(along(at, out, 0.6 * unitPx), UP, 2 * fine * unitPx));
 		const touched = beside.some((side) => form.inside(along(front, side, unitPx)));
+		// The second row of a contact shadow, broken: the edge of a shadow is never ruled.
+		const close = fine > 1 && !touched && beside.some((side) => form.inside(along(front, side, 2 * unitPx))) && (narrow || strokeAt(x + 2 * y + seed));
 		// Hair, cloth and leaves have no sharp line where they meet: the shadow is short and broken.
 		const shaded = edges === 'soft' ? touched && stroke(x + y + seed) : touched || under;
-		if (shaded) step -= 1;
+		if (shaded) step -= fine > 1 && touched && edges !== 'soft' ? 2 : 1;
+		else if (close) step -= 1;
 		// Gaps and slots: something stands close in front and keeps the light out.
-		if (form.near(front, out, 4, unitPx)) step -= 1;
+		if (form.near(front, out, 4 * fine, unitPx)) step -= 1;
 		/** The shape ends just beyond this pixel. */
 		const ends = (side: Vec3) => !form.inside(along(within, side, unitPx)) && !form.inside(along(front, side, unitPx));
 		if (steep) {
@@ -188,12 +244,12 @@ export function lightOn(form: Form, plot: Plot, edges: Edges | 'contact'): (x: n
 			const above = form.reach(within, UP, 24), below = form.reach(within, DOWN, 24);
 			const tall = (above + below + 1) * plot.density;
 			if (tall >= 5 && edges !== 'contact') {
-				const band = Math.min(6, Math.round(tall * 0.2));
+				const band = Math.min(6 * fine, Math.round(tall * 0.2));
 				if (below * plot.density < band + tooth(x + seed)) step -= 1;
 				// Only the top of the whole body is rounded, not the upper end of a shoulder that lies against it.
-				else if (!shaded && edges === 'soft' && !form.inside(along(along(within, UP, above + 1.5), out, -2 * unitPx)) && above * plot.density < Math.min(3, Math.round(tall * 0.12)) + tooth(x + seed + 9) * 0.7 - 0.5) step += 1;
+				else if (!shaded && edges === 'soft' && !form.inside(along(along(within, UP, above + 1.5), out, -2 * unitPx)) && above * plot.density < Math.min(3 * fine, Math.round(tall * 0.12)) + tooth(x + seed + 9) * 0.7 - 0.5) step += 1;
 			}
-			if (edges === 'hard' && !shaded) {
+			if (edges === 'hard' && !shaded && !close) {
 				if (lit && stroke(x + seed)) step += 1;
 				else if (width > 3 && height > 3 && up[1] > 0.3 && ends(down) && step === 0 && !strokeAt(x + seed + 5)) step -= 1;
 			}

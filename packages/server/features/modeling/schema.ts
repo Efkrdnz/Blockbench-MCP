@@ -1,4 +1,4 @@
-import { vec2, vec3, vec4 } from '@bbmcp/contract/schemas';
+import { stepLabel, vec2, vec3, vec4 } from '@bbmcp/contract/schemas';
 import { z } from '../../core/api.ts';
 import { JOINTS } from './joints.ts';
 import { SIDES } from './space.ts';
@@ -10,7 +10,7 @@ const face = z.union([
 ]);
 const hidden = z.boolean().optional();
 
-export const label = z.string().min(1).max(60).describe('What this does, for the undo history, e.g. "left arm"');
+export const label = stepLabel.describe('What this does, for the undo history, e.g. "left arm"');
 export const exact = z.boolean().default(false).describe('Take numbers as they are instead of snapping them. For a spec from bb_measure, not for new parts.');
 
 export const boneInput = z.strictObject({
@@ -19,7 +19,7 @@ export const boneInput = z.strictObject({
 	pivot: vec3.optional().describe('Leave out: the joint is found where the part meets its parent'),
 	joint: joint.optional().describe('Which edge of that place is the hinge, e.g. back for a jaw. Default auto'),
 	rotation: vec3.optional().describe('Resting angle in degrees. +x lifts the front, +y turns to its own left, +z lowers its own left side'),
-	mirror: z.boolean().optional().describe('Also make the other side, with everything in this bone'),
+	mirror: z.boolean().optional().describe('Also make the other side, with everything in this bone. It is made last: nothing in the same call can go into it'),
 	index: z.number().int().min(0).optional().describe('Position in the outliner'),
 	visible: hidden,
 	export: hidden,
@@ -63,7 +63,7 @@ export const chainInput = z.strictObject({
 	bone: z.string().nullable().optional(),
 	at: vec3.describe('Middle of the end it grows from'),
 	direction: heading.describe('Where it starts to go: a side (top = up), or a vector'),
-	toward: heading.describe('The side it bends to'),
+	toward: heading.describe('The side it bends to. With `sword` the side that cuts'),
 	segments: z.array(z.strictObject({
 		length: z.number().positive(),
 		bend: z.number().min(-90).max(90).optional().describe('Degrees against the segment before; the first one against `direction`. Negative bends away'),
@@ -79,6 +79,18 @@ export const chainInput = z.strictObject({
 		lean: z.number().min(-45).max(45).default(0).describe('Start against `direction`. Negative leans back first, for a sweep'),
 		tip: z.number().min(1).max(6).default(1).describe('Width of the point'),
 	}).optional().describe('Instead of segments, for what is wider than thick or should be smooth: fang, claw, sickle, tusk. Two rows of cubes, back and edge, so neither outline has steps'),
+	sword: z.strictObject({
+		length: z.number().min(8).max(80).describe('From the root to the point'),
+		width: z.number().min(2).max(12).describe('At the root: 3 dagger, 4 sabre, 5 katana or longsword'),
+		upper: z.number().min(2).max(14).optional().describe('Width further up. 1 less than `width` for a curved blade that narrows, as a katana does; more for the belly of a scimitar or a leaf'),
+		thickness: z.number().min(2).max(8).default(2).describe('Of the back. The edge is half as thick'),
+		curve: z.number().min(-24).max(24).default(0).describe('Pixels the point lies behind the root, away from the edge: a sixth of the length for a katana or sabre, a quarter to a third for a scimitar. Negative bends to the edge'),
+		double: z.boolean().default(false).describe('Edges on both sides, a ridge in the middle'),
+		edge: z.number().min(1).max(8).optional().describe('How much of the width is thin, on each side that cuts. Default about half in all'),
+		tip: z.enum(['slant', 'point', 'clip']).optional().describe('slant: the edge runs up to the back, katana and sabre. point: from both sides. clip: a long cut on the back, falchion and knife. Default slant, always so with a curve. point with double'),
+		groove: z.boolean().default(false).describe('Two rails instead of a whole back up to two thirds. The back needs 3 px'),
+		chips: z.array(z.strictObject({ at: z.number().positive().describe('Pixels from the root'), length: z.number().min(1).max(6).default(2), depth: z.number().min(1).max(4).default(1) })).max(4).default([]).describe('Pieces out of the edge'),
+	}).optional().describe('Instead of segments, for long blades, straight or slightly curved: sword, katana, sabre, scimitar, dagger, glaive. `toward` is the side that cuts. Becomes blade_1 (back), blade_edge_1, blade_tip_1'),
 	taper: z.number().min(0).default(0).describe('Pixels each segment is thinner than the one before. Bends of 30 to 45 hide that step best'),
 	edge: z.enum(['outer', 'center', 'inner']).optional().describe('What runs on without a step while it gets thinner. Default outer (away from `toward`), center with bones'),
 	bones: z.boolean().optional().describe('A bone per segment, each inside the one before: for tails and tentacles that move'),
@@ -100,7 +112,7 @@ export const buildInput = {
 	label,
 	bones: z.array(boneInput).default([]).describe('Parents before children'),
 	cubes: z.array(cubeInput).default([]),
-	chain: z.array(chainInput).default([]).describe('Bent, tapering rows of cubes: horn, fang, tusk, tail, claw, branch. Each needs `segments` or `blade`'),
+	chain: z.array(chainInput).default([]).describe('Bent, tapering rows of cubes: horn, fang, tusk, tail, claw, branch, and the blades of swords. Each needs `segments`, `blade` or `sword`'),
 	trim: z.array(trimInput).default([]).describe('Raised borders on one side of a cube: rim of an armour plate, frame of a door, band of a lid. Follows the angle of the cube'),
 	replace: z.boolean().default(false).describe('Bones and cubes that already exist under these names are reshaped in place, keeping animations and textures. Cubes of those bones that are not listed are removed.'),
 	exact,

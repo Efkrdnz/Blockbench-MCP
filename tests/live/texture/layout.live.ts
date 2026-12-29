@@ -277,6 +277,10 @@ test('trim switches off exactly the covered faces, pack drops paint nobody shows
 	const answer = await rig.tool('bb_uv', { action: 'trim' });
 	expect(answer.text).toContain('Switched off 3 covered faces: body.up, lid.down, lock.south');
 	expect((await rig.tool('bb_uv', { action: 'trim' })).text).toContain('Every face that is on can be seen');
+	// Half a pixel of the blade's back shows beside its edge.
+	await rig.tool('bb_build', { label: 'blade', cubes: [{ name: 'spine', from: [0, 12, 7], size: [2, 3, 2] }, { name: 'edge', from: [2, 12, 7.5], size: [2, 3, 1] }], exact: true });
+	expect((await rig.tool('bb_uv', { action: 'trim' })).text).toMatch(/Switched off 1 covered faces: edge\.(west|east)/);
+	await rig.tool('bb_edit', { label: 'gone', remove: ['spine', 'edge'] });
 	await rig.tool('bb_uv', { action: 'pack', size: [64, 64] });
 	await rig.tool('bb_texture', { action: 'create', name: 'chest', color: '#806040' });
 	const painted = () => rig.bb.eval(() => { const t = Texture.all[0]; const { data } = t.ctx.getImageData(0, 0, t.width, t.height); let n = 0; for (let i = 3; i < data.length; i += 4) if (data[i]) n++; return n; });

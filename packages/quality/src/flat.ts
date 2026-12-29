@@ -67,7 +67,10 @@ const card: Rule = {
 	id: 'flat.card', area: 'texture', severity: 'tell', from: 'final',
 	about: 'large flat parts without a drawn outline: a sheet of paper',
 	check(facts) {
-		const plain = drawings(facts).filter(({ sides: [face] }) => face.grid!.w > 3 && face.grid!.h > 3 && face.grid!.w * face.grid!.h >= LARGE && face.exposed > 0.5 && face.grid!.rgb.every((v) => v >= 0) && !backed(face, facts));
+		const all = drawings(facts), base = ({ cube }: CubeFacts) => cube.name.replace(/_\d+$/, '');
+		const plain = all.filter(({ sides: [face] }) => face.grid!.w > 3 && face.grid!.h > 3 && face.grid!.w * face.grid!.h >= LARGE && face.exposed > 0.5 && face.grid!.rgb.every((v) => v >= 0) && !backed(face, facts))
+			// The upper piece of a jointed cape is full, its outline is on the last one.
+			.filter(({ cube }) => !all.some((other) => other.cube !== cube && base(other.cube) === base(cube) && other.sides[0].grid!.rgb.some((v) => v < 0)));
 		return plain.length ? [find('flat.card', facts.kind === 'block' ? 'note' : 'tell', plain.map(({ cube }) => cube.ref), `${plural(plain.length, 'flat part')} without an outline: ${names(plain.map(({ cube, sides: [{ grid }] }) => `${cube.cube.name} ${grid!.w}x${grid!.h}`))}. Every pixel is filled, so it reads as a sheet of paper.`, {
 			limit: `${LARGE} px`, fix: 'Leave pixels empty along the edge until the shape shows: tips of feathers, torn cloth, leaves. If it should be a plain board, make it 1 px thick.',
 		})] : [];

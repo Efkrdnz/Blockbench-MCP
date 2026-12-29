@@ -160,6 +160,16 @@ describe('tools', () => {
 		expect(recipe.hit).toEqual({ t: 7, bone: jaw });
 		expect(Object.keys(recipe.input).sort()).toEqual(['poses', 'waves']);
 	});
+	test('a hit that names its bone stays with it, as a handle, and the answer says when it was guessed', async () => {
+		const project = await madeBefore();
+		const answer = await project.run('bb_animate', { name: nod.name, update: true, poses: [{ t: 7, hit: 'head' }] });
+		expect(answer.text).toMatch(/lands on tick 7 \(0.35 s\) with head~b00002\. Deal/);
+		const { recipe } = project.sent();
+		expect(recipe.hit).toEqual({ t: 7, bone: head });
+		expect(recipe.input.poses[1].hit).toBe(head);
+		const again = await madeBefore();
+		expect((await again.run('bb_animate', { name: nod.name, update: true, waves: [] })).text).toMatch(/with jaw~b00003 \(guessed, hit takes a bone name\)/);
+	});
 	test('an update needs only what is different', async () => {
 		const project = await madeBefore();
 		const answer = await project.run('bb_animate', { name: nod.name, update: true, poses: [{ t: 7, bones: { jaw: { rot: [-6, 0, 0], overshoot: 0 } } }, { t: 4, move_to: 5 }] });

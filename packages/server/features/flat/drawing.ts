@@ -7,7 +7,11 @@ export interface Picture {
 	h: number;
 	/** RGBA. */
 	data: Uint8Array;
+	/** Further frames of a moving picture, same size. */
+	more?: Uint8Array[];
 }
+/** Each frame as a picture of its own. */
+export const framesOf = ({ w, h, data, more = [] }: Picture): Picture[] => [data, ...more].map((own) => ({ w, h, data: own }));
 export const blank = (w: number, h: number): Picture => ({ w, h, data: new Uint8Array(w * h * 4) });
 export const filled = ({ w, h, data }: Picture, x: number, y: number): boolean => x >= 0 && y >= 0 && x < w && y < h && data[(y * w + x) * 4 + 3] > 0;
 function put({ w, h, data }: Picture, x: number, y: number, color: Rgba): void {
@@ -18,8 +22,10 @@ export function cut({ w, data }: Picture, x: number, y: number, width: number, h
 	for (let row = 0; row < height; row++) out.data.set(data.subarray(((y + row) * w + x) * 4, ((y + row) * w + x + width) * 4), row * width * 4);
 	return out;
 }
-export function flip({ w, h, data }: Picture, axis: 'x' | 'y'): Picture {
+export function flip(picture: Picture, axis: 'x' | 'y'): Picture {
+	const { w, h, data, more } = picture;
 	const out = blank(w, h);
+	if (more) out.more = framesOf(picture).slice(1).map((frame) => flip(frame, axis).data);
 	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
 		const from = (axis === 'x' ? y * w + (w - 1 - x) : (h - 1 - y) * w + x) * 4;
 		out.data.set(data.subarray(from, from + 4), (y * w + x) * 4);
@@ -28,7 +34,7 @@ export function flip({ w, h, data }: Picture, axis: 'x' | 'y'): Picture {
 }
 /** Empty pixels are equal whatever colour hides in them. */
 export const alike = (a: Picture, b: Picture): boolean =>
-	a.w === b.w && a.h === b.h && a.data.every((v, i) => v === b.data[i] || (a.data[i | 3] === 0 && b.data[i | 3] === 0));
+	a.w === b.w && a.h === b.h && (a.more?.length ?? 0) === (b.more?.length ?? 0) && (a.more ?? []).every((data, i) => alike({ ...a, data, more: undefined }, { ...b, data: b.more![i], more: undefined })) && a.data.every((v, i) => v === b.data[i] || (a.data[i | 3] === 0 && b.data[i | 3] === 0));
 
 export interface Stroke {
 	/** Two points: straight. Three or more: a curve through them. Pixels, 0,0 is the top left one. */

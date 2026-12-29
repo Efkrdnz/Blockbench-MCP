@@ -106,8 +106,13 @@ test('painting waits for the silhouette of the current shape', async () => {
 	expect((await run('bb_brief', { stage: 'colour_block' })).ok).toBe(true);
 	expect((await run('bb_brief', { stage: 'form' })).ok).toBe(true);
 	const other = toadSpec();
-	other.parts[0].size = [12, 7, 12];
+	other.parts[0].size = [13, 7, 12];
 	await edit(build(other));
+	// Once the shape was judged, only a new outline asks for another look.
+	expect((await run('bb_brief', { stage: 'colour_block' })).ok).toBe(true);
+	expect((await run('bb_brief', { stage: 'form' })).ok).toBe(true);
+	other.parts[0].size = [20, 16, 20];
+	await edit(build({ ...other, texture: 256 }));
 	expect((await run('bb_brief', { stage: 'colour_block', idea: 'A toad under a lantern' })).error!.code).toBe('GATE');
 	expect(bridge.snapshot.meta.brief!.idea).toBe('A toad under a lantern');
 	await look();

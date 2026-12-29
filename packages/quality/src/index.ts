@@ -8,7 +8,7 @@ import { cellsOf } from './space.ts';
 import type { Area, Report, ReviewOptions, Rule } from './types.ts';
 
 export type { Area, Report, ReviewOptions, Rule } from './types.ts';
-export { gatherFacts, type Facts } from './facts.ts';
+export { buried, gatherFacts, type Facts } from './facts.ts';
 export { DETAIL, detailOf, LEVELS, type Detail, type Level } from './detail.ts';
 
 export const RULES: readonly Rule[] = [...geometryRules, ...uvRules, ...textureRules, ...flatRules, ...animationRules];
@@ -73,13 +73,13 @@ export function shapeOf(snapshot: Snapshot): Shape {
 	return facts.cubes.length ? cellsOf(facts.cubes) : [];
 }
 /** Would a person call these two outlines the same? A cube that grew inside the body, or a pixel at the rim, changes nothing. */
-export function sameShape(a: Shape, b: Shape): boolean {
+export function sameShape(a: Shape, b: Shape, share = 0.04): boolean {
 	if (a === b) return true;
 	return a.length === b.length && a.every((cells, i) => {
 		const other = b[i], most = Math.max(cells.size, other.size);
 		let common = 0;
 		for (const cell of cells) if (other.has(cell)) common++;
-		return cells.size + other.size - 2 * common <= Math.max(2, most * 0.04);
+		return cells.size + other.size - 2 * common <= Math.max(2, most * share);
 	});
 }
 export { clipKind, strikingChain, stutterOf } from './motion.ts';

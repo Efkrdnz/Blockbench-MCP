@@ -5,8 +5,8 @@ import { explain } from './causes.ts';
 import { bakedKeys, boneOf, checkTracks, gameKeys, isExpression, LIMITS, type GameTrack, type Player } from './curves.ts';
 import { playGeoAnimations, writeGeoAnimations, type Effects, type GeoAnimationJson } from './geoAnimation.ts';
 import { readGeo, type GeoJson } from './geoModel.ts';
-import { glowMasks, mainTexture, maskNotes, overlay, shiningQuads } from './glow.ts';
-import { animationConstants, javaClasses, playJavaAnimations, readJavaModel, writeJavaAnimations, writeJavaModel } from './javaModel.ts';
+import { effectNotes, framePictures, glowMasks, light, litTextures, mainTexture, maskNotes, overlay, shiningQuads } from './glow.ts';
+import { animationConstants, javaClasses, playJavaAnimations, readJavaModel, writeEffectLayer, writeJavaAnimations, writeJavaModel } from './javaModel.ts';
 import { resourceName, unique } from './names.ts';
 import { paths, type Destination, type Kind } from './placement.ts';
 import { decodePng, encodePng } from './png.ts';
@@ -95,9 +95,16 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 			const culled = cull(out, rest.elements);
 			if (culled) bundle.notes.push(`cullface set on ${culled} face${culled === 1 ? '' : 's'} at the block border, so that a solid neighbour hides ${culled === 1 ? 'it' : 'them'}.`);
 		}
+		const key = to.loader !== 'forge' && to.minecraft !== '1.20.1' ? 'neoforge_data' : 'forge_data';
+		const lit = litTextures(snapshot), effects = new Set(textures.filter(({ ref }) => lit.has(ref) && used.has(ref)).map(({ id }) => `#${id}`));
+		if (effects.size) {
+			rest.elements = structuredClone(rest.elements!);
+			// Other loaders skip what they do not know. Only where Fabric is certain it would be a false promise.
+			if (to.loader === 'fabric') bundle.notes.push('The effect moves, but it does not shine: the block and item models of this version cannot light single faces, Forge and NeoForge added that themselves. It is as bright as its surroundings. A GeckoLib item, block or entity shines on every loader.');
+			else bundle.notes.push(`The effect shines at full light (${key}), on ${light(rest.elements, effects, key)} faces${to.loader ? '' : ', in Forge and NeoForge only'}.${kind === 'block' ? ' It lights nothing around it: for that add .lightLevel(state -> 7) to the block\'s properties.' : ''}`);
+		}
 		if (shining.length) {
 			const ids = new Map(textures.map((t) => [t.ref, t.id]));
-			const key = to.loader === 'neoforge' && to.minecraft !== '1.20.1' ? 'neoforge_data' : 'forge_data';
 			rest.elements = [...rest.elements!, ...glows.flatMap((glow) => overlay(snapshot, glow, rest.elements!, ids, key))];
 			bundle.notes.push(`The glow mask lies over the model once more at full light (${key}), on ${shining.length} face${shining.length === 1 ? '' : 's'}.${kind === 'block' ? ' It lights nothing around it: for that add .lightLevel(state -> 7) to the block\'s properties.' : ''}`);
 		} else if (glows.length) {
@@ -106,8 +113,8 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 		const clear = clearest([...used].map((ref) => seeThrough(snapshot, ref)));
 		const own = rest.render_type;
 		// The mask is mostly empty: a solid model would draw that black. Item models know their render type themselves.
-		if (lights && (shining.length || (kind === 'block' && clear !== 'solid'))) rest.render_type ??= clear === 'soft' ? 'minecraft:translucent' : 'minecraft:cutout';
-		if (!own && rest.render_type && !shining.length) bundle.notes.push(`"render_type": "${rest.render_type}" is in the model, because it has ${clear === 'soft' ? 'half transparent' : 'empty'} pixels. Nothing to register in code.`);
+		if ((lights && shining.length) || (to.loader !== 'fabric' && effects.size) || (lights && (kind === 'block' && clear !== 'solid'))) rest.render_type ??= clear === 'soft' ? 'minecraft:translucent' : 'minecraft:cutout';
+		if (!own && rest.render_type && !shining.length && !effects.size) bundle.notes.push(`"render_type": "${rest.render_type}" is in the model, because it has ${clear === 'soft' ? 'half transparent' : 'empty'} pixels. Nothing to register in code.`);
 		// As the plants of the game: corners of a sheet have nothing to be darkened by.
 		const sheets = !!rest.elements?.length && rest.elements.every((element) => element.from.some((v, i) => v === element.to[i]) && element.shade === false);
 		if (sheets) rest.ambientocclusion ??= false;
@@ -137,13 +144,16 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 		return bundle;
 	}
 
-	const texture = mainTexture(snapshot);
-	pushTexture(bundle, snapshot, texture.ref, at.texture(to.name));
+	const texture = mainTexture(snapshot), pictures = framePictures(snapshot);
+	// What a layer plays must not stand still on the body as well.
+	const still = pictures.length ? withoutFrames(snapshot, texture, pictures) : snapshot;
+	pushTexture(bundle, still, texture.ref, at.texture(to.name));
 	const soft = seeThrough(snapshot, texture.ref) === 'soft';
 	const [glow] = glowMasks(snapshot);
 	if (glow) {
 		// GeckoLib looks for exactly this name beside the texture. The game itself has no rule, its own mobs use _eyes.
-		pushTexture(bundle, snapshot, glow.mask.ref, at.texture(to.name + MASK[profile.format]), 'glow mask');
+		// GeckoLib takes the rhythm of the mask from the texture itself.
+		pushTexture(bundle, snapshot, glow.mask.ref, at.texture(to.name + MASK[profile.format]), 'glow mask', false);
 		bundle.notes.push(...maskNotes(snapshot, glow));
 	}
 	const identifier = (path: string) => {
@@ -208,6 +218,12 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 	}
 	bundle.usage.unshift(`Register ${classes.model}.LAYER with ${classes.model}::${to.mappings === 'yarn' ? 'getTexturedModelData' : 'createBodyLayer'}, then build the model from context.${to.mappings === 'yarn' ? 'getPart' : 'bakeLayer'}(${classes.model}.LAYER) in the renderer.`);
 	if (soft) bundle.usage.push(`Half transparent pixels: call super(${to.mappings === 'yarn' ? 'RenderLayer::getEntityTranslucent' : 'RenderType::entityTranslucent'}); first in the constructor of ${classes.model}.`);
+	if (pictures.length) {
+		const [{ frametime, glow }] = effectNotes(snapshot).length ? effectNotes(snapshot) : [{ frametime: 2, glow: true }];
+		pictures.forEach(({ ref }, i) => pushTexture(bundle, snapshot, ref, at.texture(`${to.name}_fx_${i + 1}`), `effect frame ${i + 1}`));
+		bundle.files.push({ path: at.javaLayer, data: writeEffectLayer(to, { path: at.textureFile(`${to.name}_fx_#`), frames: pictures.length, ticks: frametime, glow }), what: 'layer class that plays the effect' });
+		bundle.usage.push(`Effect: ${to.mappings === 'yarn' ? 'addFeature' : 'addLayer'}(new ${classes.layer}<>(this)); in the constructor of the renderer. Without it the effect is not there.`);
+	}
 	if (glow) {
 		const link = identifier(at.textureFile(`${to.name}_eyes`));
 		bundle.usage.push(to.mappings === 'yarn'
@@ -215,6 +231,13 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 			: `Glow: addLayer(new EyesLayer<>(this) { public RenderType renderType() { return RenderType.eyes(${link}); } }); in the constructor of the renderer.`);
 	}
 	return bundle;
+}
+
+/** The texture without the pixels of the frames. */
+function withoutFrames(snapshot: Snapshot, texture: Snapshot['textures'][number], pictures: Snapshot['textures']): Snapshot {
+	const own = snapshot.pixels![texture.ref].slice();
+	for (const { ref } of pictures) snapshot.pixels![ref].forEach((v, i) => { if (i % 4 === 3 && v) own.fill(0, i - 3, i + 1); });
+	return { ...snapshot, pixels: { ...snapshot.pixels, [texture.ref]: own } };
 }
 
 const MASK = { geckolib_model: '_glowmask', modded_entity: '_eyes', java_block: '_emissive' } as const;
@@ -318,7 +341,7 @@ function nameTextures(bundle: Bundle, snapshot: Snapshot, refs: string[], at: Re
 	}));
 }
 
-function pushTexture(bundle: Bundle, snapshot: Snapshot, ref: string, path: string, what = 'texture'): void {
+function pushTexture(bundle: Bundle, snapshot: Snapshot, ref: string, path: string, what = 'texture', moves = true): void {
 	const texture = snapshot.textures.find((t) => t.ref === ref)!;
 	const pixels = snapshot.pixels![ref];
 	const data = encodePng(pixels, texture.width, texture.height);
@@ -327,8 +350,8 @@ function pushTexture(bundle: Bundle, snapshot: Snapshot, ref: string, path: stri
 	if (read.width !== texture.width || !Buffer.from(read.rgba).equals(Buffer.from(pixels))) bundle.differences.push(`${ref}: the picture changed while it was written`);
 	bundle.checked.push(`${texture.width}x${texture.height} ${what}`);
 	const frames = texture.height / texture.width / (texture.uvHeight / texture.uvWidth);
-	if (frames > 1 && frames % 1 === 0) {
-		const animation = { frametime: texture.frameTime ?? 1, ...(texture.frameInterpolate ? { interpolate: true } : {}), ...(texture.frameOrder ? { frames: texture.frameOrder } : {}) };
+	if (moves && frames > 1 && frames % 1 === 0) {
+		const animation = { ...(texture.uvWidth === texture.uvHeight ? {} : { width: texture.width, height: texture.height / frames }), frametime: texture.frameTime ?? 1, ...(texture.frameInterpolate ? { interpolate: true } : {}), ...(texture.frameOrder ? { frames: texture.frameOrder } : {}) };
 		bundle.files.push({ path: `${path}.mcmeta`, data: toJson({ animation }), what: `${frames} frames` });
 	}
 }

@@ -98,15 +98,20 @@ export class Draft {
 	cube(ref: string): DraftCube {
 		return resolveRef(this.cubes, ref, 'cube');
 	}
-	/** A bone or a cube. A bare name that fits a bone and a cube is ambiguous, as everywhere else. */
-	part(ref: string): DraftBone | DraftCube {
+	/** A bone or a cube. A leg and its only cube often share a name: then `kind` decides, or the answer says which handle is which. */
+	part(ref: string, kind?: 'bone' | 'cube'): DraftBone | DraftCube {
+		const [bone, cube] = [this.bones, this.cubes].map((all) => all.filter((node) => node.name === ref));
+		if (bone.length === 1 && cube.length === 1) {
+			if (kind) return kind === 'bone' ? bone[0] : cube[0];
+			throw new ToolError('AMBIGUOUS', `"${ref}" is a bone and a cube.`, `Use ${this.ref(bone[0])} for the bone with everything inside, or ${this.ref(cube[0])} for the cube.`);
+		}
 		const node = resolveRef([...this.nodes.values()], ref, 'part');
 		if (node.kind === 'other') throw new ToolError('BAD_INPUT', `${this.ref(node)} is a ${node.type}. This tool works on bones and cubes.`);
 		return node;
 	}
 	/** One part, or all whose name fits a pattern such as mane_*. */
-	parts(ref: string): (DraftBone | DraftCube)[] {
-		if (!ref.includes('*')) return [this.part(ref)];
+	parts(ref: string, kind?: 'bone' | 'cube'): (DraftBone | DraftCube)[] {
+		if (!ref.includes('*')) return [this.part(ref, kind)];
 		const pattern = new RegExp(`^${ref.split('*').map((piece) => piece.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i');
 		const hits = [...this.nodes.values()].filter((node): node is DraftBone | DraftCube => node.kind !== 'other' && pattern.test(node.name));
 		if (!hits.length) throw new ToolError('NOT_FOUND', `No part matches "${ref}".`, 'Call bb_context for the current handles.');

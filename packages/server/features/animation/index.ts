@@ -44,11 +44,11 @@ const pose = z.object({
 			overshoot: z.number().min(0).max(0.6).optional().describe('For this bone alone, e.g. 0 for a jaw'),
 		}).nullable())
 		.optional()
-		.describe('Bone name or handle to its pose. A bone left out simply has no key here. update: null takes it out'),
-	feet: z.record(z.string(), vec3.nullable()).optional().describe('Leg bone to where its foot stands, in pixels from its rest place, -z forward. The leg is solved. A foot that travels is lifted'),
+		.describe('Bone name or handle to its pose. A bone left out has no key here: it is on its way from its last pose to its next one, except in a hold after a strike. update: null takes it out'),
+	feet: z.record(z.string(), vec3.nullable()).optional().describe('Leg bone to where its foot stands, in pixels from its rest place, -z forward. The leg is solved, and a foot bone under it stays level: its rot in bones tilts it over toes or heel. A foot that travels is lifted'),
 	rest: z.boolean().optional().describe('Every bone used so far returns to rest here, except those named in bones'),
-	hit: z.boolean().optional().describe('The blow lands on this tick: the bone that carries it arrives exactly here and the body before it'),
-	hold: ticks.optional().describe('Ticks to stay. Holds of 3 or more keep creeping a little'),
+	hit: z.union([z.boolean(), z.string()]).optional().describe('The blow lands on this tick: the bone that carries it arrives exactly here and the body before it. Name that bone, e.g. hammer; true guesses it'),
+	hold: ticks.optional().describe('Ticks to stay. Holds of 3 or more keep creeping a little. Right after strike poses, bones and feet those moved and this pose leaves out stay for the hold too'),
 	overshoot: z.number().min(0).max(0.6).optional().describe('Share of the way it goes past the pose before it calms down. Default: up to 0.08 and 4 degrees for a strike, 0.06 for recover, 0 when a strike or follow pose comes next'),
 	settle: z.number().int().min(1).max(20).optional().describe('Ticks to come back from the overshoot'),
 	drift: z.number().min(-0.3).max(0.3).optional(),
@@ -80,7 +80,7 @@ const animate = defineTool({
 		edits: z.enum(['keep', 'drop']).optional().describe('update, replace: what happens to tracks that were changed by hand and would now be written anew. Left out: you are told which'),
 		poses: z.array(pose).max(24).optional(),
 		overlap: z.number().min(0).max(4).optional().describe('Ticks each bone moves after its parent, default 1. 0 for machines'),
-		lag: z.record(z.string(), z.number().int().min(-20).max(20)).optional().describe('Bone to its own delay in ticks, instead of overlap'),
+		lag: z.record(z.string(), z.number().int().min(-20).max(20)).optional().describe('Bone to its own delay instead of the one from overlap, in ticks counted from the t of each pose: 0 arrives exactly on it, -2 two ticks before'),
 		waves: z
 			.array(z.object({
 				bone: z.string(),
@@ -97,7 +97,7 @@ const animate = defineTool({
 		walk: z
 			.object({
 				gait: z.enum(['biped', 'trot', 'walk', 'pace', 'bound']).optional().describe('Default biped for 2 legs, trot for more. walk: four separate footfalls'),
-				legs: z.array(z.object({ bone: z.string(), phase: z.number().min(0).max(1).optional().describe('When it lands, share of the cycle') })).optional().describe('Default: bones called leg, paw or foot'),
+				legs: z.array(z.object({ bone: z.string(), phase: z.number().min(0).max(1).optional().describe('When it lands, share of the cycle') })).optional().describe('Default: bones called leg, paw or foot. A foot, paw or talon bone under a leg is its ankle: it stays flat while it stands and rolls off by itself'),
 				knee: z.enum(['forward', 'back']).optional().describe('One way for all legs that have a shin bone. Default: forward, on four legs the hind ones back'),
 				body: z.string().optional().describe('Bone that sinks and sways. Default: the common parent of the legs'),
 				speed: z.number().min(0.005).max(2).optional().describe('Blocks per tick the entity really moves. Stride and length follow from it, with length given only the stride. A mob whose movement speed attribute is 0.25 walks at about 0.14 (2.2 x its square), a player at 0.22'),
@@ -166,15 +166,16 @@ const animate = defineTool({
 			clips: [{ ref: old?.ref, name: old?.name ?? name, length: clip.length, loop: clip.loop, clear: true, tracks, recipe: { input: withHandles(recipe, refOf), hit: made.hit, feet }, kept }],
 		});
 		text.push(`${value.refs[0]}: ${tracks.reduce((sum, track) => sum + track.keys.length, 0)} keys on ${new Set(tracks.map((track) => track.bone)).size} bones.${said.length ? ` Recipe: ${said.join(', ')}.` : ''}`);
-		if (made.hit) text.push(`The blow lands on tick ${made.hit.t} (${round(made.hit.t / 20, 2)} s) with ${made.hit.bone}. Deal the damage on that tick.`);
+		if (made.hit) text.push(`The blow lands on tick ${made.hit.t} (${round(made.hit.t / 20, 2)} s) with ${made.hit.bone}${recipe.poses?.some(({ hit }) => typeof hit === 'string') ? '' : ' (guessed, hit takes a bone name)'}. Deal the damage on that tick.`);
 		if (made.walk) {
-			const { gait, stride, blocks, lands } = made.walk;
+			const { gait, stride, natural, blocks, lands } = made.walk;
+			const usual = stride > natural * 1.25 ? ` (legs like these take about ${natural})` : '';
 			text.push(recipe.walk?.speed
-				? `${gait} for ${recipe.walk.speed} blocks per tick: ${clip.length} ticks per cycle, stride ${stride} px, ${blocks} blocks per cycle.`
-				: `${gait}, stride ${stride} px, ${blocks} blocks per cycle: right for an entity that moves ${round(blocks / clip.length, 3)} blocks per tick. For another one pass walk.speed, or the feet slide.`);
+				? `${gait} for ${recipe.walk.speed} blocks per tick: ${clip.length} ticks per cycle, stride ${stride} px${usual}, ${blocks} blocks per cycle.`
+				: `${gait}, stride ${stride} px${usual}, ${blocks} blocks per cycle: right for an entity that moves ${round(blocks / clip.length, 3)} blocks per tick. For another one pass walk.speed, or the feet slide.`);
 			notes.push(`Feet land: ${lands.map(({ bone, tick, lifts }) => `${bone} t${tick}, lifts t${lifts}`).join('; ')}`);
 		}
-		text.push(...(await measured(ctx, value.refs[0], { hit: made.hit, feet }, { limit: 6 }, made.warnings, notes)));
+		text.push(...(await measured(ctx, value.refs[0], { hit: made.hit, feet, walk: !!made.walk }, { limit: 6 }, made.warnings, notes)));
 		return { text: text.join('\n'), snapped: made.snapped, next: 'Look at the frames of the clip from the side and the front.' };
 	},
 });

@@ -61,6 +61,7 @@ export function spreadChains(items: readonly ChainInput[]): ChainInput[] {
 		return places(item, item.name).map(({ index, longer }): ChainInput => ({
 			...plain, name: `${item.name}_${index + 1}`, at: add(item.at, times(step, index)),
 			...(item.blade ? { blade: { ...item.blade, length: item.blade.length + longer } } : {}),
+			...(item.sword ? { sword: { ...item.sword, length: item.sword.length + longer } } : {}),
 			...(item.segments ? { segments: item.segments.map((s, i, all) => ({ ...s, ...(s.name ? { name: `${s.name}_${index + 1}` } : {}), length: s.length + (i === all.length - 1 ? longer : 0) })) } : {}),
 		}));
 	});

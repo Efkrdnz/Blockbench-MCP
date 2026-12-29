@@ -120,6 +120,8 @@ error finding stands. Everything else is advice.
 | bb_target, bb_export, bb_display | 7 Minecraft output |
 | bb_draw (`flat.apply` in the plugin) | flat styles, round 2 |
 | bb_guide | craft notes, everybody |
+| bb_effect (`effects.apply`) | effects, round 3. `ext.effects[name] = {kind, frames, frametime, glow, texture?}`, cubes are called `<name>_<number>` |
+| bb_reference, bb_trace, bb_skin, bb_match | pictures, round 3. `ext.reference` |
 
 `features/context`, `features/vision` and `features/modeling` hold thin first versions for the end-to-end test. Their owners
 replace them completely, keeping the tool names.
@@ -130,6 +132,7 @@ replace them completely, keeping the tool names.
 
 - `project.display`: item display values. Edits in Blockbench's display mode are reported, and `transact` takes `displaySlots`.
 - `Brief.detail`: how much form the user wants (plain, standard, detailed, showpiece). Absent means standard.
+- `Brief.pixels`: texture pixels per model pixel, 1 or 2. Absent means 1.
 - `Texture.frameOrder`, `Texture.frameInterpolate` and `TextureLayer.hash`: play order, blending, and paint on hidden or covered layers count as changes.
 - In formats with one texture, `faces.*.texture` is no field of a cube any more: a new texture used to mark every cube, and one locked cube blocked it.
 - `boxUvFaces(size, offset, mirror, floats)`: vanilla Java entities read fractional sizes as they are, GeckoLib rounds them down.

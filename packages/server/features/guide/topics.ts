@@ -16,7 +16,7 @@ export const TOPICS: Record<string, string> = {
 		'Rows are never equal: teeth and spines grow towards the middle or the front, one is missing or broken where it was used (repeat with longer and skip).',
 		'Half of the small forms go to the focal point, a quarter to hands and feet, the rest to one worn layer. Leave the largest calm area of the body calm: a back, a thigh, the flat of a blade.',
 		'Layers: armour starts where the body would be hit, follows the limb it sits on, sits in the bone of that limb, and shows a 1 px gap or edge to what is below.',
-		'Texture: one texture pixel per model pixel at every level, more surface takes a larger sheet. The form now does part of the work, so paint the faces calmer, not busier.',
+		'Texture: one texture pixel per model pixel at every level, unless the user wants finer ones (bb_guide fine); more surface takes a larger sheet. The form now does part of the work, so paint the faces calmer, not busier.',
 	].join('\n'),
 	block: [
 		'It stands in a grid beside vanilla blocks: whole outer sizes (a footprint of 14 or 16), few and thick parts, 2 px at least for posts, rails and lids.',
@@ -31,7 +31,10 @@ export const TOPICS: Record<string, string> = {
 		'Exaggerate: head or blade 2 to 4 px thick, grip 2 px, guard clearly wider than the grip. Real proportions look like a needle in the hand.',
 		'Three zones with different lightness: grip, joint, business end. Detail sits at the joint, the blade stays calm.',
 		'More detail on an item: a guard in two layers, wraps or rings around the grip, a pommel with a shape, a spine or groove along the blade, a chipped edge that breaks the outline once. The outline from the side stays readable at 16 px.',
-		'Anything curved comes from chain in bb_build. Blades, fangs, claws and big horns: its blade form, both outlines run on without steps. Tails, tusks and branches: 3 or 4 segments that get thinner. The tip is at least 2 px long.',
+		'Anything curved comes from chain in bb_build. Fangs, claws and big horns: its blade form, both outlines run on without steps. Tails, tusks and branches: 3 or 4 segments that get thinner. The tip is at least 2 px long.',
+		'Swords, sabres, daggers, glaives: the sword form of chain, never stacked cubes. Katana {"length":33,"width":5,"upper":4,"curve":5.5}, longsword {"length":33,"width":5,"double":true,"groove":true}, scimitar {"length":30,"width":4,"upper":7,"curve":8}. A Java model holds y -16 to 32: grip from -16 up, blade from about -2. There a curve is one clean joint; GeckoLib makes a true arc.',
+		'A hilt is not three slabs. Grip 2 x 2 px and 8 to 10 long, with rings or wraps of 3 x 3 that leave 1 px between them. Guard in two layers that cross, one longer, one deeper, or a block with thin arms and turned ends. A collar one pixel wider than the blade, a pommel wider than the grip. Nothing as wide as the guard anywhere else.',
+		'A curved blade lies better in the inventory when the line from pommel to point is the diagonal: turn the gui slot of bb_display about 10 degrees, z 35 instead of 45.',
 		'The fist covers 3 to 4 px of the grip: nothing important there. Check bb_display in first person early, before painting.',
 	].join('\n'),
 	creature: [

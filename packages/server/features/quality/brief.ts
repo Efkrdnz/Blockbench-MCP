@@ -18,6 +18,7 @@ const STAGE_GOAL: Record<StageId, string> = {
 	anim_polish: 'Offsets, holds, overshoot and weight.',
 	final: 'Take away what nobody would miss, look at it in real size, and run a last bb_review.',
 };
+const has = (value: Brief[keyof Brief]) => (typeof value === 'string' || Array.isArray(value) ? value.length > 0 : value !== undefined);
 const WANTED: [keyof Brief, string][] = [
 	['idea', 'idea: one sentence on what it is and what makes it this one and no other'],
 	['scale', 'scale: how big next to a player'],
@@ -46,6 +47,7 @@ export const brief = defineTool({
 		focal_point: line(120, 'Where the eye goes first, e.g. "the lantern flame"'),
 		asymmetry: line(160, 'What use or story left on one side, or "none". No moss, cracks or odd boards by reflex'),
 		ramps: z.array(z.string().min(2).max(120)).min(1).max(6).optional().describe('Materials with their shades dark to light, e.g. "moss: #1f3a3d #2f5a41 #4c7a3e #7a9a44"'),
+		pixels: z.union([z.literal(1), z.literal(2)]).optional().describe('Texture pixels per model pixel. 1 blends in with vanilla and is the default. 2 for a rich picture or a boss weapon that the user wants to look at from near; then for the whole mod'),
 		movement: line(200, 'Character of the movement, e.g. "slow and heavy, but the tongue is instant"'),
 		notes: line(600, 'Anything else that was agreed with the user'),
 		limits: z
@@ -88,7 +90,7 @@ export const brief = defineTool({
 		if (open.length) text.push(`Still open from ${meta.stage}: ${[...new Set(open.map((f) => f.rule))].join(', ')}. See bb_review.`);
 		// Colours can wait until the shape stands.
 		const early = stageIndex((patch.stage as StageId | undefined) ?? meta.stage) < stageIndex('uv');
-		const missing = WANTED.filter(([key]) => !next[key]?.length && !(early && key === 'ramps')).map(([, what]) => what);
+		const missing = WANTED.filter(([key]) => !has(next[key]) && !(early && key === 'ramps')).map(([, what]) => what);
 		return { text: text.join('\n'), next: missing.length ? `Worth deciding now: ${missing.slice(0, 3).join('; ')}.` : undefined };
 	},
 });
@@ -111,6 +113,7 @@ function show(snapshot: Snapshot, brief: Brief | undefined, stage: StageId | und
 	add('Focal point', brief.focalPoint);
 	add('Asymmetry', brief.asymmetry);
 	add('Ramps', brief.ramps?.join(' / '));
+	add('Texture', brief.pixels === 2 ? '2 pixels per model pixel, see bb_guide fine' : undefined);
 	add('Movement', brief.movement);
 	add('Agreed limits', brief.limits && Object.entries(brief.limits).map(([key, value]) => `${key} ${value}`).join(', '));
 	add('Notes', brief.notes);

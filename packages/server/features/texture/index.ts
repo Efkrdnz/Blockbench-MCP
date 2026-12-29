@@ -1,6 +1,6 @@
 import { FACES, ToolError, type Palette } from '@bbmcp/contract';
-import { vec2, vec4 } from '@bbmcp/contract/schemas';
-import { gatherFacts } from '@bbmcp/quality';
+import { stepLabel, vec2, vec4 } from '@bbmcp/contract/schemas';
+import { buried, gatherFacts } from '@bbmcp/quality';
 import { basename } from 'node:path';
 import { defineFeature, defineTool, z } from '../../core/api.ts';
 import type { GridText, PaintReport, UvReport } from '../../../plugin/features/texture/index.ts';
@@ -67,7 +67,8 @@ const uv = defineTool({
 		if (action === 'view') return { text: describeUv((await ctx.call<UvReport>('texture.uvs', { texture })).value, true) };
 		if (action === 'trim') {
 			const snapshot = await ctx.snapshot({ pixels: true });
-			const hidden = gatherFacts(snapshot, { stage: 'uv' }).cubes.flatMap((cube) => (cube.cube.boxUv ? [] : cube.faces.filter((face) => face.data.enabled && face.exposed === 0).map((face) => `${cube.ref}.${face.face}`)));
+			const { cubes } = gatherFacts(snapshot, { stage: 'uv' });
+			const hidden = cubes.flatMap((cube) => (cube.cube.boxUv ? [] : cube.faces.filter((face) => face.data.enabled && face.exposed === 0 && buried(face, cubes)).map((face) => `${cube.ref}.${face.face}`)));
 			if (!hidden.length) return { text: snapshot.cubes.some((cube) => !cube.boxUv) ? 'Every face that is on can be seen.' : 'Box UV cubes always have all six faces. Leave hidden ones unpainted.' };
 			await ctx.call('texture.uv', { action: 'set', items: hidden.map((part) => ({ part, enabled: false })) });
 			return { text: `Switched off ${hidden.length} covered faces: ${list(hidden.map((part) => part.replace(/~[0-9a-f]+/, '')), 40)}. If a covering part moves away, switch them on again with set.`, next: 'Run pack to free their place on the texture.' };
@@ -181,7 +182,7 @@ const paint = defineTool({
 	scope: 'project',
 	effect: 'write',
 	input: {
-		label: z.string().min(1).max(60).describe('What you paint, for the undo history, e.g. "face and brow"'),
+		label: stepLabel.describe('What you paint, for the undo history, e.g. "face and brow"'),
 		steps: z
 			.array(z.object({
 				op: z.enum(['material', 'light', 'fringe', 'planes', 'fill', 'grid', 'stamp', 'line', 'dots', 'shade', 'swap', 'copy']).describe('material: kind, ramp, level, amount, along, size, shift, fade, edge, from, rows. light: edges, on what is there already. fringe: size; tears the lower edge of a shell (inflated cube of moss, hair, cloth, snow) into locks, erases its underside and throws its shadow on what lies behind. planes: ramp, level. fill: color, rect. grid: rows, at. stamp: rows, points. line: points, color. dots: points, color. shade: by, and rect, points or rows. swap: from, color. copy: from (a face), flip'),
@@ -189,15 +190,15 @@ const paint = defineTool({
 				color: z.string().optional().describe('bark.2 (1 is the darkest) or its palette letter, #rrggbb, or none to erase'),
 				ramp: z.string().optional().describe('material, planes: ramp name. A material needs 5 or 6 close shades'),
 				level: z.number().int().min(1).optional().describe('material, planes: base shade of the sides, default the middle one. Tops get one lighter, undersides one darker'),
-				kind: z.enum(MATERIALS).optional().describe('material: what it is made of. horn = tusk, tooth, claw, horn; blade = ground metal edge: both take all cubes of one piece in one step and draw its form along the bend. wrap = cord or strips wound around, boulder = raw rock in two or three chipped planes, stone = one worked surface, cobble = round stones, moss also for grass and algae, skin also for slime and smooth hide'),
+				kind: z.enum(MATERIALS).optional().describe('material: what it is made of. horn = tusk, tooth, claw, horn; blade = ground metal edge: both take all cubes of one piece in one step and draw its form along the bend. fitting = pommel, guard, cap, socket, buckle. wrap = cord or strips wound around, boulder = raw rock in two or three chipped planes, stone = one worked surface, cobble = round stones, moss also for grass and algae, skin also for slime and smooth hide'),
 				amount: z.enum(['calm', 'normal', 'rich']).optional().describe('material: calm = fewer and weaker marks, for areas beside the focal point'),
 				along: z.enum(['x', 'y', 'z']).optional().describe('material: model axis that grain, hair or folds follow. Default: wood, bark and bone their length (a box gets level boards on every wall, so leave it out there), hair and cloth down the sides and along the back, wrap around y'),
-				size: z.number().int().min(2).max(16).optional().describe('material: width of a board (4), height of a brick (4), turn of a wrap (3) in pixels. fringe: how far it hangs, default 60% of the face'),
+				size: z.number().int().min(2).max(48).optional().describe('material: width of a board (4), height of a brick (4), turn of a wrap (3) in pixels. fringe: how many pixels of the face stay, counted from its top edge; the rest is erased. Default 60% of the face. For a hem with short locks pass nearly the whole height'),
 				shift: z.number().int().min(0).max(31).optional().describe('material: another part of the drawing, for a part that looks like its neighbour'),
 				edge: z.enum(SIDES).optional().describe('material horn, blade: the side its light ridge or sharp edge points to, e.g. front. The root is where it meets other parts'),
 				fade: z.number().int().min(0).max(3).optional().describe('material: shades darker towards the feet of everything in this step. Default 2 for fur, 1 for skin, scales, feathers, else 0'),
 				holes: z.boolean().optional().describe('material leaves: with gaps to look through'),
-				side: z.enum(SIDES).optional().describe('grid, stamp, line, dots, shade, fill, swap: draw on all cubes in "on" together, as one picture seen straight from this side of the model (left = its own left). A stripe, crack or border then runs over several and turned cubes. bb_texture view with parts and side shows that picture with its size. Erasing here cuts thin parts right through'),
+				side: z.enum(SIDES).optional().describe('grid, stamp, line, dots, shade, fill, swap: draw on all cubes in "on" together, as one picture seen straight from this side of the model (left = its own left). A stripe, crack or border then runs over several and turned cubes. bb_texture view with parts and side shows that picture with its size. On cubes turned against that side a line gets steps: draw those face by face. Erasing here cuts thin parts right through'),
 				edges: z.enum(['hard', 'soft', 'none']).optional().describe('light: hard = worn lit edges (wood, stone, metal, bone), soft = rounded (fur, skin, cloth, leaves), none = only shadows'),
 				rows: z.array(z.string().min(1)).min(1).optional().describe('One string per pixel row, one character per pixel. Palette letters or your legend; . keeps the pixel, _ erases it. For shade and material every character except . is part of the mask'),
 				at: point.optional().describe('grid, shade or material with rows: top left corner, default 0,0'),
@@ -264,6 +265,7 @@ const manage = defineTool({
 		texture,
 		name: z.string().regex(/^[a-z0-9_./-]+$/, 'Minecraft allows only a-z 0-9 _ . / -').max(80).optional().describe('create, import, glow: name without .png'),
 		size: vec2.optional().describe('create: only when it should differ from the UV space'),
+		density: z.union([z.literal(1), z.literal(2)]).optional().describe('create: texture pixels per model pixel. 1 = as Minecraft itself, the default. 2 = twice as fine, only when the user wants a rich, close-up look (a boss, a showpiece weapon, a detailed reference picture) or their mod already has it; then every model of the mod. See bb_guide fine'),
 		color: z.string().optional().describe('create: fill it with this colour'),
 		parts: z.array(z.string()).optional().describe('view: faces such as head.north. create, assign: only these faces. glow: only pixels on these faces'),
 		grid: z.boolean().optional().describe('view: also as text'),
@@ -290,7 +292,7 @@ const manage = defineTool({
 		path: z.string().optional().describe('import: PNG file'),
 	},
 	async run(input, ctx) {
-		const { action, texture, name, size, color, parts, layer } = input;
+		const { action, texture, name, size, density, color, parts, layer } = input;
 		const need = <T>(value: T | undefined, field: string): T => {
 			if (value === undefined) throw new ToolError('BAD_INPUT', `${action} needs "${field}".`);
 			return value;
@@ -304,7 +306,7 @@ const manage = defineTool({
 			return { text: lines.join('\n'), images: files };
 		}
 		type Done = { ref: string; width?: number; height?: number; assigned?: number; layers?: string[]; frames?: number; mcmeta?: unknown; count?: number; share?: number };
-		const edit = async (extra: object, timeout?: number) => (await ctx.call<Done>('texture.edit', { action, texture, name, size, color, parts, ...extra }, timeout ? { timeout } : {})).value;
+		const edit = async (extra: object, timeout?: number) => (await ctx.call<Done>('texture.edit', { action, texture, name, size, density, color, parts, ...extra }, timeout ? { timeout } : {})).value;
 		switch (action) {
 			case 'create': {
 				const done = await edit({});

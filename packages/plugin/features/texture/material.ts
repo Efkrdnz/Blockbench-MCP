@@ -1,9 +1,10 @@
 import type { Cube, Vec3 } from '@bbmcp/contract';
-import { pick, strokeAt, type Plot } from './form.ts';
+import { FINE_TILES } from './fine.ts';
+import { fineness, pick, strokeAt, type Plot } from './form.ts';
 import { bladeMarks, hornMarks, type Limb } from './limb.ts';
 import { TILES, type Tile, type TileName } from './tiles.ts';
 
-export const MATERIALS = ['wood', 'bark', 'stone', 'boulder', 'cobble', 'bricks', 'metal', 'blade', 'bone', 'horn', 'fur', 'feathers', 'scales', 'skin', 'leather', 'cloth', 'wrap', 'moss', 'leaves'] as const;
+export const MATERIALS = ['wood', 'bark', 'stone', 'boulder', 'cobble', 'bricks', 'metal', 'blade', 'fitting', 'bone', 'horn', 'fur', 'feathers', 'scales', 'skin', 'leather', 'cloth', 'wrap', 'moss', 'leaves'] as const;
 export type MaterialName = (typeof MATERIALS)[number];
 export type Amount = 'calm' | 'normal' | 'rich';
 export interface MaterialOptions {
@@ -17,6 +18,8 @@ export interface MaterialOptions {
 	shift: number;
 	/** All cubes of this step as one long part, for `horn` and `blade`. */
 	limb: () => Limb;
+	/** Axis from head to tail of the whole model. */
+	length: 0 | 2;
 	/** Extent of everything painted in this step, in editor coordinates: a tusk made of four cubes is one bone. */
 	from: Vec3;
 	to: Vec3;
@@ -53,8 +56,8 @@ function place(plot: Plot) {
 /** `flow`: the axis strokes follow; a face that looks along it takes its longer side instead. Without it the drawing stands upright. */
 function tiled(name: TileName, plot: Plot, options: MaterialOptions, flow?: number): Marks {
 	// On a strip a few pixels wide small marks turn into camouflage.
-	const amount = Math.min(plot.width, plot.height) < 4 ? 'calm' : options.amount;
-	const tile: Tile = TILES[name], at = place(plot), rows = tile.rows;
+	const amount = Math.min(plot.width, plot.height) < 4 * fineness(plot) ? 'calm' : options.amount;
+	const tile: Tile = (fineness(plot) > 1 ? FINE_TILES : TILES)[name], at = place(plot), rows = tile.rows;
 	const turned = plot.through === flow ? plot.width > plot.height : plot.across.axis === flow;
 	const flip = flow !== undefined && (tile.run === 'across') !== turned;
 	const [height, width] = [rows.length, rows[0].length];
@@ -69,21 +72,21 @@ function tiled(name: TileName, plot: Plot, options: MaterialOptions, flow?: numb
 
 /** Boards with seams, butt joints and end grain. Narrow parts are one piece of wood. */
 function wood(plot: Plot, options: MaterialOptions): Marks {
-	const size = sizeOf(plot.cube);
+	const size = sizeOf(plot.cube), fine = fineness(plot);
 	const least = Math.min(...size);
 	// A chest or a crate: every side is boarded on its own and shows no end grain.
-	const crate = !options.along && least * plot.density >= 6;
+	const crate = !options.along && least * plot.density >= 6 * fine;
 	const flat = plot.down.axis === 1 ? plot.across.axis : size[plot.across.axis] >= size[plot.down.axis] ? plot.across.axis : plot.down.axis;
 	const flow = crate ? flat : options.along ? axisIndex(options.along) : longest(size);
 	const others = [0, 1, 2].filter((axis) => axis !== flow).sort((a, b) => size[b] - size[a]);
 	const broad = crate ? 3 - flow - plot.through : others[0], thin = crate ? plot.through : others[1];
 	const px = size.map((v) => Math.max(1, Math.round(v * plot.density)));
-	const board = options.size ?? 4;
+	const board = options.size ?? 4 * fine;
 	const boards = px[broad] >= board * 1.5 ? Math.max(1, Math.round(px[broad] / board)) : 1;
 	/** Board boundaries in pixels from the cube's lower side. */
 	const cuts = Array.from({ length: boards + 1 }, (_, i) => Math.round((i * px[broad]) / boards));
 	const thickness = plot.across.axis === flow ? plot.height : plot.width;
-	const grain = tiled(plot.through !== flow && thickness < 10 || boards > 1 ? 'streak' : 'grain', plot, options, flow);
+	const grain = tiled(plot.through !== flow && thickness < 10 * fine || boards > 1 ? 'streak' : 'grain', plot, options, flow);
 	const pixel = (x: number, y: number) => {
 		const out: Vec3 = [0, 0, 0];
 		out[plot.across.axis] = plot.across.sign > 0 ? x : px[plot.across.axis] - 1 - x;
@@ -104,17 +107,25 @@ function wood(plot: Plot, options: MaterialOptions): Marks {
 		if (plot.through === flow) {
 			// Year rings around a heart that lies outside the board.
 			const middle = (low + high - 1) / 2 + pick([1.5, -2, 0.5], index + seed), t = p[thin] + pick([4, 6, 5], index);
-			return Math.floor(Math.hypot(b - middle, t)) % 3 === 0 ? -1 : 0;
+			return Math.floor(Math.hypot(b - middle, t)) % (3 * fine) === 0 ? -1 : 0;
 		}
-		if (plot.through !== broad && px[flow] >= 16 && boards > 1) {
+		if (plot.through !== broad && px[flow] >= 16 * fine && boards > 1) {
 			const joint = Math.round(px[flow] * pick([0.62, 0.3, 0.8, 0.45], index + seed));
 			if (p[flow] === joint) return -3;
 			// The nails that hold both ends.
-			if (tall > 3 && row === Math.floor((tall - 1) / 2) && Math.abs(p[flow] - joint) === 2) return -2;
+			if (fine === 1 && tall > 3 && row === Math.floor((tall - 1) / 2) && Math.abs(p[flow] - joint) === 2) return -2;
+			if (fine > 1) {
+				const off = p[flow] - joint, side = off < 0 ? off + 5 : off - 4, from = Math.floor(tall / 2) - 2;
+				// Nail heads of 2 x 2 px, lit at the upper left.
+				if ((side === 0 || side === 1) && (row === from || row === from + 1)) return side === 0 && row === from ? 0 : -2;
+				if (off === 1 && row > 0) return 1;
+				if (off === -1 && strokeAt(row * 3 + index)) return -1;
+			}
 		}
 		if (!sign || boards === 1) return grain(x, y);
 		if (row === 0 && strokeAt(lane)) return 1;
-		if (tall > 3 && row === tall - (last ? 2 : 1) && !strokeAt(lane * 3)) return -1;
+		if (tall > 3 && row === tall - (last ? 2 : 1) && (fine > 1 ? strokeAt(lane) : !strokeAt(lane * 3))) return -1;
+		if (fine > 1 && row === 1 && !strokeAt(lane * 5 + 3)) return 1;
 		// Boards from different trees.
 		const tone = pick([0, 0, -1, 0, 0, 0, -1], index * 2 + seed + SIDE[plot.face]);
 		return (grain(x + index * 11, y + index * 11) ?? 0) + tone;
@@ -122,13 +133,21 @@ function wood(plot: Plot, options: MaterialOptions): Marks {
 }
 
 function bricks(plot: Plot, options: MaterialOptions): Marks {
-	const at = place(plot), tall = options.size ?? 4, long = tall * 2;
+	const at = place(plot), fine = fineness(plot), tall = options.size ?? 4 * fine, long = tall * 2;
 	return (x, y) => {
 		const [px, py] = at(x, y);
 		const row = Math.floor(py / tall), shifted = px + (row % 2 ? tall : 0) + options.shift;
 		const inRow = wrap(py, tall), inBrick = wrap(shifted, long), brick = Math.floor(shifted / long);
 		if (inRow === tall - 1 || inBrick === long - 1) return -2;
 		const tone = pick([0, 0, 1, 0, -1, 0, 0, 0, -1, 1, 0], brick * 3 + row * 5 + SIDE[plot.face]);
+		if (fine > 1) {
+			// A corner has broken off here and there, and the stone is lit where the break faces up.
+			const chip = pick([0, 3, 0, 0, 2, 0, 4], brick + row * 3), corner = inBrick + inRow;
+			if (chip && corner < chip) return corner === chip - 1 ? 1 : -2;
+			if (inBrick === 0 && inRow < tall - 3) return tone + 1;
+			if (inBrick === long - 2 || (inRow === tall - 2 && strokeAt(shifted))) return tone - 1;
+			if (inRow > 1 && inRow < tall - 3 && pick([0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0], shifted * 5 + row * 7 + inRow * 3) && strokeAt(shifted + inRow * 11)) return tone - Number(!strokeAt(shifted * 3 + inRow));
+		}
 		if (inRow === 0 && strokeAt(shifted + row * 5)) return tone + 1;
 		if (inRow === tall - 2 && inBrick > long - 5) return tone - 1;
 		return tone;
@@ -139,33 +158,49 @@ function bricks(plot: Plot, options: MaterialOptions): Marks {
 const BREAKS = [[0, 0, 1, 3, 3, 3, 4, 4, 6, 7, 7, 7, 8, 10, 10, 11, 11, 11, 13, 14, 14, 16], [0, 1, 1, 1, 2, 4, 4, 5, 5, 5, 7, 7, 8, 8, 10, 11, 11, 12, 12, 14, 15, 15], [0, 0, 0, 1, 1, 2, 2, 4, 4, 4, 5, 6, 6, 6, 8, 8, 9, 9, 11, 11, 11, 12]];
 /** Raw rock: two or three planes that meet in a chipped, lit ridge. No spots. */
 function boulder(plot: Plot, options: MaterialOptions): Marks {
-	if (Math.min(plot.width, plot.height) < 6) return () => 0;
+	const fine = fineness(plot);
+	if (Math.min(plot.width, plot.height) < 6 * fine) return () => 0;
 	const seed = options.shift + SIDE[plot.face] + Math.round(Math.abs(plot.cube.from[0]) + plot.cube.from[1] * 3 + Math.abs(plot.cube.from[2]) * 5);
 	// Some planes part upright, some lie on each other: no two faces in a row show the same break.
 	const lying = seed % 3 === 1, [width, height] = lying ? [plot.height, plot.width] : [plot.width, plot.height];
 	const mirrored = !lying && seed % 2 === 1, line = pick(BREAKS, seed), slope = pick([1, 0.7, 1.3], seed >> 1);
 	const start = Math.round(width * pick([0.45, 0.62, 0.3, 0.55], seed)), low = Math.round(height * pick([0.68, 0.8, 0.74], seed));
-	const border = (y: number) => start - Math.round((line[Math.min(line.length - 1, y)] - line[Math.min(line.length - 1, height >> 1)]) * slope);
+	const at = (y: number) => line[Math.max(0, Math.min(line.length - 1, Math.floor(y / fine)))] * fine;
+	const border = (y: number) => start - Math.round((at(y) - at(height >> 1)) * slope);
 	return (px, py) => {
 		const [x0, y] = lying ? [py, px] : [px, py];
 		const x = mirrored ? width - 1 - x0 : x0, gap = x - border(y);
 		// The third plane: a chip out of the foot, on the lighter side.
-		if (options.amount !== 'calm' && gap < -1 && y >= low + Math.floor(line[Math.min(line.length - 1, x + 2)] / 3)) return y === low + Math.floor(line[Math.min(line.length - 1, x + 2)] / 3) ? 1 : -1;
+		const chip = low + Math.floor(at(x + 2 * fine) / 3);
+		if (options.amount !== 'calm' && gap < -fine && y >= chip) return y === chip ? 1 : -1;
+		// Twice as fine: the ridge is lit over two pixels and a broken groove runs below it.
+		if (fine > 1 && gap === 0 && strokeAt((y >> 1) + seed)) return -2;
+		if (fine > 1 && gap === -2 && strokeAt((y >> 1) * 5 + seed)) return 1;
 		if (gap >= 0) return options.amount === 'rich' && gap > width * 0.35 && y > height * 0.6 ? -2 : -1;
-		return gap === -1 && strokeAt(y * 2 + seed) ? 1 : 0;
+		return gap === -1 && (fine > 1 ? strokeAt((y >> 1) + seed) : strokeAt(y * 2 + seed)) ? 1 : 0;
 	};
 }
 
+/** Where, as a share of the face, and how long in pixels. A dark line with its lit lip. */
+const SCRATCHES = [[0.12, 0.62, 7], [0.55, 0.3, 4], [0.7, 0.7, 5]] as const;
 /** Smooth: one glint across and long quiet areas. */
 function metal(plot: Plot, options: MaterialOptions): Marks {
-	const { width, height } = plot;
+	const { width, height } = plot, fine = fineness(plot);
 	const span = width + height, start = Math.round(span * 0.28) + (options.shift % 3);
 	return (x, y) => {
-		if (width < 4 || height < 4) return 0;
+		if (width < 4 * fine || height < 4 * fine) return 0;
 		const k = x + y - start;
 		// The glint breaks off once: polished, but used.
 		if (k >= 0 && k < Math.max(2, Math.round(span / 12))) return options.amount !== 'calm' && y === Math.round(height * 0.45) ? 0 : 1;
+		// A second, thin glint beside the broad one, and a few scratches across.
+		if (fine > 1 && k === Math.round(span / 12) + 2) return strokeAt((y >> 2) + options.shift) ? 1 : 0;
 		if (x + y > span * 0.78) return -1;
+		if (fine > 1 && options.amount !== 'calm') {
+			for (const [sx, sy, long] of SCRATCHES) {
+				const u = x - Math.round(width * wrap(sx + options.shift * 0.23, 1)), v = y - Math.round(height * sy);
+				if (u >= 0 && u < long && (v === u >> 1 || v === (u >> 1) + 1)) return v === u >> 1 ? -1 : 1;
+			}
+		}
 		return 0;
 	};
 }
@@ -174,27 +209,66 @@ function metal(plot: Plot, options: MaterialOptions): Marks {
 function bone(plot: Plot, options: MaterialOptions): Marks {
 	const reach = options.to.map((v, i) => v - options.from[i]);
 	const flow = options.along ? axisIndex(options.along) : longest(reach);
+	// Large quiet planes, as on a skull. Cracks are for the hand.
+	if (options.amount === 'calm') return () => 0;
 	// A tooth made of slices: marks on each of them would cut it apart. Its form is drawn by hand.
-	if (Math.min(plot.width, plot.height) < 5) return () => 0;
+	if (Math.min(plot.width, plot.height) < 5 * fineness(plot)) return () => 0;
 	return tiled('bone', plot, options, flow);
 }
 
 /** Cord or leather strip wound around the part, each turn a little slanted. */
 function wound(plot: Plot, options: MaterialOptions): Marks {
 	const flow = axisIndex(options.along ?? 'y');
-	const at = place(plot), band = options.size ?? 3;
+	const at = place(plot), fine = fineness(plot), band = options.size ?? fine > 1 ? 4 : 3;
 	// Too narrow to show a slant, which would become a checkerboard: level turns.
-	const size = sizeOf(plot.cube), narrow = Math.min(...[0, 1, 2].filter((axis) => axis !== flow).map((axis) => size[axis])) * plot.density < 6;
+	const size = sizeOf(plot.cube), narrow = Math.min(...[0, 1, 2].filter((axis) => axis !== flow).map((axis) => size[axis])) * plot.density < 6 * fine;
 	if (plot.through === flow) return () => 0;
 	const sideways = plot.across.axis === flow;
 	// A lashing of one or two turns: the row that turns away is the lower one, wherever the part sits.
 	const long = sideways ? plot.width : plot.height;
-	if (long <= band + 1) return (x, y) => (long > 1 && (sideways ? x : y) === long - 1 ? -2 : 0);
+	if (long <= band + 1) return (x, y) => {
+		const row = sideways ? x : y;
+		return long > 1 && row === long - 1 ? -2 : long > 3 && row === long - 2 ? -1 : long > 3 && row === 0 ? 1 : 0;
+	};
 	return (x, y) => {
 		const [px, py] = at(x, y);
 		const [v, u] = sideways ? [px, py] : [py, px];
-		const k = wrap(v + (narrow ? 0 : Math.floor(wrap(u, plot.width) / 3)) + options.shift, band);
+		const k = wrap(v + (narrow ? 0 : Math.floor(wrap(u, plot.width) / (3 * fine))) + options.shift, band);
+		if (fine > 1 && band > 3) {
+			// A round strip: lit shoulder, dark underside. `rich` is a twisted cord, its strands lie slantwise.
+			if (k === band - 1) return -2;
+			if (k === band - 2) return -1;
+			if (options.amount === 'rich') return wrap(u + k * 2, 5) === 0 ? -1 : wrap(u + k * 2, 5) === 1 && k < band - 2 ? 1 : 0;
+			if (k === 0) return strokeAt(u + v) ? 1 : 0;
+			return 0;
+		}
 		return k === band - 1 ? (band > 2 ? -2 : -1) : k === 0 && band > 2 && strokeAt(u + v) ? 1 : 0;
+	};
+}
+
+/** Caps, guards, pommels, buckles: small parts that somebody forged or carved. Lit rim, facets, a boss in the middle when there is room. */
+function fitting(plot: Plot, options: MaterialOptions): Marks {
+	const { width, height } = plot, fine = fineness(plot), steep = Math.abs(plot.out[1]) < 0.6;
+	const least = Math.min(width, height);
+	const boss = least >= 4 * fine && options.amount !== 'calm' ? Math.max(2, Math.round(least / 2) - (fine - 1)) : 0;
+	const [bx, by] = [Math.floor((width - boss) / 2), Math.floor((height - boss) / 2)];
+	const third = Math.max(1, Math.round(width / (width > 5 * fine ? 3 : 4)));
+	return (x, y) => {
+		if (least < 2) return 0;
+		if (boss) {
+			const u = x - bx, v = y - by, corner = (u === 0 || u === boss - 1) && (v === 0 || v === boss - 1) && boss > 2;
+			if (u >= 0 && v >= 0 && u < boss && v < boss && !corner) return u + v < boss * 0.5 ? 2 : u + v < boss ? 1 : u + v > boss * 1.45 ? -1 : 0;
+			// Its shadow lies on the plate to the lower right.
+			if (u >= 0 && v >= 0 && u <= boss && v <= boss) return fine > 1 ? -2 : -1;
+		}
+		const deep = fine > 1 && least > 5;
+		if (y === 0) return x === 0 || x === width - 1 ? 0 : 1;
+		if (y === height - 1) return steep && height > 2 * fine ? -2 : -1;
+		if (deep && y === height - 2) return -1;
+		if (boss || !steep) return x === width - 1 ? -1 : x === 0 && y < height / 2 ? 1 : 0;
+		// Three facets with sharp borders: the left one lit, the middle one towards you and lightest, the right one turned away.
+		if (deep && y === 1) return x >= third && x < width - third ? 2 : x < third ? 1 : 0;
+		return x < third ? 0 : x < width - third ? 1 : -1;
 	};
 }
 
@@ -205,20 +279,20 @@ export function marksOf(plot: Plot, options: MaterialOptions): Marks {
 		case 'bricks': return bricks(plot, options);
 		case 'boulder': return boulder(plot, options);
 		case 'metal': return metal(plot, options);
+		case 'fitting': return fitting(plot, options);
 		case 'bone': return bone(plot, options);
 		case 'wrap': return wound(plot, options);
 		case 'horn':
 		case 'blade': {
-			const place = options.limb().on(plot), marks = options.kind === 'horn' ? hornMarks : bladeMarks;
-			return (x, y) => marks(place(x, y), options.shift * 7, options.amount === 'calm');
+			const place = options.limb().on(plot, options.kind === 'blade'), marks = options.kind === 'horn' ? hornMarks : bladeMarks;
+			return (x, y) => marks(place(x, y), options.shift * 7, options.amount === 'calm' || (options.kind === 'blade' && options.limb().pieces > 4));
 		}
 		case 'bark': return tiled('bark', plot, options, flow ?? longest(sizeOf(plot.cube)));
 		case 'fur':
 		case 'cloth':
 		case 'feathers': {
 			// Hair hangs down the sides and lies along the back, from the front to the tail.
-			const back = options.to[0] - options.from[0] > options.to[2] - options.from[2] ? 0 : 2;
-			return tiled(options.kind, plot, options, flow ?? (plot.through === 1 ? back : 1));
+			return tiled(options.kind, plot, options, flow ?? (plot.through === 1 ? options.length : 1));
 		}
 		default: return tiled(options.kind, plot, options, flow);
 	}

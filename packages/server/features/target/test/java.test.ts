@@ -6,12 +6,12 @@ import { multiply, rotation, translation, type Matrix, type Vec3 } from '@bbmcp/
 import { fixture } from '@bbmcp/contract/fixtures';
 import { afterAll, describe, test } from 'vitest';
 import { gameKeys } from '../curves.ts';
-import { boxQuads, writeJavaAnimations, writeJavaModel, type JavaOptions } from '../javaModel.ts';
+import { boxQuads, writeEffectLayer, writeJavaAnimations, writeJavaModel, type JavaOptions } from '../javaModel.ts';
 import { MAPPINGS, MINECRAFT, type Mappings, type MinecraftVersion } from '../mod.ts';
 import { compareQuads, snapshotQuads, transformQuad, type Quad } from '../quads.ts';
 import { awkward } from './models.ts';
 import { blockCode } from '../blockCode.ts';
-import { blockStubs, stubs } from './stubs.ts';
+import { blockStubs, layerStubs, stubs } from './stubs.ts';
 
 /** Compiles the generated classes with a real Java compiler and lets them build their model. Skipped where there is no JDK 17. */
 const javac = spawnSync('javac', ['-version'], { encoding: 'utf8' });
@@ -24,9 +24,9 @@ const { JAVA_TOOL_OPTIONS: _options, ...env } = process.env;
 const run = (command: string, args: string[]) =>
 	new Promise<{ ok: boolean; stdout: string; stderr: string }>((resolve) => execFile(command, args, { env }, (error, stdout, stderr) => resolve({ ok: !error, stdout, stderr })));
 
-async function build(name: string, mappings: Mappings, version: MinecraftVersion, sources: Record<string, string>) {
+async function build(name: string, mappings: Mappings, version: MinecraftVersion, sources: Record<string, string>, base = stubs(mappings, version)) {
 	const folder = join(work, name);
-	const files = Object.entries({ ...stubs(mappings, version), ...sources }).map(([path, text]) => {
+	const files = Object.entries({ ...base, ...sources }).map(([path, text]) => {
 		const file = join(folder, path);
 		mkdirSync(dirname(file), { recursive: true });
 		writeFileSync(file, text);
@@ -73,6 +73,16 @@ describe.skipIf(!usable).concurrent.each(MINECRAFT.flatMap((minecraft) => MAPPIN
 		expect(game.stdout).toContain('root root');
 		expect(game.stdout).toMatch(/clip CREATURE_IDLE 2\.0 true 9/);
 		expect(game.stdout).toMatch(/clip CREATURE_BITE 0\.9 false 12/);
+	}, 60_000);
+
+	test('the layer of an effect plays its pictures in turn, at full light only when it glows', async ({ expect }) => {
+		for (const glow of [true, false]) {
+			const layer = writeEffectLayer(options, { path: 'textures/entity/thing_fx_#.png', frames: 6, ticks: 3, glow });
+			const { errors, folder } = await build(`layer-${glow}-${minecraft}-${mappings}`, mappings, minecraft, { 'com/example/client/model/ThingEffectLayer.java': layer }, layerStubs(mappings, minecraft));
+			expect(errors).toEqual([]);
+			const lines = (await run('java', ['-cp', join(folder, 'out'), 'check.Layer'])).stdout.trim().split(/\r?\n/);
+			expect(lines).toEqual([1, 1, 2, 6, 1].map((i) => `${glow ? 'eyes' : 'cutout'} testmod:textures/entity/thing_fx_${i}.png ${glow ? 15728880 : 7}`));
+		}
 	}, 60_000);
 
 	test('does not compile for the other version, for exactly one reason', async ({ expect }) => {

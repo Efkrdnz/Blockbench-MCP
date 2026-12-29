@@ -2,7 +2,7 @@ import { boxUvFaces, FACES, ToolError, type Cube, type FaceName, type Snapshot, 
 import { sizesFor } from '../../../plugin/features/texture/pack.ts';
 import type { Patch } from '../../../plugin/features/flat/wire.ts';
 import type { DraftCube } from '../modeling/draft.ts';
-import { alike, blank, flip, type Picture } from './drawing.ts';
+import { alike, blank, flip, framesOf, type Picture } from './drawing.ts';
 
 /** A cube and what its faces show, each picture upright as seen from outside. Faces that are not listed stay empty. */
 export interface Skin {
@@ -17,8 +17,8 @@ export interface Layout {
 	shared: number;
 }
 
-/** Places pictures on the texture and points the faces at them. The same drawing is stored once, however often and whichever way round it is used. */
-export function layOut(snapshot: Snapshot, texture: Texture | undefined, skins: readonly Skin[], freed: ReadonlySet<string>, square: boolean): Layout {
+/** `fine`: pixels per model pixel in the pictures. Places pictures on the texture and points the faces at them. The same drawing is stored once, however often and whichever way round it is used. */
+export function layOut(snapshot: Snapshot, texture: Texture | undefined, skins: readonly Skin[], freed: ReadonlySet<string>, square: boolean, fine = 1): Layout {
 	const { uvWidth, uvHeight, singleTexture } = snapshot.project;
 	const others = snapshot.textures.filter((t) => t !== texture);
 	const fixed = !singleTexture && others.length > 0;
@@ -27,8 +27,8 @@ export function layOut(snapshot: Snapshot, texture: Texture | undefined, skins: 
 	const sizes = fixed ? [[uvWidth, uvHeight] as Vec2] : [...(empty ? [] : [[uvWidth, uvHeight] as Vec2]), ...sizesFor(square).filter(([w, h]) => empty || (w >= uvWidth && h >= uvHeight && w * h > uvWidth * uvHeight))];
 	const taken = occupied(snapshot, texture, freed);
 	for (const size of sizes) {
-		const sheet = new Sheet(size, taken);
-		if (skins.every((skin) => sheet.add(skin))) return { size, patches: [...taken.clear, ...sheet.patches], shared: sheet.shared };
+		const sheet = new Sheet(size, taken, fine);
+		if (skins.every((skin) => sheet.add(skin))) return { size, patches: [...taken.clear, ...(fine > 1 ? sheet.patches.map((patch) => ({ ...patch, w: patch.w / fine, h: patch.h / fine, fine })) : sheet.patches)], shared: sheet.shared };
 	}
 	throw new ToolError('BAD_INPUT', fixed ? `The drawings do not fit on ${texture?.ref ?? 'the texture'}: with several textures its ${uvWidth}x${uvHeight} px cannot grow.` : 'The drawings do not fit on a 512x512 texture.', fixed ? 'Draw on a texture of their own: pass a new name as `texture`.' : 'Draw fewer or smaller planes, or use one drawing several times with like.');
 }
@@ -41,7 +41,7 @@ interface Occupied {
 	clear: Patch[];
 }
 /** What faces show, and paint that belongs to nobody yet. */
-function occupied(snapshot: Snapshot, texture: Texture | undefined, freed: ReadonlySet<string>): Occupied {
+export function occupied(snapshot: Snapshot, texture: Texture | undefined, freed: ReadonlySet<string>): Occupied {
 	const { uvWidth: width, uvHeight: height, singleTexture } = snapshot.project;
 	const used = new Uint8Array(width * height), old = new Uint8Array(width * height);
 	const out: Occupied = { width, height, used, clear: [] };
@@ -77,16 +77,20 @@ function joined(pixels: Patch[]): Patch[] {
 }
 const encode = ({ data }: Picture) => Buffer.from(data).toString('base64');
 
-class Sheet {
+export class Sheet {
+	/** Places in UV units, pictures in texture pixels. */
 	readonly patches: Patch[] = [];
 	shared = 0;
 	readonly #size: Vec2;
+	readonly #fine: number;
 	readonly #used: Uint8Array;
 	readonly #drawn: { picture: Picture; at: Vec2 }[] = [];
 	readonly #boxes: { size: Vec3; mirror: boolean; at: Vec2; faces: Skin['faces'] }[] = [];
 
-	constructor(size: Vec2, { width, height, used }: Occupied) {
+	/** `fine`: texture pixels per UV unit in the pictures it is given. */
+	constructor(size: Vec2, { width, height, used }: Pick<Occupied, 'width' | 'height' | 'used'>, fine = 1) {
 		this.#size = size;
+		this.#fine = fine;
 		this.#used = new Uint8Array(size[0] * size[1]);
 		for (let y = 0; y < Math.min(height, size[1]); y++) this.#used.set(used.subarray(y * width, y * width + Math.min(width, size[0])), y * size[0]);
 	}
@@ -122,9 +126,9 @@ class Sheet {
 		return true;
 	}
 	#picture(picture: Picture): Vec4 | null {
-		const { w, h } = picture;
+		const [w, h] = [picture.w / this.#fine, picture.h / this.#fine];
 		for (const { picture: known, at: [x, y] } of this.#drawn) {
-			if (known.w < w || known.h < h) continue;
+			if (known.w !== picture.w || known.h !== picture.h) continue;
 			for (const [fx, fy] of [[false, false], [true, false], [false, true], [true, true]]) {
 				let wanted = picture;
 				if (fx) wanted = flip(wanted, 'x');
@@ -137,7 +141,7 @@ class Sheet {
 		const at = this.#find(w, h);
 		if (!at) return null;
 		this.#drawn.push({ picture, at });
-		this.patches.push({ x: at[0], y: at[1], w, h, rgba: encode(picture) });
+		this.#put(at[0], at[1], picture);
 		return [at[0], at[1], at[0] + w, at[1] + h];
 	}
 
@@ -168,9 +172,14 @@ class Sheet {
 			let stored = picture;
 			if (x1 > x2) stored = flip(stored, 'x');
 			if (y1 > y2) stored = flip(stored, 'y');
-			this.patches.push({ x: at[0] + Math.min(x1, x2), y: at[1] + Math.min(y1, y2), w: picture.w, h: picture.h, rgba: encode(stored) });
+			this.#put(at[0] + Math.min(x1, x2), at[1] + Math.min(y1, y2), stored);
 		}
 		return true;
+	}
+
+	#put(x: number, y: number, picture: Picture): void {
+		const frames = framesOf(picture), still = frames.length === 1;
+		frames.forEach((one, frame) => this.patches.push({ x, y, w: one.w, h: one.h, rgba: encode(one), ...(still ? {} : { frame }) }));
 	}
 }
 const ACROSS: Partial<Record<FaceName, FaceName>> = { east: 'west', west: 'east' };

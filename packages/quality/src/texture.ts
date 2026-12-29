@@ -36,7 +36,9 @@ const density: Rule = {
 				limit: `${num(usual)} texture pixels per model pixel, like the rest`, fix: `Give each face a UV area of its own size: ${label(first)} is ${num(first.size[0])}x${num(first.size[1])}.`,
 			}));
 		}
-		if (usual > 1.01) out.push(find('uv.density', 'note', [], `The texture is ${num(usual)} times as fine as Minecraft's own.`, { measured: `${num(usual)} per px`, limit: '1', fix: 'Fine for a deliberate high resolution style. Next to vanilla it looks foreign: 1 texture pixel per model pixel blends in.' }));
+		// Asked for: nothing to say.
+		const wanted = facts.brief?.pixels ?? 1;
+		if (usual > wanted + 0.01) out.push(find('uv.density', 'note', [], `The texture is ${num(usual)} times as fine as Minecraft's own.`, { measured: `${num(usual)} per px`, limit: '1', fix: 'Fine for a deliberate high resolution style, if the whole mod has it. Next to vanilla it looks foreign: 1 texture pixel per model pixel blends in.' }));
 		return out;
 	},
 };
@@ -139,7 +141,9 @@ const extremes: Rule = {
 		}),
 };
 
-const roomy = (facts: Facts) => distinctFaces(facts.painted).filter((face) => face.grid!.w >= 4 && face.grid!.h >= 4);
+/** Lightning and sparks are scattered pixels on purpose. */
+const isEffect = (facts: Facts, { cube }: CubeFacts) => cube.name.replace(/_\d+$/, '') in ((facts.snapshot.meta.ext?.effects ?? {}) as object);
+const roomy = (facts: Facts) => distinctFaces(facts.painted).filter((face) => face.grid!.w >= 4 && face.grid!.h >= 4 && !isEffect(facts, face.cube));
 const pixelsOf = (faces: readonly FaceFacts[]) => faces.reduce((sum, face) => sum + face.grid!.w * face.grid!.h, 0);
 const orphans: Rule = {
 	id: 'tex.orphans', area: 'texture', severity: 'note', from: 'texture',
@@ -230,7 +234,7 @@ const unpainted: Rule = {
 		const unset = facts.cubes.flatMap((cube) => cube.faces).filter((face) => !face.texture && face.exposed > 0.05);
 		if (unset.length) out.push(find('tex.unpainted', 'error', cubesOf(unset), `${plural(unset.length, 'visible face')} without a texture: ${names(unset.map(label))}. The game shows the purple and black pattern there.`, { fix: 'Assign the texture, or switch the face off.' }));
 		const empty = facts.cubes.filter((cube) => !cube.plane && !cube.overlay && !shell(cube, facts.cubes) && cube.faces.some((face) => face.grid?.rgb.some((v) => v >= 0))).flatMap((cube) => cube.faces).filter((face) => face.grid && face.exposed > 0.2 && face.area >= 1 && face.grid.rgb.every((v) => v < 0));
-		const blank = facts.cubes.filter((cube) => !cube.overlay && cube.faces.length && cube.faces.every((face) => face.grid && face.grid.rgb.every((v) => v < 0)));
+		const blank = facts.cubes.filter((cube) => !cube.overlay && !isEffect(facts, cube) && cube.faces.length && cube.faces.every((face) => face.grid && face.grid.rgb.every((v) => v < 0)));
 		if (empty.length) out.push(find('tex.unpainted', 'note', cubesOf(empty), `Holes: ${names(empty.map(label))} ${empty.length > 1 ? 'have' : 'has'} no pixels, while the rest of the cube does.`, { fix: 'Paint the face, or switch it off if nobody can see it.' }));
 		if (blank.length) out.push(find('tex.unpainted', 'tell', blank.map((c) => c.ref), `${plural(blank.length, 'cube')} completely invisible, because no pixel is painted: ${names(blank.map((c) => `${c.cube.name} ${dims(c)}`))}.`, { fix: 'Paint it or delete it.' }));
 		return out;

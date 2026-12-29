@@ -21,7 +21,7 @@ export function planEdit(snapshot: Snapshot, input: EditInput): Plan {
 	if (!input.change.length && !remove.length && !copy.length && !mirror.length) throw new ToolError('BAD_INPUT', 'Nothing to do: change, remove, copy and mirror are empty.');
 	// Handles are looked up before anything is renamed or removed.
 	const wanted = input.change.flatMap((item) => {
-		const nodes = draft.parts(item.ref);
+		const nodes = draft.parts(item.ref, kindOf(item));
 		if (nodes.length > 1 && item.name !== undefined) throw new ToolError('BAD_INPUT', `${item.ref} are ${nodes.length} parts, they cannot all be called ${item.name}.`);
 		// What moves with its bone is not moved a second time.
 		const inside = (node: DraftNode) => nodes.some((other) => other !== node && draft.inside(node, other.uuid));
@@ -65,6 +65,11 @@ export function planEdit(snapshot: Snapshot, input: EditInput): Plan {
 	return { change: draft.change(input.label), snaps, lines, once: mirror.length ? outerFaces(draft) : [] };
 }
 
+/** Which of a bone and a cube with the same name is meant, going by what only one of them has. */
+function kindOf(item: ChangeItem): 'bone' | 'cube' | undefined {
+	if (item.size ?? item.from ?? item.inflate ?? item.hold) return 'cube';
+	return item.pivot ?? item.joint ? 'bone' : undefined;
+}
 function rename(draft: Draft, node: DraftBone | DraftCube, name: string): void {
 	const other = draft.taken(node.kind, name);
 	if (other && other !== node) throw new ToolError('BAD_INPUT', `There already is a ${node.kind} ${draft.ref(other)}.`);

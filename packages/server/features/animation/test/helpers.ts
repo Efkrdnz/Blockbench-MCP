@@ -19,6 +19,29 @@ export function built({ bones, cubes }: Build, format = 'geckolib_model'): Snaps
 	snapshot.project.format = format;
 	return snapshot;
 }
+/**
+ * Low on long flat paws, as an otter is, or taller, with shins if you like: legs `high` px long, soles `sole` px long that stick out to the front.
+ * `foot` names the bones that carry the soles. Without it the leg or the shin does.
+ */
+export function pawed({ high = 4, sole = 5, foot, shin = false, two = false }: { high?: number; sole?: number; foot?: string; shin?: boolean; two?: boolean } = {}): Snapshot {
+	const legs = (two ? [0] : [-6, 6]).flatMap((z) => [-3, 3].map((x) => ({ name: `${x < 0 ? 'left' : 'right'}_${z < 0 ? 'front' : 'hind'}`, x, z })));
+	const [joint, knee] = [Math.max(1, high * 0.12), high * 0.55];
+	return built({
+		bones: [{ name: 'body', pivot: [0, high, 0] }, ...legs.flatMap(({ name, x, z }) => [
+			{ name: `${name}_leg`, parent: 'body', pivot: [x, high, z] as Vec3 },
+			...(shin ? [{ name: `${name}_shin`, parent: `${name}_leg`, pivot: [x, knee, z] as Vec3 }] : []),
+			...(foot ? [{ name: `${name}_${foot}`, parent: shin ? `${name}_shin` : `${name}_leg`, pivot: [x, joint, z] as Vec3 }] : []),
+		])],
+		cubes: [{ name: 'trunk', bone: 'body', from: [-4, high - 1, -9], size: [8, 7, 18] }, ...legs.flatMap(({ name, x, z }) => {
+			const top = shin ? knee : joint;
+			return [
+				{ name: 'thigh', bone: `${name}_leg`, from: [x - 1, top, z - 1] as Vec3, size: [2, high - top, 2] as Vec3 },
+				...(shin ? [{ name: 'shank', bone: `${name}_shin`, from: [x - 1, joint, z - 1] as Vec3, size: [2, knee - joint, 2] as Vec3 }] : []),
+				{ name: 'sole', bone: `${name}_${foot ?? (shin ? 'shin' : 'leg')}`, from: [x - 1, 0, z + 1 - sole] as Vec3, size: [2, joint, sole] as Vec3 },
+			];
+		})],
+	});
+}
 export const creature = () => fixture('creature');
 export const refOf = (snapshot: Snapshot, name: string): Ref => snapshot.bones.find((b) => b.name === name)!.ref;
 

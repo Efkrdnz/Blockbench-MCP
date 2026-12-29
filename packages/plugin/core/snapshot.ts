@@ -103,7 +103,8 @@ export function capture(epoch: string, rev: number, options: CaptureOptions = {}
 			renderMode: texture.render_mode,
 			hash: known?.hash ?? hashBytes(data!),
 		};
-		if (texture.height > texture.width) {
+		// Frames lie below each other, also when one is wider than high.
+		if (texture.height * out.uvWidth > texture.width * out.uvHeight) {
 			out.frameTime = texture.frame_time;
 			const order = (texture.frameCount || 1) > 1 && texture.getAnimationFrameIndices();
 			if (order) out.frameOrder = order;

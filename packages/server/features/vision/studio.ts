@@ -95,7 +95,13 @@ export const center = ({ min, max }: Bounds) => min.map((v, i) => (v + max[i]) /
 /** Every part a list of handles stands for. A bone stands for everything inside it. */
 export function partsOf(snapshot: Snapshot, refs: readonly string[], desk?: Desk): { ref: Ref; covers: (part: Part) => boolean }[] {
 	const nodes = [...snapshot.bones, ...snapshot.cubes, ...snapshot.others];
-	return refs.flatMap((ref) => (ref === 'selection' ? selection(desk!) : [ref])).map((wanted) => {
+	const matching = (pattern: string): string[] => {
+		const test = new RegExp(`^${pattern.split('*').map((piece) => piece.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i');
+		const hits = nodes.filter(({ name }) => test.test(name)).map(({ ref }) => ref);
+		if (!hits.length) throw new ToolError('NOT_FOUND', `No part matches "${pattern}".`, 'Call bb_context for the current handles.');
+		return hits;
+	};
+	return refs.flatMap((ref) => (ref === 'selection' ? selection(desk!) : ref.includes('*') ? matching(ref) : [ref])).map((wanted) => {
 		// A leg bone usually holds a leg cube of the same name. The bone covers both.
 		const named = snapshot.bones.filter((bone) => bone.name === wanted);
 		const { ref } = named.length === 1 ? named[0] : resolveRef(nodes, wanted, 'part');

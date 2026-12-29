@@ -173,6 +173,18 @@ function readGrid(texture: Texture, pixels: Uint8Array, data: CubeFaceData, acro
 	return grid;
 }
 
+/** Not even a sliver of the face shows. `exposed` looks once per pixel, which misses a ledge of half a pixel. */
+export function buried(face: FaceFacts, cubes: CubeFacts[]): boolean {
+	const near = cubes.filter((other) => other !== face.cube && other.opaque && other.min.every((v, i) => v <= Math.max(...face.corners.map((c) => c[i])) + 0.05) && other.max.every((v, i) => v >= Math.min(...face.corners.map((c) => c[i])) - 0.05));
+	const [w, h] = face.size.map((side) => Math.min(128, Math.ceil(side * 5) + 1));
+	// Points on the rim itself belong to both neighbours, so the outermost ones sit a hair inside.
+	const spot = (i: number, n: number, side: number) => Math.min(1 - 0.02 / side, Math.max(0.02 / side, i / (n - 1)));
+	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+		const point = pointOn(face, spot(x, w, face.size[0]), spot(y, h, face.size[1]), 0.01);
+		if (!near.some((other) => contains(other, point))) return false;
+	}
+	return true;
+}
 function expose(face: FaceFacts, cubes: CubeFacts[]): number {
 	const lo = [0, 1, 2].map((i) => Math.min(...face.corners.map((c) => c[i])) - 0.05), hi = [0, 1, 2].map((i) => Math.max(...face.corners.map((c) => c[i])) + 0.05);
 	const near = cubes.filter((other) => other !== face.cube && other.opaque && other.min.every((v, i) => v <= hi[i]) && other.max.every((v, i) => v >= lo[i]));

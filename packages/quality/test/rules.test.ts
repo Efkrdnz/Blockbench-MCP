@@ -1,7 +1,7 @@
 import type { Brief, Snapshot, Vec3 } from '@bbmcp/contract';
 import { cube, FIXTURES, fixture } from '@bbmcp/contract/fixtures';
 import { describe, expect, test } from 'vitest';
-import { covers, DETAIL, guessStage, keyOf, LEVELS, review, RULES } from '../src/index.ts';
+import { buried, covers, DETAIL, gatherFacts, guessStage, keyOf, LEVELS, review, RULES } from '../src/index.ts';
 import { strikingChain, stutterOf } from '../src/motion.ts';
 import { DEFECTS, goodFigure, goodFin, goodSprig, goodVanillaFin } from './defects.ts';
 import { build, lamp, toad, toadSpec, type PartSpec } from './samples.ts';
@@ -98,6 +98,29 @@ describe('shapes that are meant', () => {
 		expect(rule(legs(2), 'geo.thin_limb')).toHaveLength(1);
 		expect(rule(legs(3), 'geo.thin_limb')).toEqual([]);
 	});
+	test('a ledge of half a pixel is no buried face', () => {
+		const pair = (from: Vec3, depth: number) => {
+			const { cubes } = gatherFacts(build({ target: 'java_block.1_20_1', texture: 64, parts: [{ name: 'spine', from: [6, 0, 7], size: [2, 12, 2] }, { name: 'edge', from, size: [2, 12, depth] }] }), { stage: 'uv' });
+			return buried(cubes[0].faces.find(({ face }) => face === 'east')!, cubes);
+		};
+		expect(pair([8, 0, 7], 2)).toBe(true);
+		expect(pair([8, 0, 6], 4)).toBe(true);
+		expect(pair([8, 0, 7.5], 1)).toBe(false);
+		expect(pair([8, 0, 7.1], 1.9)).toBe(false);
+	});
+	test('a polehammer beside a figure does not make its head small', () => {
+		const spec = (pole: string) => { const figure = DEFECTS.find((d) => d.rule === 'geo.thin_limb')!.make(); const right = figure.bones[0]; figure.bones.push({ ...right, name: pole, ref: `${pole}~0000ff`, uuid: '0000ff00', parent: right.ref }); figure.cubes.push({ ...cube(0xff1, 'shaft', { from: [-12, 0, 0], to: [-11, 46, 1] }), parent: `${pole}~0000ff` }); return rule(figure, 'geo.small_head'); };
+		expect(spec('post')).toHaveLength(1);
+		expect(spec('hammer')).toEqual([]);
+	});
+	test('the full upper piece of a jointed cape is no card', () => {
+		const cape = (hem: boolean) => build({
+			target: 'geckolib4.entity', texture: 128, bones: [{ name: 'body', pivot: [0, 0, 0] }], parts: [{ name: 'torso', bone: 'body', from: [-4, 0, -2], size: [8, 24, 4] }, { name: 'cape_1', bone: 'body', from: [-5, 12, 6], size: [10, 12, 0] }, { name: 'cape_2', bone: 'body', from: [-5, 0, 6], size: [10, 12, 0] }],
+			paint: ({ cube: name, x, y, h }) => (hem && name === 'cape_2' && y > h - 3 - (x % 3) ? -1 : 0x7a4030 + (y % 3) * 0x040404),
+		});
+		expect(rule(cape(false), 'flat.card')).toHaveLength(1);
+		expect(rule(cape(true), 'flat.card')).toEqual([]);
+	});
 	test('a wing may turn anywhere along its hinge, but not in its own middle', () => {
 		const wing = (pivot: Vec3) => build({
 			target: 'geckolib4.entity', texture: 256, bones: [{ name: 'body', pivot: [0, 8, 0] }, { name: 'left_wing_1', parent: 'body', pivot: [-4, 12, 0] }, { name: 'left_wing_2', parent: 'left_wing_1', pivot }],
@@ -139,6 +162,20 @@ describe('the strike', () => {
 		expect(chain(boar)).toEqual(['body', 'chest', 'head']);
 		expect(chain([mover('head', 5), mover('jaw', 4)], 'bite')).toEqual(['head', 'jaw']);
 		expect(chain([mover('chest', 4), mover('arm', 6), mover('forearm', 5), mover('head', 3)])).toEqual(['chest', 'arm', 'forearm']);
+	});
+	test('a hammer is wound up by the arm that carries it behind the back', () => {
+		const said = (arm: [number, number, number, number][], hammer: [number, number, number, number][]) => {
+			const s = build({
+				target: 'geckolib4.entity', texture: 256,
+				bones: [{ name: 'body', pivot: [0, 12, 0] }, { name: 'arm', parent: 'body', pivot: [6, 22, 0] }, { name: 'hammer', parent: 'arm', pivot: [6, 13, 0] }],
+				parts: [{ name: 'torso', bone: 'body', from: [-4, 12, -2], size: [8, 12, 4] }, { name: 'arm', bone: 'arm', from: [4, 12, -2], size: [4, 12, 4] }, { name: 'shaft', bone: 'hammer', from: [5, 12, -16], size: [2, 2, 18] }, { name: 'face', bone: 'hammer', from: [3, 10, -20], size: [6, 6, 4] }],
+				clips: [{ name: 'attack.slam', length: 24, tracks: { 'arm.rotation': arm, 'hammer.rotation': hammer } }],
+			});
+			return review(s, { stage: 'final', rules: ['anim.no_anticipation'] }).findings.map((f) => f.message);
+		};
+		// In the hand it turns only one way, from the first tick to the blow.
+		expect(said([[0, 40, 0, 0], [9, 150, 0, 0], [12, 60, 0, 0], [24, 40, 0, 0]], [[0, 0, 0, 0], [9, -10, 0, 0], [12, -60, 0, 0], [24, 0, 0, 0]])).toEqual([]);
+		expect(said([[0, 150, 0, 0], [4, 60, 0, 0], [24, 150, 0, 0]], [[0, 0, 0, 0], [4, -60, 0, 0], [24, 0, 0, 0]])).toEqual([expect.stringMatching(/^attack\.slam strikes from tick 0.*hammer never moves the other way first/)]);
 	});
 	test('is a tail or a leg when the clip is called after one', () => {
 		expect(chain([mover('body', 6), mover('tail', 5)])).toEqual(['body']);

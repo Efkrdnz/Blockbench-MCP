@@ -15,6 +15,7 @@ snapshot -> Draft -> tool logic changes the draft -> change() -> modeling.apply 
 | `joints.ts` | where a part turns |
 | `chain.ts` | horns, tails and branches: a bent, tapering row of cubes |
 | `blade.ts` | fangs, claws and tusks: two rows, back and edge, with smooth outlines |
+| `sword.ts` | long blades: a thick back and a thin edge, each along its own outline, and a closed point |
 | `rows.ts` | `repeat` (rows, arches, rings) and `trim` (raised borders), written out as ordinary cubes |
 | `uv.ts` | what a new size does to the texture area |
 | `mirror.ts`, `names.ts` | the other side, and which name belongs to which side |
@@ -41,6 +42,13 @@ If the model changes between reading and writing, the plugin answers `stale` and
   the blade narrows. `blade.ts` tries pairs of lines, the most even ones first, fills them with whole-pixel boxes, adds one behind
   both rows where they leave a hole, and takes the first pair that needs no extra box. Overlapping boxes sit up to 0.2 px apart
   sideways. Only the free end of the point is thinner, so the flat sides stay flat. What cannot narrow in the length given is refused, or gets up to 3 px more or less.
+- **A sword is an outline first.** Tried side by side: whole-pixel steps read as stacked blocks, short 22.5 degree pieces between straight ones
+  as a snake. Best is one clean joint, with the joint of the edge lower than that of the back, so that the blade narrows there and
+  the kink softens. Where angles are free there is a joint every 5 px. `sword.ts` picks whole-pixel pieces that follow the wanted curve, sets two
+  slopes and a cap turned by 45 degrees on top, and closes what is left behind them with columns along the blade. The edge is half as thick
+  as the back and reaches into it, so its inner side never shows. It tries a few lengths and takes the first that closes.
+- **Too long is answered with a number.** A blade or sword outside of what the target holds is planned again, shorter, until it fits. Sword cubes turn
+  around their own middle, which needs the least room.
 - **Whole sizes stay whole as the format reads them.** GeckoLib rounds `to - from` down, and 16.5175 - 15.5175 is a hair less than 1.
   Such a box UV cube moves by 0.0001. Too little to see, so it is not reported.
 - **Replacing keeps twins.** The mirrored cubes of a rebuilt part are reshaped, not made anew, so they keep their UV.
@@ -71,5 +79,7 @@ If the model changes between reading and writing, the plugin answers `stale` and
 - A blade needs bends to narrow: 45 degrees in all, 67 or more when it is short and wide. It is stiff, bones stay with `segments`.
 - `bb_measure spec` covers bones and cubes. Render order, `rescale`, light emission and other settings the contract does not
   know are kept by copy and mirror, but not by a spec.
+- A sword on a block narrows only together with a curve: 22.5 degrees in a straight blade make a bottle. With a curve the tip is always `slant`.
+- Seen through a magnifying glass a sword can have slits below 0.1 px near the point. Larger ones are reported.
 - Two bones with the same name cannot be told apart in a spec: rename one first.
 - Mirroring does not copy animations or locators.

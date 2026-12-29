@@ -1,4 +1,4 @@
-import { vec3 } from '@bbmcp/contract/schemas';
+import { stepLabel, vec3 } from '@bbmcp/contract/schemas';
 import { FACES } from '@bbmcp/contract';
 import { z } from '../../core/api.ts';
 import { SIDES } from '../modeling/space.ts';
@@ -60,7 +60,7 @@ export const shellInput = z.strictObject({
 });
 
 export const drawInput = {
-	label: z.string().min(1).max(60).describe('What this is, for the undo history, e.g. "mane"'),
+	label: stepLabel.describe('What this is, for the undo history, e.g. "mane"'),
 	planes: z.array(planeInput).max(40).default([]),
 	shells: z.array(shellInput).max(12).default([]).describe('A thin layer over a cube, with holes: moss, snow, cloth, hair, armour trim. Rows per side as in planes, from its top left corner; sides without rows stay open'),
 	legend: z.record(z.string(), z.string()).optional().describe('Characters for all rows: {"o":"#d96a1c"} or a whole ramp, dark to light: {"1234":"leaf"}. Palette letters always work'),
