@@ -27,6 +27,7 @@ Everything that touches pixels happens here.
 - `light` moves pixels along their ramp. Run twice it darkens twice: undo first.
 - `light` on a whole `bb_paint` call reaches only pixels that got a new colour in it. Hand-drawn ones fall into contact shadow by one shade at most, so a drawing keeps its order.
 - `fringe` throws its shadow at once: paint and light what lies below first, thin out the shell before it.
+- With `side`, an erased shell still lies in front and takes the paint: leave it out of `on` to draw on the part behind it.
 - Shells (inflate up to 1) cast no shadow and do not count as cover, because they are usually torn open.
 - The guide's recipes (`packages/server/features/guide/materials.ts`) name these steps. Change both together.
 
@@ -34,7 +35,7 @@ Everything that touches pixels happens here.
 
 - Nothing was looked at inside Minecraft: glow masks, frame order and blending are only checked in Blockbench.
 - GPU rendering. The live tests use software rendering.
-- Nineteen trials with AIs that saw only the tools painted three known models and a golem. On animals they kept about three quarters of `material`, on small parts (box, dagger, golem limbs) 10 to 35% as a plan of light and dark, and drew the rest with grids. The paler shadows of bone ramps, `horn` with amount calm and the swap note came after the last trial.
+- Twenty-nine trials with AIs that saw only the tools painted three known models, a golem and a war axe. On animals they kept about three quarters of `material`, on small parts and weapons 10 to 50% as a plan of light and dark, and drew the rest with grids. One sharp border per blade, the longer `fringe` and the swap note were in the last two trials only, on a dagger and a boar, never on an axe. The advice on pale cracks and low lashings came after the last trial.
 - Textures that Blockbench links to a file on disk, and a user who paints in another program at the same time.
 - `per_texture_uv_size` formats (Bedrock block) and meshes. No target of ours uses them.
 - Play order and blending of animated textures are stored, but a call that changes only those has no undo step yet (they are not in the snapshot).
