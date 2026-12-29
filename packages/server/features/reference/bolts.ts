@@ -30,6 +30,8 @@ export function streaks(cut: Cutout): Streak[] {
 			if (share < 0.35) return false;
 			const color = at(i), rest = light.mean(x, y, near) / share;
 			if (color[0] < 0.62 || color[0] - rest < 0.1) return false;
+			// Without a shine anywhere only what is nearly white and stands out hard can be light. The rest is how the thing is drawn.
+			if (!glowColor && (color[0] < 0.88 || color[0] - rest < 0.2)) return false;
 			// White hot, or in the colour of the shine. A pale highlight on bone or steel is neither.
 			return !glowColor || chroma(glowColor) < 0.02 || hueApart(color, glowColor) < 0.7 && chroma(color) > 0.035;
 		}

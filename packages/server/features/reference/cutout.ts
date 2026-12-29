@@ -6,6 +6,8 @@ export interface CutHints {
 	empty?: readonly Spot[];
 	/** Points of the thing the tool took for background, e.g. a white patch. */
 	solid?: readonly Spot[];
+	/** Pixel art: its background is one exact colour. Where it is not, the picture is a tile, all of it. */
+	exact?: boolean;
 }
 export interface Cutout {
 	source: Source;
@@ -44,6 +46,15 @@ export function cutOut(source: Source, hints: CutHints = {}): Cutout {
 		const rim: number[] = [];
 		for (let x = 0; x < w; x++) rim.push(x, (h - 1) * w + x);
 		for (let y = 1; y < h - 1; y++) rim.push(y * w, y * w + w - 1);
+		const tones = new Map<number, number>();
+		for (const i of rim) {
+			const tone = (data[i * 4] << 16) | (data[i * 4 + 1] << 8) | data[i * 4 + 2];
+			tones.set(tone, (tones.get(tone) ?? 0) + 1);
+		}
+		if (hints.exact && Math.max(...tones.values()) < rim.length * 0.6) {
+			solid.fill(1);
+			return out;
+		}
 		const ground: Lab = [0, 1, 2].map((k) => median(rim.map((i) => lab[i * 3 + k]))) as unknown as Lab;
 		if (rim.filter((i) => apart(labAt(lab, i), ground) > 0.12).length > rim.length * 0.35) out.background = 'busy';
 		const off = Float32Array.from({ length: size }, (_, i) => apart(labAt(lab, i), ground));
@@ -106,7 +117,9 @@ export function cutOut(source: Source, hints: CutHints = {}): Cutout {
 	}
 	tidyUp(out);
 	let sum = [0, 0, 0], n = 0;
-	for (let i = 0; i < size; i++) if (glow[i] > 0.3) {
+	// Right at the outline every picture is blurred. A shine reaches further.
+	const air = depthInside(w, h, Uint8Array.from(solid, (on) => 1 - on), false), rim = Math.max(3, Math.max(w, h) / 130);
+	for (let i = 0; i < size; i++) if (glow[i] > 0.2 && air[i] > rim) {
 		sum = sum.map((v, k) => v + lab[i * 3 + k] * glow[i]);
 		n += glow[i];
 	}

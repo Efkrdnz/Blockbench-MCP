@@ -23,6 +23,10 @@ export interface Body {
 	bevel: number;
 	/** sharp: which sides are sharp. Default all. */
 	sides?: readonly Side[];
+	/** The user asked for this very depth: narrow places are thinner only as far as they are narrower than usual. */
+	exact?: boolean;
+	/** Usual width of the part. */
+	wide?: number;
 	/** How many different thicknesses at most. */
 	steps: number;
 }
@@ -40,7 +44,7 @@ export function thickness(shape: Shape, body: Body): Uint8Array {
 		// Like a stick or a horn: as thick as it is wide at that place, thinner towards both sides.
 		for (let i = 0; i < w * h; i++) {
 			if (!on[i]) continue;
-			const { wide, off } = across(w, h, both, i), full = Math.min(depth, Math.max(1, Math.round(wide)));
+			const { wide, off } = across(w, h, both, i), full = Math.max(1, Math.round(body.exact ? depth * Math.min(1, (wide / Math.max(1, body.wide ?? 1)) * 1.2) : Math.min(depth, wide)));
 			out[i] = Math.max(1, Math.round(full * Math.sqrt(1 - off * off * 0.8)));
 		}
 	}

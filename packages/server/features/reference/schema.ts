@@ -32,11 +32,13 @@ export const partInput = z.strictObject({
 	role: z.enum(Object.keys(ROLES) as [Role, ...Role[]]).optional().describe(Object.entries(ROLES).map(([name, what]) => `${name}: ${what}`).join('. ')),
 	depth: z.number().int().min(0).max(24).optional().describe('Thickness in the middle, model pixels. Default from the role, its width and the level of detail'),
 	sharp: sides.optional().describe('blade: sides with a cutting edge, seen in the grid. Default both long sides. A sword with one edge has a thick back'),
-	turn: z.union([z.enum(['none', 'auto', 'follow']), z.number().min(-180).max(180)]).optional().describe('How slanted parts avoid stairs, for pictures only. follow: 2 to 4 boxes along the curve of a claw, horn, tail or arm, each thinner than the one before (default for spikes from detail "detailed" on). A number or auto: the whole part on its own pixel grid, clockwise in steps of 22.5 degrees, auto along its long side; for slanted things at least 4 px wide. none: pixels of the main grid'),
-	over: z.number().int().min(1).max(4).optional().describe('Lies on top of what is behind it and stands out by this much on both sides: gem in a guard, scale, rivet. What is behind keeps its pixels'),
+	bevel: z.number().int().min(1).max(12).optional().describe('blade: pixels from the cutting edge to the full depth, for a real wedge: depth 4, bevel 4 gives 1/2/3/4'),
+	turn: z.union([z.enum(['none', 'auto', 'follow']), z.number().min(-180).max(180)]).optional().describe('How slanted parts avoid stairs, for pictures only. follow: 2 to 4 boxes along the curve of a claw, horn, tail or arm, each thinner than the one before (default for spikes from detail "detailed" on, when they are long enough; if it looks like broken bars, take none). A number or auto: the whole part on its own pixel grid, clockwise in steps of 22.5 degrees, auto along its long side; for slanted things at least 4 px wide. none: pixels of the main grid'),
+	over: z.number().int().min(1).max(4).optional().describe('Lies on top of what is behind it and stands out by this much on both sides: gem in a guard, scale, rivet. The way to relief: a brow, a scale, a ridge of a few pixels'),
 	ramp: z.string().regex(/^[a-z][a-z0-9_]{0,23}$/).optional().describe('Name of its colours. Parts of the same material share one name. A ramp that the palette has is used, else it is made from the picture'),
 	shades: z.number().int().min(2).max(7).optional().describe('Shades of a new ramp, default 5, 4 for small parts'),
-	rows: z.array(z.string().min(1)).max(160).optional().describe('Your own pixels over the sampled ones, one string per row from its top left corner as the answer shows them. 1 to 7: shade of its ramp, letters: palette, . keeps the pixel, _ empties it'),
+	rows: z.array(z.string().min(1)).max(160).optional().describe('Your own pixels over the sampled ones, one string per row, starting at rows_at. 1 to 7: shade of its ramp, letters: palette, . keeps the pixel, _ empties it. A shade on an empty pixel fills it, so a part can also grow'),
+	rows_at: z.tuple([z.number().int(), z.number().int()]).optional().describe('Grid position of the first character of rows. grid: true prints it with each part. Default: top left corner of the part'),
 	streaks: z.enum(['remove', 'keep']).optional().describe('Lines of light on it, such as lightning: remove (default) paints the surface below, because bb_effect draws them in front. keep: painted glow such as runes and cracks'),
 });
 export type PartInput = z.infer<typeof partInput>;
@@ -60,7 +62,10 @@ export const faceInput = z.strictObject({
 });
 export const skinInput = {
 	label: z.string().min(1).max(60).default('skin from the picture'),
-	faces: z.array(faceInput).min(1).max(60),
+	view: z.enum(['left', 'right', 'front', 'back', 'top']).optional().describe('The side of the model that the picture shows straight on. Then everything goes by itself: the model is laid over the picture as in bb_match, each cube takes the piece it covers, in its main material only and without the drawn outlines, the far side gets it mirrored, and the sides nobody sees carry its bands of shade around. Instead of faces'),
+	parts: z.array(z.string()).optional().describe('view: only these bones or cubes'),
+	ramps: z.record(z.string(), z.string()).optional().describe('view: ramp per bone or cube, e.g. {"shell":"clay","body":"skin"}. A name from the materials of bb_reference also says which colour to take there: {"belly":"orange"}. Left out: the main material under each cube'),
+	faces: z.array(faceInput).max(60).default([]).describe('Single sides by their corners, for pictures taken at an angle'),
 	texture: z.string().optional().describe('Needed when the model has several'),
 };
 

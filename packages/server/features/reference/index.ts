@@ -22,8 +22,8 @@ const num = (v: number) => String(Math.round(v * 10) / 10 || 0);
 
 /** How large a thing of this level is, longer side in model pixels, as far as the format allows. */
 function usualSize({ project, meta }: Pick<Snapshot, 'project' | 'meta'>, detail: Detail): number {
-	const free = { plain: 32, standard: 44, detailed: 60, showpiece: 76 }[detail], bounds = limitsOf({ project, meta }).bounds;
-	return bounds ? Math.min({ plain: 32, standard: 40, detailed: 48, showpiece: 48 }[detail], bounds.max[1] - bounds.min[1]) : free;
+	const free = { plain: 34, standard: 48, detailed: 68, showpiece: 88 }[detail], bounds = limitsOf({ project, meta }).bounds;
+	return bounds ? Math.min({ plain: 34, standard: 44, detailed: 48, showpiece: 48 }[detail], bounds.max[1] - bounds.min[1]) : free;
 }
 
 const reference = defineTool({
@@ -61,9 +61,9 @@ const reference = defineTool({
 		await save(ctx, reading.note, 'Reference picture');
 		const { frame } = reading, long = Math.max(frame.w, frame.h) > 1.6 * Math.min(frame.w, frame.h);
 		return {
-			text: tell(reading, detail, before && changed ? before.parts.length : 0).join('\n'),
+			text: tell(reading, detail, before && changed ? before.parts.length : 0, limitsOf(snapshot).bounds ? 48 : 160).join('\n'),
 			images: [attach(pictureSheet(reading), 'the picture with its own pixels as ruler, background faded, lines of light green'), attach(gridSheet(reading), 'upright on the model grid: picture, and one colour per model pixel. Areas are given in these numbers')],
-			next: `Look at the cut first. Then say what the parts are${long ? ', from the end you hold to the tip' : ''}, and trace them: bb_trace.`,
+			next: long || reading.note.kind === 'sprite' ? 'Look at the cut first. Then say what the parts are, and trace them: bb_trace. A creature or another body is built with bb_build instead, then painted with bb_skin.' : 'Look at the cut first. A flat thing (shield, wing, emblem): trace its parts with bb_trace. A body (creature, block, machine): read its sizes off the grid, build it with bb_build, then bb_skin.',
 		};
 	},
 });
@@ -73,11 +73,20 @@ function stretch(part: PartInput, by: number): PartInput {
 	return { ...rest, ...(area === undefined ? {} : { area: area === 'rest' ? area : typeof area[0][0] === 'number' ? points(area as [number, number][]) : (area as [number, number][][]).map(points) }), ...(depth === undefined ? {} : { depth: Math.max(1, Math.round(depth * by)) }) };
 }
 
-function tell(reading: Reading, detail: Detail, moved: number): string[] {
+/** Pixels in places that are one pixel wide. */
+function narrow(on: Uint8Array, w: number, h: number): number {
+	const at = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && on[y * w + x] === 1;
+	return on.reduce((sum, v, k) => {
+		const x = k % w, y = Math.floor(k / w);
+		return sum + Number(v === 1 && ((!at(x - 1, y) && !at(x + 1, y)) || (!at(x, y - 1) && !at(x, y + 1))));
+	}, 0);
+}
+
+function tell(reading: Reading, detail: Detail, moved: number, room: number): string[] {
 	const { note, cut, frame, on, materials, material, streaks, by } = reading, filled = on.reduce((a, b) => a + b, 0), out: string[] = [];
 	out.push(note.kind === 'sprite'
 		? `A sprite of ${frame.w}x${frame.h} px${by > 1 ? `, enlarged ${by} times in the file` : ''}, ${filled} px filled. Its pixels are kept exactly.`
-		: `A picture of ${cut.source.w}x${cut.source.h}. The thing is ${frame.w} wide and ${frame.h} high on the grid (${filled} px filled, detail ${detail}), 1 model pixel = ${num(frame.cell)} picture pixels${note.angle ? `, turned by ${num(-note.angle)} degrees to stand upright` : ''}. Another size: call again with size.`);
+		: `A picture of ${cut.source.w}x${cut.source.h}. The thing is ${frame.w} wide and ${frame.h} high on the grid (${filled} px filled, detail ${detail}), 1 model pixel = ${num(frame.cell)} picture pixels${note.angle ? `, turned by ${num(-note.angle)} degrees to stand upright` : ''}. Another size: call again with size.${note.angle ? '' : ` Grid x,y is picture ${num(frame.at[0])} + ${num(frame.cell)} x, ${num(frame.at[1])} + ${num(frame.cell)} y.`}`);
 	if (cut.background === 'busy') out.push('The background is not plain, so the cut may be wrong in places. Check it.');
 	if (cut.holes.length) out.push(`Gaps through which the background shows: ${cut.holes.slice(0, 6).map(({ at, size }) => `${at.join(',')} (${size} px)`).join(', ')}. If one is part of the thing, pass it as solid.`);
 	if (cut.kept.length) out.push(`Light spots kept as part of the thing: ${cut.kept.slice(0, 6).map(({ at }) => at.join(',')).join(', ')}. If one is background, pass it as empty.`);
@@ -85,7 +94,11 @@ function tell(reading: Reading, detail: Detail, moved: number): string[] {
 		const own = [...material.keys()].filter((k) => material[k] === i), ys = own.map((k) => Math.floor(k / frame.w)).sort((a, b) => a - b);
 		return `  ${m.name} ${Math.round(m.share * 100)}%: ${hexes(m).join(' ')}${ys.length ? `, mostly rows ${ys[Math.floor(ys.length * 0.1)]} to ${ys[Math.floor(ys.length * 0.9)]}` : ''}`;
 	}));
-	if (note.kind === 'picture') out.push(...profile(reading));
+	if (note.kind === 'picture') {
+		out.push(...profile(reading));
+		const fine = narrow(on, frame.w, frame.h), size = Math.max(frame.w, frame.h);
+		if (fine > Math.max(6, filled * 0.04) && size < room) out.push(`${fine} px of it are only 1 px wide at this size: tips, claws, spikes. As shapes they need 2 to 3 px. If they make the thing what it is, take a larger size (up to ${Math.min(room, Math.round(size * 1.8))} here).`);
+	}
 	if (cut.glowColor && chroma(cut.glowColor) > 0.02) out.push(`A shine of ${hexOf(toRgb(cut.glowColor))} lies around it. It is not part of the thing.`);
 	if (streaks.length) out.push(`Lines of light: ${streaks.slice(0, 10).map(({ id, paths, on: share, length }) => {
 		const [a, b] = [paths[0][0], paths[0][paths[0].length - 1]].map((p) => toGrid(frame, p).map(Math.round).join(','));
@@ -126,33 +139,36 @@ const trace = defineTool({
 	].join('\n'),
 	scope: 'project',
 	effect: 'write',
-	input: { ...traceInput, texture: z.string().optional().describe('Texture to draw on, when the model has several'), grid: z.boolean().default(false).describe('Also return the pixels of each changed part as text, for `rows`') },
+	input: { ...traceInput, texture: z.string().optional().describe('Texture to draw on, when the model has several'), grid: z.boolean().default(false).describe('Also return the pixels as text, for `rows`: of the changed parts, or without a change of those named (or all)') },
 	async run(input, ctx): Promise<ToolOutput> {
 		for (let attempt = 0; attempt < 4; attempt++) {
 			const reading = await recall(ctx), snapshot = await ctx.snapshot({ pixels: true }), { note } = reading;
 			const detail = input.detail ?? detailOf(snapshot.meta.brief);
+			const cubes = snapshot.meta.brief?.limits?.cubes;
 			const missing = input.remove.find((name) => !note.parts.some((part) => part.name === name));
 			if (missing) throw new ToolError('NOT_FOUND', `No traced part is called "${missing}".`, `There are: ${note.parts.map(({ name }) => name).join(', ') || 'none'}.`);
 			const parts = note.parts.filter(({ name }) => !input.remove.includes(name)).map((part) => ({ ...part }));
 			for (const item of input.parts) {
 				const known = parts.findIndex(({ name }) => name === item.name);
-				// A new outline makes the old pixels meaningless.
-				if (known >= 0) parts[known] = { ...parts[known], ...(item.area ? { rows: undefined } : {}), ...item };
+				if (known >= 0) parts[known] = { ...parts[known], ...(item.rows && !item.rows_at ? { rows_at: undefined } : {}), ...item };
 				else parts.push(item);
 			}
 			if (!parts.length) throw new ToolError('BAD_INPUT', 'No parts yet.', 'Say what the thing consists of, see the example.');
-			const plan = planTrace(snapshot, reading, parts, { label: input.label, detail, ...(input.at ? { at: input.at as Vec3 } : {}), ...(input.texture ? { texture: input.texture } : {}) });
-			if (!plan.uuids.length && !plan.sketch.remove.length) return { text: ['Nothing changed: the parts already look like this.', ...plan.lines].join('\n') };
+			const plan = planTrace(snapshot, reading, parts, { label: input.label, detail, named: input.parts.map(({ name }) => name), ...(typeof cubes === 'number' ? { cubes } : {}), ...(input.at ? { at: input.at as Vec3 } : {}), ...(input.texture ? { texture: input.texture } : {}) });
+			const asText = (drawings: typeof plan.drawings) => drawings.flatMap(({ name, rows, x, y, angle, piece }) => [piece ? `${name}_${piece}, box along its curve (repaint it with bb_paint):` : `${name}, rows_at [${x},${y}]${angle ? ` on its own grid, turned by ${angle}` : ''}:`, ...rows.map((row) => `  ${row}`)]);
+			if (!plan.uuids.length && !plan.sketch.remove.length) return { text: ['Nothing changed: the parts already look like this.', ...plan.lines, ...(input.grid ? ['Pixels as traced, without what was painted later:', ...asText(plan.drawings.filter(({ name }) => !input.parts.length || input.parts.some((part) => part.name === name)))] : [])].join('\n') };
 			const { value } = await ctx.call<Sketched>('flat.apply', plan.sketch);
 			if (value.stale) continue;
 			reading.note = plan.note;
 			keep(ctx, reading);
 			await save(ctx, plan.note, 'Traced parts', plan.palette.ramps.length ? { palette: plan.palette } : {});
 			const seen = await current(ctx), compared = match(seen.snapshot, seen.meshes, reading, 'front', tracedOnly(seen.snapshot, plan.note));
-			remember(ctx, seen, 'compare', ['front']);
+			remember(ctx, seen, 'silhouette', ['front', 'left']);
 			const lines = [...plan.lines, ...describe(compared)];
 			const fresh = plan.drawings.filter(({ name }) => note.built[name] !== plan.note.built[name]);
-			if (input.grid) for (const { name, rows, x, y, angle, piece } of fresh) lines.push(`${name}${piece ? `_${piece}` : ''}, ${angle || piece ? `on its own grid turned by ${angle}` : `from grid ${x},${y}`}:`, ...rows.map((row) => `  ${row}`));
+			if (input.grid) lines.push(...asText(fresh));
+			const [right, top] = [plan.note.at![0] + reading.frame.w / 2, plan.note.at![1] + reading.frame.h];
+			lines.push(`Grid x,y is model x = ${num(right)} - x, y = ${num(top)} - y. The left side of the picture is +x.`);
 			lines.push(...effects(reading, seen.snapshot));
 			const own = tracedOnly(seen.snapshot, plan.note);
 			const images: Attachment[] = [attach(compared.image, 'the picture, the model from the front without light, and where they differ: red missing, blue too much, amber other colour'), attach(sides(buildScene(seen.snapshot, { meshes: seen.meshes, keep: own })), 'in the light of the game: front, two corners, edge')];
@@ -172,10 +188,11 @@ const skin = defineTool({
 	name: 'bb_skin',
 	title: 'Lay the picture over built cubes',
 	description: [
-		'For bodies you built with bb_build: puts the piece of the reference picture that shows a side of a cube onto that side, in model pixels and in the shades of a ramp. Give the four corners of the side in the picture; sides seen at an angle, as in a three-quarter view, are straightened.',
-		'Order: bb_reference, bb_build, bb_uv pack, a texture, then this. Sides the picture does not show: take over with also (the back) or mirror (the other flank), or paint them with bb_paint in the same ramp.',
-		'It is a base coat. Eyes, mouth and the focal point are too small to come through well: repaint them with bb_paint.',
-		'Example: {"faces":[{"face":"head.north","corners":[[210,80],[330,84],[326,190],[212,186]],"ramp":"fur"},{"face":"body.west","corners":[[60,120],[210,110],[212,260],[64,250]],"mirror":["body.east"],"ramp":"fur"}]}',
+		'For bodies you built with bb_build: lays the reference picture over the model, in model pixels and in the shades of a ramp per material.',
+		'- A straight side or front view: view alone does the whole model, hidden sides included. Get the shape right first (bb_match), because every cube takes what lies under it.',
+		'- A picture at an angle: faces, with the four corners of each visible side in the picture; the slant is taken out. also and mirror copy a side to those the picture does not show.',
+		'Order: bb_reference, bb_build, bb_uv pack, a texture, then this. It is a base coat of light and dark. Eyes, mouth, seams and the focal point come afterwards with bb_paint.',
+		'Examples: {"view":"left","ramps":{"shell":"clay"}} or {"faces":[{"face":"head.north","corners":[[210,80],[330,84],[326,190],[212,186]],"ramp":"fur"},{"face":"body.west","corners":[[60,120],[210,110],[212,260],[64,250]],"mirror":["body.east"],"ramp":"fur"}]}',
 	].join('\n'),
 	scope: 'project',
 	effect: 'write',
@@ -183,7 +200,8 @@ const skin = defineTool({
 	async run(input, ctx): Promise<ToolOutput> {
 		for (let attempt = 0; attempt < 4; attempt++) {
 			const reading = await recall(ctx), snapshot = await ctx.snapshot({ pixels: true });
-			const plan = planSkin(snapshot, reading, input.faces, { label: input.label, ...(input.texture ? { texture: input.texture } : {}) });
+			if (!input.view === !input.faces.length) throw new ToolError('BAD_INPUT', 'Say which side the picture shows with view, or give single faces with their corners.');
+			const plan = planSkin(snapshot, reading, input.faces, { label: input.label, ...(input.view ? { wrap: { view: input.view, ...(input.parts ? { parts: input.parts } : {}), ...(input.ramps ? { ramps: input.ramps } : {}) } } : {}), ...(input.texture ? { texture: input.texture } : {}) });
 			const { value } = await ctx.call<Sketched>('flat.apply', plan.sketch);
 			if (value.stale) continue;
 			await save(ctx, reading.note, 'Skin from the picture', plan.palette.ramps.length ? { palette: plan.palette } : {});

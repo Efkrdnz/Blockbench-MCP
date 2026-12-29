@@ -8,6 +8,7 @@ import { rampFrom } from './plan.ts';
 import type { faceInput } from './schema.ts';
 import { shadesOf, spanOf } from './shade.ts';
 import type { Reading } from './state.ts';
+import { wrap, type Wrap } from './wrap.ts';
 
 type Item = z.infer<typeof faceInput>;
 type Corner = [number, number];
@@ -24,7 +25,7 @@ export function straighten([a, b, c, d]: readonly Corner[]): (s: number, t: numb
 }
 
 /** Puts pieces of the picture onto sides of cubes that are there already, in the pixels and shades of the model. */
-export function planSkin(snapshot: Snapshot, reading: Reading, items: readonly Item[], options: { label: string; texture?: string }): { sketch: Sketch; palette: Palette; lines: string[]; uuids: string[] } {
+export function planSkin(snapshot: Snapshot, reading: Reading, items: readonly Item[], options: { label: string; texture?: string; wrap?: Wrap }): { sketch: Sketch; palette: Palette; lines: string[]; uuids: string[] } {
 	const { textures, cubes, project, epoch, rev } = snapshot, lines: string[] = [], palette = structuredClone(snapshot.meta.palette ?? { ramps: [], locked: false }) as Palette;
 	const texture = options.texture ? resolveRef(textures, options.texture, 'texture') : textures.length === 1 || project.singleTexture ? textures[0] : undefined;
 	if (!texture) throw new ToolError('BAD_INPUT', textures.length ? 'This model has several textures.' : 'There is no texture yet.', textures.length ? `Pass texture: ${textures.map((t) => t.ref).join(', ')}.` : 'Lay out the cubes with bb_uv pack and create one with bb_texture.');
@@ -62,7 +63,7 @@ export function planSkin(snapshot: Snapshot, reading: Reading, items: readonly I
 		lines.push(`New ramp ${name}: ${colors.join(' ')}.`);
 	}
 	const colors = new Colors(palette), patches: Patch[] = [], uuids = new Set<string>();
-	for (const { item, target: { w, h, face }, cells } of work) {
+	for (const { item, target: { w, h }, cells } of work) {
 		const list = cells.flatMap((cell, k) => (cell ? [{ k, light: cell.color[0] }] : []));
 		const span = spanOf(work.filter((other) => other.item.ramp === item.ramp).flatMap((other) => other.cells.flatMap((cell) => (cell ? [cell.color[0]] : []))));
 		const ramp = exact ? [] : colors.ramp(item.ramp), shades = exact ? new Map<number, number>() : shadesOf(list, w, h, ramp.length, span);
@@ -93,7 +94,12 @@ export function planSkin(snapshot: Snapshot, reading: Reading, items: readonly I
 			}
 			patches.push({ x: x1, y: y1, w: x2 - x1 + 1, h: y2 - y1 + 1, rgba: Buffer.from(rgba).toString('base64') });
 		}
-		void face;
+	}
+	if (options.wrap) {
+		const { patches: more, uuids: painted } = wrap(snapshot, reading, options.wrap, palette, lines);
+		// Single sides were meant more exactly, so they go on top.
+		patches.unshift(...more);
+		for (const uuid of painted) uuids.add(uuid);
 	}
 	return { sketch: { label: options.label, basis: { epoch, rev }, create: [], update: [], remove: [], texture: { uuid: texture.uuid }, patches }, palette, lines, uuids: [...uuids] };
 }

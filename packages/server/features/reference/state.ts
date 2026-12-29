@@ -77,7 +77,7 @@ export async function loadPicture(ctx: ToolContext, picture: string, fresh: bool
 export function read(source: Source, note: Omit<Note, 'kind' | 'size' | 'angle' | 'parts' | 'built'> & Partial<Note>, wish: { size?: number; up?: 'auto' | 'as_is' | { from: Spot; to: Spot } }): Reading {
 	const sprite = note.kind === 'picture' ? null : asSprite(source, note.kind === 'sprite');
 	const kind = sprite ? 'sprite' : 'picture';
-	const cut = cutOut(sprite?.source ?? source, { empty: shrink(note.empty, sprite?.by), solid: shrink(note.solid, sprite?.by) });
+	const cut = cutOut(sprite?.source ?? source, { empty: shrink(note.empty, sprite?.by), solid: shrink(note.solid, sprite?.by), exact: Boolean(sprite) });
 	if (!cut.solid.some(Boolean)) throw new ToolError('BAD_INPUT', 'Nothing stands out from the background of this picture.', 'Name points of the thing with solid: [[x,y]], or use a picture with a plain or empty background.');
 	let angle = note.angle ?? 0;
 	if (wish.up === 'as_is') angle = 0;
