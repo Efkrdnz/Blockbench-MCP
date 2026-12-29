@@ -108,8 +108,11 @@ describe.each(['1.20.1', '1.21.1'] as const)('GeckoLib for %s', (version) => {
 		expect(Object.keys(clip.bones['left arm'].rotation)).toContain('1.1');
 		expect(clip.loop).toBe(true);
 		expect(answer.text).toMatch(/one key per tick[^\n]*hand position \(bezier\)/);
-		// Blockbench carries a catmullrom curve over the seam of a loop, GeckoLib does not. Without a loop only 1.20.1 differs.
-		expect(answer.text).toMatch(/everything[^\n]*hand rotation \(catmullrom\)/);
+		// Smooth keys stay few. Blockbench carries them over the seam of a loop, GeckoLib does not, so 1.21.1 gets a key before and after. 1.20.1 draws them wrong and gets lines.
+		expect(answer.text).not.toMatch(/hand rotation \(catmullrom\)/);
+		const turns = clip.bones.hand.rotation;
+		if (version === '1.21.1') expect(Object.keys(turns).map(Number).sort((a, b) => a - b).map((t) => Math.round(t * 20) + 0)).toEqual([-11, 0, 9, 17, 29, 40, 49]);
+		else expect(JSON.stringify(turns)).toContain('query.anim_time - ');
 		const once = JSON.stringify(JSON.parse(text(`${assets}/animations/entity/frog.animation.json`)).animations['animation.frog.once'].bones.hand.rotation);
 		expect(once.includes('lerp_mode')).toBe(version === '1.21.1');
 		expect(answer.text).toMatch(/only the game can evaluate expressions: [^\n]*root/);

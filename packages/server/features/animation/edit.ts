@@ -1,8 +1,9 @@
 import { resolveRef, ToolError, type Animation, type Channel, type Key, type KeyValue, type Ref, type Snapshot, type Vec3 } from '@bbmcp/contract';
 import { easing } from './easing.ts';
+import { soften } from './flow.ts';
 import { byTime, curveOf, fitTrack, isNumeric, numericTrack, playable, roundFor, shiftLoop, tidy, TOLERANCE, type Playback } from './keys.ts';
 
-export const OPS = ['set', 'delete', 'shift', 'retime', 'scale', 'ease', 'mirror', 'bake'] as const;
+export const OPS = ['set', 'delete', 'shift', 'retime', 'scale', 'ease', 'mirror', 'bake', 'smooth'] as const;
 export interface Op {
 	op: (typeof OPS)[number];
 	bones?: string[];
@@ -89,8 +90,13 @@ export function edit(snapshot: Snapshot, clip: Animation, ops: Op[], options: { 
 					const old = get(bone, channel).find((key) => Math.abs(key.t - op.t!) <= 0.01);
 					const before = [...keys].reverse().find((key) => key.t < op.t!);
 					const value = [...op.v!] as Key['v'];
-					const key: Key = op.ease === 'hold' && before ? { t: op.t!, v: [...(before.post ?? before.v)], post: value, interp: 'linear' } : { t: op.t!, v: value, interp: 'linear', easing: op.ease ?? old?.easing };
-					put(bone, channel, [...keys, key]);
+					const after = keys.find((key) => key.t > op.t!);
+					// Between smooth keys it is one of them.
+					const interp = !op.ease && (old ?? before ?? after)?.interp === 'catmullrom' && (old ?? after ?? before)?.interp === 'catmullrom' ? 'catmullrom' : 'linear';
+					const key: Key = op.ease === 'hold' && before ? { t: op.t!, v: [...(before.post ?? before.v)], post: value, interp: 'linear' } : { t: op.t!, v: value, interp, easing: op.ease ?? old?.easing };
+					// The two ends of a loop are one moment.
+					const twin = loop === 'loop' && (op.t === 0 || op.t === length) ? keys.find((key) => key.t === length - op.t!) : undefined;
+					put(bone, channel, [...keys.filter((key) => key !== twin), key, ...(twin ? [{ ...twin, v: [...op.v!] as Key['v'], post: undefined }] : [])]);
 				}
 				break;
 			}
@@ -195,12 +201,22 @@ export function edit(snapshot: Snapshot, clip: Animation, ops: Op[], options: { 
 				}
 				break;
 			}
+			case 'smooth': {
+				const width = Math.min(6, op.ticks ?? 2);
+				for (const track of chosen()) {
+					const curve = curveOf(byTime(numbers(track)), loop);
+					// Outside from..to it stays as it is, and the way in and out is soft too.
+					const sharp = [op.from, op.to].filter((t) => t !== undefined), soft = soften(curve, Math.floor(length), loop === 'loop', width, sharp);
+					put(track.bone, track.channel, fitTrack((t) => (t >= (op.from ?? 0) && t <= (op.to ?? length) ? soft(t) : curve(Math.min(t, length))), Math.floor(length), track.channel, loop === 'loop', TOLERANCE[track.channel] / 2));
+				}
+				break;
+			}
 			case 'bake':
 				for (const track of chosen()) {
 					const keys = byTime(numbers(track));
-					const odd = keys.some((key) => !Number.isInteger(key.t)) || keys.some((key) => key.interp !== 'linear' && key.interp !== 'step');
+					const odd = keys.some((key) => !Number.isInteger(key.t)) || keys.some((key) => key.interp === 'bezier');
 					const curve = curveOf(keys, loop);
-					put(track.bone, track.channel, odd ? fitTrack(curve, Math.floor(length), track.channel, playback, TOLERANCE[track.channel]) : playable(keys, track.channel, playback, loop).keys);
+					put(track.bone, track.channel, odd ? fitTrack(curve, Math.floor(length), track.channel, loop === 'loop') : playable(keys, track.channel, playback, loop).keys);
 				}
 				break;
 		}
@@ -223,7 +239,7 @@ export function edit(snapshot: Snapshot, clip: Animation, ops: Op[], options: { 
 		// Only what this call wrote is made playable. Keys of the user that nobody asked about stay as they are.
 		if (keys.some((key) => key.easing && playback.id !== 'geckolib')) {
 			track.keys = playable(byTime(keys), channel, playback, loop).keys;
-			if (!notes.some((note) => note.includes('no easings'))) notes.push(`${playback.label} has no easings, so they were written as extra linear keys.`);
+			if (!notes.some((note) => note.includes('no easings'))) notes.push(`${playback.label} has no easings, so they were written as extra keys.`);
 		}
 	}
 	return { tracks: out, length, notes };

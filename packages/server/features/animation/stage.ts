@@ -59,6 +59,10 @@ export class Stage {
 			return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
 		};
 	}
+	/** Replaces a channel by what its finished keys play. */
+	settle(bone: Ref, channel: Channel, curve: Curve): void {
+		this.at(bone).forEach((offset, s) => (offset[channel] = curve(s / SUB)));
+	}
 	/** The end of a loop is its start. */
 	seal(bone: Ref): void {
 		if (this.loop) this.at(bone)[this.count - 1] = structuredClone(this.at(bone)[0]);

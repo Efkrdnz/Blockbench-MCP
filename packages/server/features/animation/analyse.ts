@@ -1,7 +1,8 @@
 import { apply, subtract, type Animation, type Key, type Motion, type MotionFrame, type Ref, type Snapshot, type Vec3 } from '@bbmcp/contract';
 import { clipKind, strikingChain, stutterOf } from '@bbmcp/quality';
 import { flatFoot, legOf, soleAt, type Leg } from './feet.ts';
-import { numericTrack, round, type Playback } from './keys.ts';
+import { jolt } from './flow.ts';
+import { byTime, curveOf, numericTrack, round, type Playback } from './keys.ts';
 import { between, direction, invert, length, Rig, turnOnly, type Offset, type Pose } from './space.ts';
 import { findLegs } from './walk.ts';
 
@@ -25,6 +26,9 @@ export interface BoneMotion {
 /** What is known about a clip beyond its keys: the plan it was made from. */
 export interface Plan {
 	hit?: { t: number; bone: Ref };
+	hits?: { t: number; bone: Ref }[];
+	/** It begins and ends in the pose of another clip. */
+	joined?: { start: boolean; end: boolean };
 	/** Legs whose feet are sent somewhere on purpose. */
 	feet?: Ref[];
 	/** The walk layer made the steps. */
@@ -39,6 +43,8 @@ export interface MotionReport {
 	remarks: string[];
 }
 
+/** A jump in pace that anybody sees, pixels per tick. */
+const JERK = 1.5;
 const flat = (values: number[]) => values.map((v) => round(v, 1)).join(', ');
 
 export function offsetsOf(rig: Rig, frame: MotionFrame): Pose {
@@ -108,14 +114,13 @@ export function analyse(snapshot: Snapshot, clip: Animation, motion: Motion, pla
 	const count = (test: (key: Key) => boolean) => tracks.reduce((sum, track) => sum + track.keys.filter(test).length, 0);
 	const lost = count((key) => key.interp === 'step' || (key.interp === 'bezier' && playback.id !== 'geckolib') || (!!key.easing && playback.id !== 'geckolib'));
 	if (lost) remarks.push(`${lost} keys use step, bezier or an easing that ${playback.label} loses on export. bb_keys op "bake" rewrites them.`);
-	const uneven = tracks.filter((track) => track.keys.some((key) => key.interp === 'catmullrom') && (loop || track.keys.some((key) => key.interp !== 'catmullrom')));
-	if (uneven.length) remarks.push(`${uneven.length} tracks use catmullrom ${loop ? 'in a loop' : 'next to other keys'}: the game bends those segments differently from Blockbench. bb_keys op "bake" makes them equal.`);
 	if (!playback.molang && tracks.some((track) => !numericTrack(track.keys))) remarks.push(`${playback.label} cannot play Molang.`);
 	if (playback.id === 'vanilla' && clip.loop === 'hold') remarks.push('Vanilla keyframes have no hold-on-last-frame. Keep the AnimationState running in code, or end the clip at rest.');
 	const off = count((key) => Math.abs(key.t - Math.round(key.t)) > 0.01);
 	if (off) remarks.push(`${off} keys are not on whole ticks.`);
 
-	// Everything at once.
+	// Everything at once. Smooth keys sit at even distances and say nothing about when a bone moves.
+	const evenly = (bone: Ref) => { const keys = tracks.filter((track) => track.bone === bone).flatMap((track) => track.keys); return keys.filter(({ interp }) => interp === 'catmullrom').length > keys.length / 2; };
 	const movers = bones.filter((bone) => bone.turn > 1 || bone.shift > 0.15);
 	if (movers.length >= 3) {
 		const tally = (values: string[]): [string, number] => {
@@ -123,11 +128,11 @@ export function analyse(snapshot: Snapshot, clip: Animation, motion: Motion, pla
 			for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
 			return [...counts].sort((a, b) => b[1] - a[1])[0];
 		};
-		const [ticks, twins] = tally(movers.map((bone) => bone.keys.join(' ')));
+		const [ticks, twins] = tally(movers.map((bone) => (evenly(bone.bone) ? bone.bone : bone.keys.join(' '))));
 		// A short walk has a key on every tick, and then it says nothing.
 		if (twins / movers.length > 0.7 && ticks.includes(' ') && ticks.split(' ').length <= last * 0.8) remarks.push(`${twins} of ${movers.length} moving bones have keys on exactly the same ticks (${ticks}). Shift the outer ones 1-3 ticks later: lag or overlap in bb_animate, op "shift" in bb_keys.`);
 		const [tick, peaks] = tally(movers.map((bone) => String(bone.peak)));
-		if (peaks / movers.length > 0.7) remarks.push(`${peaks} of ${movers.length} moving bones reach their extreme on the same tick (${tick}).`);
+		if (peaks / movers.length > 0.7 && !plan.joined) remarks.push(`${peaks} of ${movers.length} moving bones reach their extreme on the same tick (${tick}).`);
 	}
 
 	// One blow: a wind-up, one fast movement and an end. Judged on what hits, not on the ears.
@@ -148,23 +153,50 @@ export function analyse(snapshot: Snapshot, clip: Animation, motion: Motion, pla
 			const swing = sizes.slice(first, end + 1), quick = Math.max(...swing.map((v, i) => v + (swing[i - 1] ?? 0))) / swing.reduce((a, b) => a + b, 0);
 			const breaks = ([['rotation', 2.5, '°'], ['position', 0.5, ' px']] as const).flatMap(([channel, least, unit]) => {
 				const found = stutterOf(curves.get(bone)!.map((o) => o[channel]), least);
-				return found ? [{ bone, unit, ...found, weight: (found.reached - found.back) / least }] : [];
+				// Right on a known blow that is the recoil.
+				return found && !(plan.hits ?? (plan.hit ? [plan.hit] : [])).some(({ t }) => Math.abs(found.from - t) <= 1) ? [{ bone, unit, ...found, weight: (found.reached - found.back) / least }] : [];
 			});
 			return { bone, power, quick, ticks: swing.length, woundUp: against >= size(blow) * 0.15, breaks };
 		}).filter(({ power }) => power > 0.35 * striker.power || power > 1);
 		const [twice] = parts.flatMap(({ breaks }) => breaks).sort((a, b) => b.weight - a.weight);
-		if (twice) remarks.push(`Strikes twice: ${twice.bone} comes forward until tick ${twice.from}, drifts back ${round(twice.reached - twice.back, 1)}${twice.unit} until tick ${twice.to} and starts again. One blow is one movement that gets faster: take out the keys or the pose in between, or set overshoot 0 there.`);
+		if (twice && !/death|die|dead|hurt|fall|pounce|leap|jump/i.test(clip.name)) remarks.push(`Strikes twice: ${twice.bone} comes forward until tick ${twice.from}, drifts back ${round(twice.reached - twice.back, 1)}${twice.unit} until tick ${twice.to} and starts again. One blow is one movement that gets faster: take out the keys or the pose in between, or set overshoot 0 there.`);
 		const best = parts.reduce((a, b) => (b.quick > a.quick ? b : a));
 		const own = parts.find(({ bone }) => bone === striker.bone) ?? best;
 		if (best.quick < 0.35) remarks.push(`No fast part: ${striker.bone} swings for ${own.ticks} ticks, and the quickest 2 cover ${Math.round(own.quick * 100)}% of it. A hit covers about half of it in 1-3 ticks.`);
 		if (!parts.some(({ woundUp }) => woundUp)) remarks.push(`${striker.bone} strikes at tick ${striker.fastest} without moving the other way first.`);
 	}
+	// Where the pace jumps. Between two ticks the eye follows speed, not place.
+	const hits = plan.hits ?? (plan.hit ? [plan.hit] : striker ? [{ t: striker.fastest + 1 }] : []);
+	const jerks = tracks.flatMap((track) => {
+		if (track.keys.length < 2 || !numericTrack(track.keys)) return [];
+		const keys = byTime(track.keys), curve = curveOf(keys, clip.loop), scale = track.channel === 'position' ? 1 : rig.radius(track.bone) / (track.channel === 'rotation' ? 57.3 : 1);
+		// The faster something swings, the more of a change goes unnoticed.
+		const still = Math.max(JERK, 0.3 * scale * Math.max(...Array.from({ length: clip.length }, (_, t) => length(subtract(curve(t + 1), curve(t))))));
+		return keys.flatMap(({ t, post }) => {
+			// A blow stops hard, on its tick and in the bones just behind it.
+			if (post || hits.some((hit) => t >= hit.t - 3 && t <= hit.t + 1)) return [];
+			const by = jolt(curve, [{ t, v: [0, 0, 0], interp: 'linear' }], clip.length, loop) * scale;
+			return by > still ? [{ bone: track.bone, t, by }] : [];
+		});
+	}).sort((x, y) => y.by - x.by);
+	if (jerks.length) remarks.push(`Moves in jerks: ${jerks[0].bone} changes its pace by ${round(jerks[0].by, 1)} px per tick at once on tick ${round(jerks[0].t, 1)}${jerks.length > 1 ? `, and ${jerks.length - 1} more keys jolt` : ''}. bb_keys op "smooth" spreads that; leave a blow out of it.`);
+	// Something that turns round at full speed between two ticks: cloth kicked by a leg, a limit that flips.
+	const flips = bones.flatMap(({ bone }) => {
+		const list = steps(bone).map((step) => step.slice(0, 3)), sizes = list.map((step) => size(step)), angle = (step: number[]) => (size(step) / Math.max(rig.radius(bone), 1e-6)) * 57.3;
+		return list.flatMap((step, t) => {
+			const next = list[t + 1];
+			if (!next || hits.some((hit) => t + 1 >= hit.t - 1 && t + 1 <= hit.t + 2)) return [];
+			const least = Math.min(sizes[t], sizes[t + 1]), back = step.reduce((sum, v, k) => sum + v * next[k], 0) < -0.5 * sizes[t] * sizes[t + 1];
+			return (back && least > 1.2 && Math.min(angle(step), angle(next)) > 25) || Math.max(angle(step), angle(next)) > 50 && Math.abs(sizes[t] - sizes[t + 1]) > 0.6 * Math.max(sizes[t], sizes[t + 1]) && !chain.some((one) => one.bone === bone) ? [{ bone, t: t + 1, by: Math.max(angle(step), angle(next)) }] : [];
+		});
+	}).sort((a, b) => b.by - a.by);
+	if (flips.length) remarks.push(`Whips around: ${flips[0].bone} turns ${Math.round(flips[0].by)}° in one tick at tick ${flips[0].t}${new Set(flips.map(({ bone }) => bone)).size > 1 ? `, and so do ${[...new Set(flips.map(({ bone }) => bone))].slice(1, 4).join(', ')}` : ''}. For a dragged part take a smaller amount or avoid: [] (or only the legs), for a posed one more ticks.`);
 	const lead = striker ?? bones[0];
-	if (!loop && lead && last > 1) {
+	if (!loop && lead && last > 1 && !plan.joined?.end) {
 		const list = curves.get(lead.bone)!, ending = length(subtract(list[last].rotation, list[last - 1].rotation));
 		if (ending > 4) remarks.push(`${lead.bone} still turns ${round(ending, 1)}° on the last tick: the clip stops dead.`);
 	}
-	if (clip.loop === 'once') {
+	if (clip.loop === 'once' && !plan.joined?.end) {
 		const open = bones.filter(({ bone }) => length(curves.get(bone)![last].rotation) > 2 || length(curves.get(bone)![last].position) > 0.25);
 		if (open.length) remarks.push(`Ends away from rest: ${open.slice(0, 4).map(({ bone }) => `${bone} ${round(length(curves.get(bone)![last].rotation), 1)}°`).join(', ')}. The next clip has to blend from there.`);
 	}
@@ -204,7 +236,9 @@ export function analyse(snapshot: Snapshot, clip: Animation, motion: Motion, pla
 		const floor = lowest().y;
 		const lows = poses.map(lowest), depths = lows.map(({ y }) => y - floor);
 		const under = Math.min(...depths), over = Math.min(...depths.slice(0, last + 1).filter((d) => d > 0.5).concat(Infinity));
-		if (under < -0.5) remarks.push(`Sinks into the floor: ${lows[depths.indexOf(under)].cube.ref} by ${round(-under, 1)} px at tick ${depths.indexOf(under)}.`);
+		const deep = depths.indexOf(under), digs = (plan.hits ?? (plan.hit ? [plan.hit] : [])).some(({ t, bone }) => deep >= t - 1 && deep <= t + 12 && [bone, ...rig.inside(bone)].includes(lows[deep].cube.parent ?? ''));
+		// A hammer may go into the ground it hits.
+		if (under < (digs ? -4 : -0.5)) remarks.push(`Sinks into the floor: ${lows[depths.indexOf(under)].cube.ref} by ${round(-under, 1)} px at tick ${depths.indexOf(under)}.`);
 		const floating = depths.filter((d) => d > 0.5).length;
 		if (floating && over < Infinity && loop && floating > last * 0.9) remarks.push(`Floats: nothing touches the floor on ${floating} of ${last + 1} ticks.`);
 	}
@@ -234,7 +268,8 @@ export function analyse(snapshot: Snapshot, clip: Animation, motion: Motion, pla
 		return worst.by > Math.max(0.25 * tall, 0.25 * pace) && total > tall ? { ...worst, said: `worst at tick ${worst.t} (${round(worst.by, 2)} px in one tick, ${round(total, 1)} px per foot in all)` } : null;
 	};
 	const slips = worstOf(slides.filter(({ swings }) => !swings)), brushes = worstOf(slides.filter(({ swings }) => swings));
-	if (slips) remarks.push(`${slips.bone} slides on the floor while it stands, ${slips.said}. ${walks ? `In a walk every standing foot moves back at one speed, here ${round(pace, 2)} px per tick: ${plan.walk ? 'shorten walk.stride, or take out what else moves the leg' : 'the walk layer of bb_animate works that out'}.` : 'Use plant or feet in bb_animate.'}`);
+	// From one stance to another feet do move with the ground of the walk.
+	if (slips && !(plan.joined?.start && plan.joined.end && !plan.hit)) remarks.push(`${slips.bone} slides on the floor while it stands, ${slips.said}. ${walks ? `In a walk every standing foot moves back at one speed, here ${round(pace, 2)} px per tick: ${plan.walk ? 'shorten walk.stride, or take out what else moves the leg' : 'the walk layer of bb_animate works that out'}.` : 'Use plant or feet in bb_animate.'}`);
 	if (brushes) remarks.push(`${brushes.bone} is on its way forward and brushes the floor, ${brushes.said}. It needs more lift${plan.walk ? ': walk.lift' : ' there'}.`);
 	if (walks) remarks.push(...feet.flatMap((foot) => stiff(rig, foot, poses)).sort((a, b) => b.over - a.over).slice(0, 2).map(({ said }) => said));
 	bones.sort((a, b) => chain.indexOf(b) - chain.indexOf(a));
@@ -251,7 +286,7 @@ function stiff(rig: Rig, { leg, down }: { leg: Leg; down: boolean[] }, poses: Po
 	const tilts = poses.map((pose, i) => (down[i] && flatFoot(leg) ? direction(turnOnly(rig.world(holder, pose)), direction(home, [0, 0, -1]))[1] : 0));
 	const turn = Math.max(...turns), tilt = tilts.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0), pitch = Math.asin(Math.min(1, Math.abs(tilt))) * 57.3;
 	const less = ankle ? `turn ${ankle} back against the leg, or take a shorter stride` : 'give it a foot bone or a shorter stride';
-	if (pitch > 27) return [{ over: pitch / 27, said: `${bone} stands on its ${tilt < 0 ? 'toe tip' : 'heel'}, tilted ${Math.round(pitch)}° at tick ${tilts.indexOf(tilt)}: ${less}.` }];
+	if (pitch > 28) return [{ over: pitch / 27, said: `${bone} stands on its ${tilt < 0 ? 'toe tip' : 'heel'}, tilted ${Math.round(pitch)}° at tick ${tilts.indexOf(tilt)}: ${less}.` }];
 	return turn > 40 ? [{ over: turn / 40, said: `${bone} turns ${Math.round(turn)}° at tick ${turns.indexOf(turn)}, too far for ${round(leg.span, 1)} px of leg: take a shorter stride.` }] : [];
 }
 

@@ -1,6 +1,8 @@
 import { ToolError, type Channel, type Key, type KeyValue, type Snapshot, type TargetId, TARGETS, type Vec3 } from '@bbmcp/contract';
 import { easing } from './easing.ts';
 
+const easingOf = easing;
+
 export type Curve = (t: number) => Vec3;
 type Loop = 'once' | 'loop' | 'hold';
 
@@ -10,6 +12,8 @@ export interface Playback {
 	label: string;
 	easings: readonly string[];
 	molang: boolean;
+	/** Draws Catmull-Rom between keys that ask for it, and does it right. */
+	spline?: boolean;
 }
 export function playbackOf(snapshot: Snapshot): Playback {
 	const { format, animated } = snapshot.project;
@@ -18,7 +22,7 @@ export function playbackOf(snapshot: Snapshot): Playback {
 		throw new ToolError('TARGET_LIMIT', `${target?.label ?? `The format ${format}`} has no animations.`, 'Animated blocks and items need the target geckolib4.block or geckolib4.item.');
 	}
 	if (format === 'geckolib_model') return { id: 'geckolib', label: 'GeckoLib 4', easings: FITTING, molang: true };
-	if (format === 'modded_entity') return { id: 'vanilla', label: 'vanilla Java keyframes', easings: ['linear'], molang: false };
+	if (format === 'modded_entity') return { id: 'vanilla', label: 'vanilla Java keyframes', easings: ['linear'], molang: false, spline: true };
 	return { id: 'plain', label: format, easings: ['linear'], molang: true };
 }
 /** Curves the fitter may use. Few and gentle ones, so that a person can still edit the result. */
@@ -79,50 +83,206 @@ function bezier(a: Key, b: Key, from: Vec3, to: Vec3, t: number): Vec3 {
 	}) as Vec3;
 }
 
+/** What the fitter has to know: the easings it may use, or that the game draws splines instead. */
+export type Fits = Pick<Playback, 'easings'> & { spline?: boolean };
+
 /**
- * The fewest keys on whole ticks whose playback stays within the tolerance of a curve. Returns the keys after `from`
- * up to `to`. Checks every half tick, because the game draws between ticks too.
+ * Few keys on whole ticks whose playback stays close to a curve, in place and in speed. Speed is what the eye follows between two ticks: a path that is
+ * right to a tenth of a pixel still ticks like a clock when every key changes the pace. Returns the keys after `from` up to `to`.
+ * `tolerance` is in the unit of the channel. Four times per tick, because games draw between ticks too.
  */
-export function fit(curve: Curve, from: number, to: number, channel: Channel, playback: Pick<Playback, 'easings'>, tolerance = TOLERANCE[channel]): Key[] {
+export function fit(curve: Curve, from: number, to: number, channel: Channel, playback: Fits, tolerance = TOLERANCE[channel]): Key[] {
 	const count = to - from;
 	if (count <= 0) return [];
-	const samples = Array.from({ length: count * 2 + 1 }, (_, i) => curve(from + i / 2));
-	const at = (tick: number) => roundFor(channel, samples[tick * 2]);
-	const best: { cost: number; prev: number; easing: string }[] = [{ cost: 0, prev: -1, easing: 'linear' }];
+	const samples = Array.from({ length: count * FINE + 1 }, (_, i) => curve(from + i / FINE));
+	return (playback.spline ? splines(samples, count, channel, tolerance, false).slice(1) : pieces(samples, count, channel, playback, tolerance)).map((key) => ({ ...key, t: key.t + from }));
+}
+const FINE = 4;
+/** Speed right before and right after a tick. They differ where the movement itself has a corner, such as a blow or a foot that lands. */
+const speedBefore = (samples: Vec3[], tick: number): Vec3 => apart(samples[tick * FINE - 1], samples[tick * FINE], FINE);
+const speedAfter = (samples: Vec3[], tick: number): Vec3 => apart(samples[tick * FINE], samples[tick * FINE + 1], FINE);
+const apart = (a: Vec3, b: Vec3, k: number): Vec3 => [(b[0] - a[0]) * k, (b[1] - a[1]) * k, (b[2] - a[2]) * k];
+/** A change of pace this many times the tolerance per tick is worth a key. */
+const PACE = 1.2;
+
+/** Easings: every stretch has one curve for all three axes. The search weighs keys against errors over the whole track. */
+function pieces(samples: Vec3[], count: number, channel: Channel, { easings }: Fits, tolerance: number): Key[] {
+	const at = Array.from({ length: count + 1 }, (_, tick) => roundFor(channel, samples[tick * FINE]));
+	const best: { cost: number; prev: number; way: Way }[] = [{ cost: 0, prev: -1, way: LINEAR }];
 	for (let j = 1; j <= count; j++) {
-		best[j] = { cost: Infinity, prev: j - 1, easing: 'linear' };
-		const b = at(j);
+		best[j] = { cost: Infinity, prev: j - 1, way: LINEAR };
+		const b = at[j], arrives = speedBefore(samples, j);
 		for (let i = j - 1; i >= Math.max(0, j - 48); i--) {
-			// One more key costs 1. The error only decides between equally short solutions.
+			// One more key costs 1.
 			if (best[i].cost + 1 >= best[j].cost) continue;
-			const a = at(i);
-			for (const name of playback.easings) {
-				const share = easing(name);
-				let worst = 0;
-				for (let s = i * 2 + 1; s < j * 2 && worst <= 1; s++) {
-					const x = share((s / 2 - i) / (j - i));
-					for (let k = 0; k < 3; k++) worst = Math.max(worst, Math.abs(a[k] + (b[k] - a[k]) * x - samples[s][k]) / tolerance);
+			const a = at[i], span = j - i, way: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], leaves = speedAfter(samples, i);
+			for (const ease of waysFor(easings, way, span, leaves, arrives)) {
+				let off = 0;
+				for (let s = i * FINE + 1; s < j * FINE && off <= 1; s++) {
+					const x = ease.share((s / FINE - i) / span);
+					for (let k = 0; k < 3; k++) off = Math.max(off, Math.abs(a[k] + way[k] * x - samples[s][k]) / tolerance);
 				}
 				// Neighbouring ticks are always allowed: finer than a tick there is nothing to choose.
-				if (worst > 1 && j - i > 1) continue;
-				const cost = best[i].cost + 1 + Math.min(worst, 1) * 0.3 + (name === 'linear' ? 0 : 0.05);
-				if (cost < best[j].cost) best[j] = { cost, prev: i, easing: name };
+				if (off > 1 && span > 1) continue;
+				const jolt = (speed: Vec3, slope: number) => (Math.hypot(speed[0] - (way[0] * slope) / span, speed[1] - (way[1] * slope) / span, speed[2] - (way[2] * slope) / span) / (tolerance * PACE)) ** 2;
+				const cost = best[i].cost + 1 + Math.min(off, 1) * 0.3 + Math.min(40, jolt(leaves, ease.start)) + Math.min(40, jolt(arrives, ease.end)) + ease.odd;
+				if (cost < best[j].cost) best[j] = { cost, prev: i, way: ease };
 			}
 		}
 	}
 	const keys: Key[] = [];
-	for (let j = count; j > 0; j = best[j].prev) {
-		const key: Key = { t: from + j, v: at(j), interp: 'linear' };
-		if (best[j].easing !== 'linear') key.easing = best[j].easing;
-		keys.unshift(key);
-	}
+	for (let j = count; j > 0; j = best[j].prev) keys.unshift(tidy({ t: j, v: at[j], interp: 'linear', easing: best[j].way.easing, easingArgs: best[j].way.args }));
 	return keys;
 }
-/** A whole track out of a curve. Drops keys that say nothing. */
-export function fitTrack(curve: Curve, length: number, channel: Channel, playback: Pick<Playback, 'easings'>, tolerance?: number): Key[] {
-	const keys: Key[] = [{ t: 0, v: roundFor(channel, curve(0)), interp: 'linear' }, ...fit(curve, 0, length, channel, playback, tolerance)];
-	const flat = keys.every((key) => key.v.every((v, i) => Math.abs((v as number) - (keys[0].v[i] as number)) < 1e-6));
-	return flat ? keys.slice(0, 1) : keys;
+
+/** One way to get from key to key, with its pace at both ends relative to an even one. `odd`: costs a little, so that plain curves win a draw. */
+interface Way {
+	easing?: string;
+	args?: number[];
+	share: (x: number) => number;
+	start: number;
+	end: number;
+	odd: number;
+}
+const LINEAR: Way = { share: (x) => x, start: 1, end: 1, odd: 0 };
+const named = (easing: string): Way => {
+	const share = easingOf(easing), slope = (a: number, b: number) => (share(b) - share(a)) / (b - a);
+	return { easing, share, start: Math.round(slope(0, 1e-5) * 100) / 100, end: Math.round(slope(1 - 1e-5, 1) * 100) / 100, odd: 0.05 };
+};
+const waysNamed = new Map<string, Way>();
+/** Back with a parameter is a cubic that is still at one end and has any pace at the other. That joins two stretches without a jolt. */
+const cubic = (side: 'In' | 'Out', pace: number): Way => {
+	const args = [round((pace - 3) / 1.70158, 2)], easing = `ease${side}Back`, real = args[0] * 1.70158 + 3;
+	return { easing, args, share: easingOf(easing, args[0]), start: side === 'In' ? 0 : real, end: side === 'In' ? real : 0, odd: 0.15 };
+};
+function waysFor(easings: readonly string[], way: Vec3, span: number, leaves: Vec3, arrives: Vec3): Way[] {
+	const list = easings.map((name) => {
+		if (name === 'linear') return LINEAR;
+		if (!waysNamed.has(name)) waysNamed.set(name, named(name));
+		return waysNamed.get(name)!;
+	});
+	const far = way[0] ** 2 + way[1] ** 2 + way[2] ** 2;
+	if (easings.length < 2 || span < 2 || far < 1e-8) return list;
+	const pace = (speed: Vec3) => ((speed[0] * way[0] + speed[1] * way[1] + speed[2] * way[2]) * span) / far;
+	const [first, last] = [pace(leaves), pace(arrives)];
+	if (last > 0.1 && last <= 3) list.push(cubic('In', last));
+	if (first > 0.1 && first <= 3) list.push(cubic('Out', first));
+	return list;
+}
+
+/** Longest way between two smooth keys, in ticks. */
+const WIDEST = 16;
+/**
+ * Smooth keys: Catmull-Rom, which Blockbench and vanilla draw and bb_export writes for each GeckoLib version in its own way. A spline changes its pace at a
+ * key by as much as the distances to its neighbours differ, so the search weighs three things: few keys, a path that is right, and even steps wherever
+ * something moves. A corner of the movement itself (a blow, a dead stop) splits the track: next to it the pieces are straight, or the spline would swing
+ * past it. `loop`: the last sample is the first one again.
+ */
+function splines(samples: Vec3[], count: number, channel: Channel, tolerance: number, loop: boolean): Key[] {
+	const at = Array.from({ length: count + 1 }, (_, tick) => roundFor(channel, samples[tick * FINE]));
+	const pace = tolerance * PACE, corner = corners(samples, count, pace, loop);
+	const speeds = at.map((_v, tick): Vec3 => {
+		const [a, b] = loop ? [tick ? tick * FINE - 1 : count * FINE - 1, tick < count ? tick * FINE + 1 : 1] : [Math.max(0, tick * FINE - 1), Math.min(count * FINE, tick * FINE + 1)];
+		return apart(samples[a], samples[b], loop || (tick && tick < count) ? FINE / 2 : FINE);
+	});
+	/** Error of the way between two keys, 1 is just allowed. */
+	const known = new Map<number, number>();
+	const error = (a: number, b: number): number => {
+		const id = a * 4096 + b, old = known.get(id);
+		if (old !== undefined) return old;
+		const span = b - a, hard = corner.has(a) || corner.has(b);
+		// The first and the last key of a clip have no neighbour outside, and there the spline takes half the way as its slope.
+		let off = 0;
+		for (let k = 0; k < 3; k++) {
+			const flat = at[b][k] - at[a][k], v0 = hard ? flat : !loop && !a ? flat / 2 : speeds[a][k] * span, v1 = hard ? flat : !loop && b === count ? flat / 2 : speeds[b][k] * span;
+			for (let s = a * FINE + 1; s < b * FINE; s++) {
+				const x = (s / FINE - a) / span;
+				off = Math.max(off, Math.abs((v0 + v1 - 2 * flat) * x ** 3 + (3 * flat - 2 * v0 - v1) * x * x + v0 * x + at[a][k] - samples[s][k]));
+			}
+		}
+		known.set(id, off / tolerance);
+		return off / tolerance;
+	};
+	/** What key b costs between its neighbours a and c: the change of pace there, and how far its slope, which the spline takes from them, bends the way off course. */
+	const hard = Uint8Array.from({ length: count + 1 }, (_, tick) => Number(corner.has(tick)));
+	const strain = (a: number, b: number, c: number): number => {
+		if (hard[b]) return 0;
+		const left = at[a < 0 ? a + count : a], mid = at[b], right = at[c], speed = speeds[b];
+		const l = a >= 0 && hard[a], r = hard[c], d0 = b - a, d1 = c - b;
+		let sum = 0, off = 0;
+		for (let k = 0; k < 3; k++) {
+			const bow = (right[k] - left[k]) / 2;
+			// A wrong slope moves the middle of the way by 4/27 of what it is wrong.
+			if (!l) off = Math.max(off, Math.abs(bow - speed[k] * d0));
+			if (!r) off = Math.max(off, Math.abs(bow - speed[k] * d1));
+			const jump = (l ? mid[k] - left[k] : bow) / d0 - (r ? right[k] - mid[k] : bow) / d1;
+			sum += jump * jump;
+		}
+		return Math.min(400, (0.7 * sum) / pace ** 2 + ((off * 4) / 27 / tolerance) ** 2);
+	};
+	const fine = (a: number, b: number) => b - a === 1 || error(a, b) <= 1;
+	const weigh = (a: number, b: number) => 1 + 0.4 * Math.min(4, error(a, b)) ** 2;
+	const widest = Math.min(WIDEST, loop ? Math.floor(count / 3) : count) || 1;
+	const wrap = loop && !corner.has(0) && count > 3;
+	let best: { cost: number; ticks: number[] } = { cost: Infinity, ticks: [0, count] };
+	// In a loop the step across the seam has to fit as well, so every last step is tried as the one before the first.
+	for (const seam of wrap ? Array.from({ length: widest }, (_, i) => i + 1).filter((step) => fine(count - step, count)) : [0]) {
+		/** Cheapest way to stand on `to` with a last step of `step`. */
+		const costs = Array.from({ length: count + 1 }, () => new Map<number, { cost: number; before: number }>());
+		costs[0].set(seam, { cost: 0, before: 0 });
+		for (let to = 0; to < count; to++) {
+			for (let next = to + 1; next <= Math.min(count, to + widest); next++) {
+				if (corner.has(next - 1) && next - 1 > to) break;
+				if (!fine(to, next)) continue;
+				const base = weigh(to, next);
+				let least = Infinity, before = 0;
+				for (const [step, { cost }] of costs[to]) {
+					if (cost + base >= least) continue;
+					const total = cost + base + (step ? strain(to - step, to, next) : 0);
+					if (total < least) [least, before] = [total, step];
+				}
+				if (least < best.cost) costs[next].set(next - to, { cost: least, before });
+			}
+		}
+		const ends = wrap ? [seam].filter((step) => costs[count].has(step)) : [...costs[count].keys()];
+		for (const end of ends) {
+			const { cost } = costs[count].get(end)!;
+			if (cost >= best.cost) continue;
+			const ticks = [count];
+			for (let step = end; ticks[0] > 0; ) {
+				const { before } = costs[ticks[0]].get(step)!;
+				ticks.unshift(ticks[0] - step);
+				step = before;
+			}
+			best = { cost, ticks };
+		}
+	}
+	const list = best.ticks, straight = (a: number, b: number) => corner.has(a) || corner.has(b);
+	return list.map((tick, i): Key => ({ t: tick, v: at[tick], interp: (i > 0 && straight(list[i - 1], tick)) || (i < list.length - 1 && straight(tick, list[i + 1])) ? 'linear' : 'catmullrom' }));
+}
+/** Ticks on which the movement itself changes its pace at once. */
+function corners(samples: Vec3[], count: number, pace: number, loop: boolean): Set<number> {
+	const last = samples.length - 1;
+	const bend = (s: number): number => {
+		if (!loop && (s <= 0 || s >= last)) return 0;
+		const [a, b, c] = [s - 1, s, s + 1].map((i) => samples[loop ? ((i % last) + last) % last : i]);
+		return Math.hypot(a[0] - 2 * b[0] + c[0], a[1] - 2 * b[1] + c[1], a[2] - 2 * b[2] + c[2]) * FINE;
+	};
+	const out = new Set<number>();
+	for (let tick = loop ? 0 : 1; tick < count; tick++) {
+		const s = tick * FINE, here = bend(s), near = Math.max(bend(s - 2), bend(s - 1), bend(s + 1), bend(s + 2));
+		if (here > pace * 4 && here > near * 3) out.add(tick);
+	}
+	if (out.has(0)) out.add(count);
+	return out;
+}
+/** A whole track out of a curve, with smooth keys. Drops keys that say nothing. */
+export function fitTrack(curve: Curve, length: number, channel: Channel, loop: boolean, tolerance: number = TOLERANCE[channel]): Key[] {
+	const samples = Array.from({ length: length * FINE + 1 }, (_, i) => curve(i / FINE));
+	const start = samples[0];
+	if (samples.every((v) => v.every((x, i) => Math.abs(x - start[i]) < tolerance / 10))) return [{ t: 0, v: roundFor(channel, start), interp: 'linear' }];
+	if (loop) samples[samples.length - 1] = [...start];
+	return splines(samples, length, channel, tolerance, loop);
 }
 
 /** Keys that the target plays exactly as Blockbench shows them. Tracks with Molang are returned as they are. */
@@ -135,17 +295,17 @@ export function playable(keys: readonly Key[], channel: Channel, playback: Playb
 		const last = keys[i - 1];
 		const plain = (): Key => {
 			const { easing: _easing, easingArgs: _args, handles: _handles, ...rest } = key;
-			return { ...rest, interp: 'linear' };
+			return { ...rest, interp: key.interp === 'catmullrom' ? 'catmullrom' : 'linear' };
 		};
 		if (!last) return void out.push(plain());
-		// Steps are lost in GeckoLib exports and rounded in vanilla ones. A key with two values survives in both.
+		// Steps are lost when the GeckoLib plugin exports and rounded in vanilla. A key with two values survives in both.
 		if (last.interp === 'step') {
 			baked = true;
 			return void out.push({ ...plain(), v: [...(last.post ?? last.v)], post: [...(key.post ?? key.v)] });
 		}
-		const spline = last.interp !== 'linear' || key.interp !== 'linear';
-		const eased = !!key.easing && key.easing !== 'linear';
-		if (!spline && (!eased || playback.id === 'geckolib')) return void out.push(eased ? { ...key } : plain());
+		const bent = last.interp === 'bezier' || key.interp === 'bezier', smooth = !bent && (last.interp === 'catmullrom' || key.interp === 'catmullrom');
+		const eased = !smooth && !!key.easing && key.easing !== 'linear';
+		if (!bent && (!eased || playback.id === 'geckolib')) return void out.push(eased ? { ...key } : plain());
 		baked = true;
 		const pieces = Number.isInteger(last.t) && Number.isInteger(key.t) ? fit(curve, last.t, key.t, channel, playback, TOLERANCE[channel] * 1.5) : [plain()];
 		if (key.post) pieces[pieces.length - 1].post = [...key.post];
@@ -155,12 +315,13 @@ export function playable(keys: readonly Key[], channel: Channel, playback: Playb
 }
 
 /** Moves a looping track in time. What leaves at the end comes back at the start, and the seam gets keys of its own. */
-export function shiftLoop(keys: readonly Key[], by: number, length: number, channel: Channel, playback: Pick<Playback, 'easings'>): Key[] {
+export function shiftLoop(keys: readonly Key[], by: number, length: number, channel: Channel, playback: Fits): Key[] {
 	const cycle = closeLoop(keys, length);
 	const shift = ((Math.round(by) % length) + length) % length;
 	if (!shift) return cycle;
 	const curve = curveOf(cycle, 'loop');
 	const moved = (t: number) => curve((((t - shift) % length) + length) % length);
+	if (cycle.some((key) => key.interp === 'catmullrom')) return fitTrack(moved, length, channel, true, TOLERANCE[channel] / 2);
 	// The key at 0 is the same moment as the one at the end; the latter knows how it is reached.
 	const later = cycle.filter((key) => key.t > 0).map((key) => ({ ...key, t: key.t + shift }));
 	const out = [...later.filter((key) => key.t > length).map((key) => ({ ...key, t: key.t - length })), ...later.filter((key) => key.t < length)];
@@ -172,7 +333,7 @@ export function shiftLoop(keys: readonly Key[], by: number, length: number, chan
 	const tail = fit((t) => moved(Math.min(t, length - 1e-4)), last.t, length, channel, playback);
 	const seam = roundFor(channel, moved(0));
 	tail[tail.length - 1].v = [...seam];
-	const joined: Key[] = [{ t: 0, v: seam, interp: 'linear' }, ...head.slice(0, -1), { ...first, easing: head[head.length - 1].easing, easingArgs: undefined }, ...out.slice(1), ...tail];
+	const joined: Key[] = [{ t: 0, v: seam, interp: 'linear' }, ...head.slice(0, -1), { ...first, easing: head[head.length - 1].easing, easingArgs: head[head.length - 1].easingArgs }, ...out.slice(1), ...tail];
 	return joined.map(tidy);
 }
 /** Gives a loop equal first and last keys. */
@@ -191,7 +352,7 @@ export function closeLoop(keys: readonly Key[], length: number): Key[] {
 	const seam = roundFor('scale', across(length));
 	const head = fit((t) => across(t + length), 0, first.t, 'scale', { easings: ['linear', first.easing ?? 'linear', 'easeOutSine', 'easeOutQuad'] }, 0.05);
 	const tail = fit(across, last.t, length, 'scale', { easings: ['linear', 'easeInSine', 'easeInQuad'] }, 0.05);
-	return [{ t: 0, v: seam, interp: 'linear' }, ...head.slice(0, -1), tidy({ ...first, easing: head[head.length - 1].easing, easingArgs: undefined }), ...sorted.slice(1), ...tail];
+	return [{ t: 0, v: seam, interp: 'linear' }, ...head.slice(0, -1), tidy({ ...first, easing: head[head.length - 1].easing, easingArgs: head[head.length - 1].easingArgs }), ...sorted.slice(1), ...tail];
 }
 export function tidy(key: Key): Key {
 	const out = { ...key };

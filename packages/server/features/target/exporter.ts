@@ -1,8 +1,13 @@
-import { resolveRef, TARGETS, ToolError, type Animation, type FaceName, type Snapshot, type TargetId, type Vec3 } from '@bbmcp/contract';
+import { resolveRef, TARGETS, ToolError, type Animation, type Channel, type FaceName, type Snapshot, type TargetId, type Vec3 } from '@bbmcp/contract';
 import { blockCode, fillsBlock, onBorder, outline } from './blockCode.ts';
 import { readBlockModel, type BlockModelJson, type DisplayJson } from './blockModel.ts';
 import { explain } from './causes.ts';
-import { bakedKeys, boneOf, checkTracks, gameKeys, isExpression, LIMITS, type GameTrack, type Player } from './curves.ts';
+import { bakedKeys, boneOf, checkTracks, gameKeys, isExpression, LIMITS, type GameKey, type GameTrack, type Player } from './curves.ts';
+import { blendTicks } from '../animation/seams.ts';
+import { Rig } from '../animation/space.ts';
+import { controllerCode } from './controller.ts';
+import { clipKind } from '@bbmcp/quality';
+import { asLines, overSeam } from './spline.ts';
 import { playGeoAnimations, writeGeoAnimations, type Effects, type GeoAnimationJson } from './geoAnimation.ts';
 import { readGeo, type GeoJson } from './geoModel.ts';
 import { effectNotes, framePictures, glowMasks, light, litTextures, mainTexture, maskNotes, overlay, shiningQuads } from './glow.ts';
@@ -173,7 +178,9 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 		bundle.differences.push(...compareBones(snapshot, read.bones));
 		bundle.checked.push(`${read.bones.size} bones`);
 		if (snapshot.animations.length) {
-			const write = (clips: Clip[]) => toJson(writeGeoAnimations(clips.map((clip) => ({ ...clip, effects: compiled.effects?.[clip.animation.name] }))));
+			// GeckoLib takes a key at 0 only as the first one, so behind another key it sits a ten-thousandth of a second earlier.
+			const shape = (keys: GameKey[], clip: Animation, channel: Channel) => (to.minecraft === '1.20.1' ? asLines(keys, clip, channel) : overSeam(keys, clip, -0.002));
+			const write = (clips: Clip[]) => toJson(writeGeoAnimations(shaped(clips, shape).map((clip) => ({ ...clip, effects: compiled.effects?.[clip.animation.name] }))));
 			const text = animate(bundle, snapshot, { write, play: (text) => playGeoAnimations(JSON.parse(text) as GeoAnimationJson, to.minecraft), expressions: true });
 			bundle.files.push({ path: at.animations, data: text, what: 'GeckoLib animations' });
 		}
@@ -199,6 +206,7 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 			: 'Half transparent pixels, in the GeoModel: @Override public RenderType getRenderType(T animatable, ResourceLocation texture) { return RenderType.entityTranslucent(texture); }');
 		if (glow) bundle.usage.push('Glow: addRenderLayer(new AutoGlowingGeoLayer<>(this)); in the constructor of the renderer.');
 		if (snapshot.animations.length) bundle.usage.push(`Animation names: ${snapshot.animations.map((a) => a.name).join(', ')}`);
+		if (target === 'geckolib4.entity') bundle.usage.push(...controllerCode(snapshot, to.minecraft, blendTicks(new Rig(snapshot))));
 		return bundle;
 	}
 
@@ -211,9 +219,11 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 	bundle.checked.push(`${read.bones.size} parts`);
 	if (snapshot.animations.length) {
 		const names = animationConstants(snapshot.animations, to.name);
-		const text = animate(bundle, snapshot, { write: (clips) => writeJavaAnimations(clips, to), play: (text) => playJavaAnimations(text, names), expressions: false });
+		const text = animate(bundle, snapshot, { write: (clips) => writeJavaAnimations(shaped(clips, (keys, clip) => overSeam(keys, clip)), to), play: (text) => playJavaAnimations(text, names), expressions: false });
 		bundle.files.push({ path: at.javaAnimations, data: text, what: 'animation class' });
 		bundle.usage.push(`In the model's ${to.mappings === 'yarn' ? 'setAngles: this.updateAnimation(entity.idleState' : 'setupAnim: this.animate(entity.idleState'}, ${classes.animations}.${[...names.values()][0]}, ageInTicks). Constants: ${[...names.values()].join(', ')}`);
+		const walk = snapshot.animations.find(({ name, loop }) => loop === 'loop' && clipKind(name) === 'walk');
+		if (walk) bundle.usage.push(`The walk fades in and out by itself with ${to.mappings === 'yarn' ? `this.animateMovement(${classes.animations}.${names.get(walk.name)}, limbAngle, limbDistance, 2.0F, 2.5F)` : `this.animateWalk(${classes.animations}.${names.get(walk.name)}, limbSwing, limbSwingAmount, 2.0F, 2.5F)`}, and its steps follow the speed: no AnimationState for it. All clips that play add up, so one that plays once has to begin and end at rest.`);
 		if (snapshot.animations.some((animation) => animation.loop === 'once')) bundle.notes.push('The game holds the last frame of an animation that does not loop until its AnimationState is stopped.');
 	}
 	bundle.usage.unshift(`Register ${classes.model}.LAYER with ${classes.model}::${to.mappings === 'yarn' ? 'getTexturedModelData' : 'createBodyLayer'}, then build the model from context.${to.mappings === 'yarn' ? 'getPart' : 'bakeLayer'}(${classes.model}.LAYER) in the renderer.`);
@@ -273,6 +283,8 @@ interface Clip {
 	animation: Animation;
 	tracks: GameTrack[];
 }
+const shaped = (clips: Clip[], shape: (keys: GameKey[], animation: Animation, channel: Channel) => GameKey[]): Clip[] =>
+	clips.map(({ animation, tracks }) => ({ animation, tracks: tracks.map((track) => ({ ...track, keys: shape(track.keys, animation, track.channel) })) }));
 interface Format {
 	write(clips: Clip[]): string;
 	play(text: string): Player;

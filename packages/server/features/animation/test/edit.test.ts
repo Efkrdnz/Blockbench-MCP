@@ -99,10 +99,10 @@ describe('bb_motion', () => {
 		expect(lunge([0, 0], [4, 3], [12, -9], [24, 0])).not.toMatch(/twice/);
 	});
 	test('a bite with wind-up, blow and recovery passes; only its feet, which nobody planted, are reported', () => {
-		const said = look(bite.tracks, 18).split('\n');
-		expect(said).toHaveLength(1);
+		const said = look(bite.tracks, 18, 'once', 'attack.bite').split('\n');
+		expect(said, said.join('\n')).toHaveLength(1);
 		expect(said[0]).toMatch(/front_leg.* slides on the floor/);
-		expect(look(bite.tracks.filter((track) => track.bone !== body), 18)).toBe('');
+		expect(look(bite.tracks.filter((track) => track.bone !== body), 18, 'once', 'attack.bite')).toBe('');
 	});
 	test('a loop that jumps, a loop with a hitch', () => {
 		expect(look([{ bone: tail, channel: 'rotation', keys: [key(0, [0, 0, 0]), key(20, [0, 8, 0])] }], 20, 'loop')).toMatch(/jumps by 8°/);
@@ -212,7 +212,7 @@ describe('tools', () => {
 		expect(trackOf(keeps.sent(), head)).toEqual(trackOf(keeps.clip, head));
 		const drops = await madeBefore(byHand);
 		expect((await drops.run('bb_animate', { ...bolder, edits: 'drop' })).text).toMatch(/dropped: head/);
-		expect(trackOf(drops.sent(), head)!.keys[1].v[0]).toBeCloseTo(12, 0);
+		expect(Math.abs(curveOf(trackOf(drops.sent(), head)!.keys)(7)[0] + 40)).toBeLessThan(2.5);
 		// Writing the whole recipe again is no different.
 		const whole = await madeBefore(byHand);
 		expect((await whole.run('bb_animate', { ...nod, replace: true, poses: [{ ...nod.poses[0], t: 3 }, ...nod.poses.slice(1)] })).error?.code).toBe('CONFLICT');
