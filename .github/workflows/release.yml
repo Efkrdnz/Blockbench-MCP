@@ -71,7 +71,7 @@ jobs:
               if [ "$(gh release view "$name" --json assets --jq '.assets | length' 2>/dev/null)" = 0 ]; then tag="$name"; fi
             done
             if [ -z "$tag" ]; then echo "No release waits for files."; exit 0; fi
-            git diff --exit-code --stat "refs/tags/$tag" HEAD -- packages skills scripts package.json package-lock.json ':!packages/*/test' ':!packages/**/*.md'
+            git diff --exit-code --stat "refs/tags/$tag" HEAD -- packages skills scripts package.json package-lock.json ':(exclude,glob)packages/**/test/**' ':(exclude,glob)packages/**/*.md'
           fi
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" release-files/* --clobber
