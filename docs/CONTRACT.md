@@ -118,6 +118,8 @@ error finding stands. Everything else is advice.
 | bb_animate, bb_keys, bb_motion | 5 Animation |
 | bb_brief, bb_review, bb_waive | 6 Quality |
 | bb_target, bb_export, bb_display | 7 Minecraft output |
+| bb_draw (`flat.apply` in the plugin) | flat styles, round 2 |
+| bb_guide | craft notes, everybody |
 
 `features/context`, `features/vision` and `features/modeling` hold thin first versions for the end-to-end test. Their owners
 replace them completely, keeping the tool names.
@@ -127,6 +129,7 @@ replace them completely, keeping the tool names.
 1.1 only adds: older plugins and servers still understand each other.
 
 - `project.display`: item display values. Edits in Blockbench's display mode are reported, and `transact` takes `displaySlots`.
+- `Brief.detail`: how much form the user wants (plain, standard, detailed, showpiece). Absent means standard.
 - `Texture.frameOrder`, `Texture.frameInterpolate` and `TextureLayer.hash`: play order, blending, and paint on hidden or covered layers count as changes.
 - In formats with one texture, `faces.*.texture` is no field of a cube any more: a new texture used to mark every cube, and one locked cube blocked it.
 - `boxUvFaces(size, offset, mirror, floats)`: vanilla Java entities read fractional sizes as they are, GeckoLib rounds them down.

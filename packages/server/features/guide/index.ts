@@ -36,8 +36,9 @@ const guide = defineTool({
 	].join('\n'),
 	scope: 'global',
 	effect: 'read',
-	input: { topics: z.array(z.enum(names)).min(1).max(4) },
+	input: { topics: z.array(z.enum(names)).min(1).max(4).optional().describe('Left out: the list of topics') },
 	async run({ topics }) {
+		if (!topics) return { text: `Topics: ${Object.keys(TOPICS).join(', ')}.\nMaterials to paint: ${Object.keys(PAINT).join(', ')}.\nOutlines to draw: ${Object.keys(CUTOUTS).join(', ')}.`, next: 'Call bb_guide with up to 4 of them.' };
 		const images = topics.filter((name) => name in MATERIALS).map((name) => {
 			const image = swatches(MATERIALS[name]);
 			return { mime: 'image/png', data: encodePng(image), width: image.width, height: image.height, label: `${name}: left like this, right the usual mistake` };

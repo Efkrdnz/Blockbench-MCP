@@ -166,6 +166,8 @@ export interface Brief {
 	idea: string;
 	/** What it stands next to, e.g. "waist high on a player". */
 	scale?: string;
+	/** How much form the user wants: plain, standard, detailed, showpiece. */
+	detail?: string;
 	shapes?: string[];
 	focalPoint?: string;
 	asymmetry?: string;

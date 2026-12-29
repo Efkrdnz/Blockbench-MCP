@@ -62,12 +62,25 @@ function curves(facts: Facts): Set<Ref> {
 	return out;
 }
 
+/** The planes of one drawing (mane_1, mane_2, ...) are one thing to look at, so they count as one. */
+function countOf(facts: Facts): { count: number; drawn: string } {
+	const drawings = new Set<string>();
+	let boxes = 0;
+	for (const { cube, plane } of facts.cubes) {
+		const base = plane && /^(.+)_\d+$/.exec(cube.name)?.[1];
+		if (base) drawings.add(`${cube.parent} ${base}`);
+		else boxes++;
+	}
+	const count = boxes + drawings.size;
+	return { count, drawn: count < facts.cubes.length ? ` (${facts.cubes.length} with every plane of a drawing)` : '' };
+}
+
 /** Where a model of this kind starts to get busy, at the level of detail the user asked for. The one voice for it: tools that talk about the count ask this rule. */
 const budget: Rule = {
 	id: 'geo.budget', area: 'geometry', severity: 'tell', from: 'blockout',
 	about: 'too many cubes for the kind of model and the level of detail',
 	check(facts) {
-		const agreed = facts.limit('cubes'), count = facts.cubes.length, level = detailOf(facts.brief);
+		const agreed = facts.limit('cubes'), { count, drawn } = countOf(facts), level = detailOf(facts.brief);
 		const limit = typeof agreed === 'number' ? agreed : LEVELS[level].most[facts.kind];
 		if (count <= limit) return [];
 		const share = outlineShare(facts);
@@ -75,7 +88,7 @@ const budget: Rule = {
 		const higher = DETAIL[DETAIL.indexOf(level) + 1];
 		const usual = level !== 'standard' ? `${level} ones usually have ${LEVELS[level].usual[facts.kind].join(' to ')}` : `Vanilla ${facts.kind === 'entity' ? 'mobs use 4 to 23' : 'blocks rarely need more than 16'}, and without a wish for more detail it stays calm up to about ${limit}`;
 		// No parts, so that this stays one finding, said once, while the count changes.
-		return [find('geo.budget', 'tell', [], typeof agreed === 'number' ? `${count} cubes, more than the brief agrees on.` : `${count} cubes. ${usual[0].toUpperCase()}${usual.slice(1)}.`, {
+		return [find('geo.budget', 'tell', [], typeof agreed === 'number' ? `${count} cubes${drawn}, more than the brief agrees on.` : `${count} cubes${drawn}. ${usual[0].toUpperCase()}${usual.slice(1)}.`, {
 			measured: `${count} cubes`, limit: String(limit),
 			fix: `${least.length ? `Paint what adds nothing to the shape: ${names(least.map((c) => c.cube.name), 6)}. ` : 'Every cube shows in the outline or in relief, so cut none blindly; merge neighbours that form one shape. '}${typeof agreed !== 'number' && higher ? `If the user asked for more detail than "${level}", set detail: "${higher}" in the brief. ` : ''}If the model needs them, agree on a number there (limits.cubes).`,
 		})];
@@ -270,7 +283,7 @@ const zfight: Rule = {
 				const [{ smaller }] = group;
 				return find('geo.zfight', severity, [...new Set(group.flatMap((pair) => [pair.smaller.cube.ref, pair.other.cube.ref]))], `Faces in the same plane flicker${group.every(({ apart }) => apart) ? ' while both bones are at rest' : ''}: ${names(group.map((pair) => say(pair.smaller, pair.other)), 8)}.`, {
 					measured: `${num(group.reduce((sum, { area }) => sum + area, 0), 1)} px² shared`,
-					fix: `Put one of ${group.length > 1 ? 'each pair' : 'them'} 1 px or more in front. Where the surface should stay flat, move one by a hair across it${group.length > 1 ? ', e.g.' : ':'} bb_edit with exact: true and {"ref":"${smaller.cube.ref}","move":[${across(smaller, facts)}]}. Inflate would change the outline too.`,
+					fix: `Put one of ${group.length > 1 ? 'each pair' : 'them'} 1 px or more in front. Where the surface should stay flat, move one by a hair across it${group.length > 1 ? ', e.g.' : ':'} bb_edit with exact: true and {"ref":"${smaller.cube.ref}","move":[${across(smaller, facts)}]}. Inflate would change the outline too. Where nobody can see the place, as against a wall, switch the face off instead.`,
 				});
 			});
 		});
@@ -385,6 +398,8 @@ const thinLimb: Rule = {
 	about: 'spindly arms and legs',
 	check(facts) {
 		if (facts.kind !== 'entity') return [];
+		// Spiders and beetles stand on thin legs, and look right that way.
+		if (facts.snapshot.bones.filter((bone) => /leg/i.test(bone.name) && !bone.parent?.toLowerCase().includes('leg')).length > 4) return [];
 		const height = facts.max[1] - facts.min[1];
 		// The rim of a plate is no limb: only the largest box of a bone says how thick the arm is.
 		const main = facts.snapshot.bones.filter((bone) => LIMB.test(plainName(bone.name))).flatMap((bone) => (facts.inBone.get(bone.ref) ?? []).filter((cube) => !cube.plane).sort((a, b) => b.volume - a.volume).slice(0, 1));
@@ -465,13 +480,24 @@ const pivots: Rule = {
 			const [lo, hi] = box[longest];
 			const relative = (pivot[longest] - lo) / (hi - lo);
 			const limb = /(arm|leg|tail|wing|ear|jaw|horn|tentacle|fin|finger|tongue|neck)/i.test(bone.name);
-			if (limb && joint && hi - lo >= 5 && relative > 0.35 && relative < 0.65 && Math.abs((joint[longest] - lo) / (hi - lo) - 0.5) > 0.3) {
+			if (limb && joint && !hinged(facts, bone, own, longest, hi - lo) && hi - lo >= 5 && relative > 0.35 && relative < 0.65 && Math.abs((joint[longest] - lo) / (hi - lo) - 0.5) > 0.3) {
 				out.push(find('rig.pivot', 'tell', [bone.ref], `${bone.name} turns around its own middle (${vec(bone.pivot)}).${place}`, { fix: `Move the pivot to the end that joins ${nameOf(facts, bone.parent)}.` }));
 			}
 		}
 		return out;
 	},
 };
+/** Held along its longest side, as a wing on its shoulder edge: where the pivot lies along that hinge makes no difference. */
+function hinged(facts: Facts, bone: Bone, own: CubeFacts[], axis: number, length: number): boolean {
+	const others = (bone.parent && facts.inBone.get(bone.parent)) || [];
+	let lo = Infinity, hi = -Infinity;
+	for (const a of own) for (const b of others) {
+		if (a.min.some((v, i) => v > b.max[i] + 0.3 || b.min[i] > a.max[i] + 0.3)) continue;
+		lo = Math.min(lo, Math.max(a.min[axis], b.min[axis]));
+		hi = Math.max(hi, Math.min(a.max[axis], b.max[axis]));
+	}
+	return hi - lo > length * 0.6;
+}
 const nameOf = (facts: Facts, ref: Ref | null) => (ref && facts.bones.get(ref)?.name) || 'the body';
 function distanceTo(cube: CubeFacts, p: Vec3): number {
 	const local = apply(cube.inverse, p), { from, to, inflate } = cube.cube;

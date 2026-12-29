@@ -77,7 +77,7 @@ test('lock the selection, the AI is refused and told; unlock from the list', asy
 	expect(seen.envelope.userEdits!.changed[0].fields.locks[0]).toBeNull();
 	expect((await rig.attempt('bb_build', horn())).envelope.error!.code).toBe('LOCKED');
 	await user.clickOn(`${PANEL} .bbmcp_unlock`);
-	await wait(50);
+	await expect.poll(panel).not.toContain('Locked for the AI');
 	expect((await rig.tool('bb_build', horn())).isError).toBe(false);
 });
 

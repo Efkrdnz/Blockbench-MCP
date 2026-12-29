@@ -104,6 +104,14 @@ export class Draft {
 		if (node.kind === 'other') throw new ToolError('BAD_INPUT', `${this.ref(node)} is a ${node.type}. This tool works on bones and cubes.`);
 		return node;
 	}
+	/** One part, or all whose name fits a pattern such as mane_*. */
+	parts(ref: string): (DraftBone | DraftCube)[] {
+		if (!ref.includes('*')) return [this.part(ref)];
+		const pattern = new RegExp(`^${ref.split('*').map((piece) => piece.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i');
+		const hits = [...this.nodes.values()].filter((node): node is DraftBone | DraftCube => node.kind !== 'other' && pattern.test(node.name));
+		if (!hits.length) throw new ToolError('NOT_FOUND', `No part matches "${ref}".`, 'Call bb_context for the current handles.');
+		return hits;
+	}
 	/** Is this name still free among nodes of the kind? */
 	taken(kind: 'bone' | 'cube', name: string): DraftNode | undefined {
 		return [...this.nodes.values()].find((n) => n.kind === kind && n.name === name);

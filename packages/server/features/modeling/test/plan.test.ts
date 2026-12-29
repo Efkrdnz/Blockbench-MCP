@@ -366,6 +366,14 @@ test('bb_edit takes a bare name as long as only one part has it', () => {
 	expect(() => edit(after, { label: 'x', change: [{ ref: 'left_leg', move: [0, 1, 0] }] })).toThrow(/left_leg/);
 });
 
+test('mane_* names all pieces of a drawing', () => {
+	const m = mob({ bones: [bone(1, 'head')], cubes: [1, 2, 3].map((i) => cube(10 + i, `mane_${i}`, { parent: 'head~000001', from: [0, i, 0], to: [4, i + 4, 0] })).concat(cube(20, 'mantle', { parent: 'head~000001' })) });
+	expect(edit(m, { label: 'x', remove: ['mane_*'] }).after.cubes.map((c) => c.name)).toEqual(['mantle']);
+	expect(edit(m, { label: 'x', change: [{ ref: 'MANE_*', move: [0, 1, 0] }] }).after.cubes.filter((c) => c.name.startsWith('mane')).map((c) => c.from[1])).toEqual([2, 3, 4]);
+	expect(edit(m, { label: 'x', change: [{ ref: '*', move: [0, 1, 0] }] }).after.cubes.map((c) => c.from[1])).toEqual(m.cubes.map((c) => c.from[1] + 1));
+	expect(() => edit(m, { label: 'x', change: [{ ref: 'mane_*', name: 'x' }] })).toThrow('3 parts');
+	expect(() => edit(m, { label: 'x', remove: ['tuft_*'] })).toThrow('No part matches');
+});
 test('a hair to the side is no mistake, and stays when the size changes', () => {
 	const { after } = build(block(), { label: 'x', exact: true, cubes: [{ name: 'fang', from: [7.05, 0, 7], size: [2, 4, 2] }] });
 	expect(symmetry(after)).not.toContain('Nearly in the middle');

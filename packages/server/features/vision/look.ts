@@ -52,7 +52,7 @@ export const look = defineTool({
 		size: z.number().int().min(64).max(LARGEST).optional().describe(`Width of one view in picture pixels. Default 300 to 720, depending on how many there are. The whole sheet stays within ${LONGEST} px, one view alone within ${LARGEST}`),
 	},
 	async run(input, ctx): Promise<ToolOutput> {
-		const mode: Mode = input.show;
+		let mode: Mode = input.show;
 		const names = input.views ?? (input.yaw !== undefined || input.pitch !== undefined ? [`${num(input.yaw ?? 35)}/${num(input.pitch ?? 25)}`] : DEFAULT_VIEWS[mode]);
 		const lists = [input.highlight, input.focus, input.only].flatMap((list) => list ?? []);
 		const desk = names.includes('user') || lists.includes('selection') ? await deskOf(ctx) : undefined;
@@ -75,6 +75,11 @@ export const look = defineTool({
 		text.unshift(`Model ${measure(bounds)}, from y ${num(bounds.min[1])} to ${num(bounds.max[1])}.`);
 		if (scene.hidden.length) text.push(`Not drawn, hidden by the user: ${list(scene.hidden)}.`);
 		const bare = unpainted(scene);
+		const painted = scene.faces.filter(({ bitmap }) => bitmap && !bitmap.blank).length;
+		if ((mode === 'textured' || mode === 'unlit') && !painted && scene.faces.some(({ bitmap }) => bitmap?.blank)) {
+			mode = 'clay';
+			text.push('Nothing is painted yet, so this is clay: the shape alone.');
+		}
 		// The uv sheet lists empty faces itself.
 		if (mode !== 'clay' && mode !== 'rig' && mode !== 'uv') text.push(...bareNotes(ctx, scene, bare));
 		const partial = !!(only || input.focus || pose);

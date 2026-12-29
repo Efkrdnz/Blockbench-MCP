@@ -74,10 +74,59 @@ describe('level of detail', () => {
 		delete wart.meta.brief;
 		expect(new Set(review(wart, { stage: 'final', rules: ['geo.silhouette_useless'] }).findings.map((f) => f.severity))).toEqual(new Set(['note']));
 	});
+	test('the planes of one drawing count once', () => {
+		const spec = { ...toadSpec(), texture: 256 };
+		for (let i = 1; i <= 40; i++) spec.parts.push({ name: `mane_${i}`, bone: 'body', from: [-6 + (i % 10), 10, -4 + Math.floor(i / 10)], size: [4, 4, 0] });
+		const s = build(spec);
+		expect(review(s, { stage: 'final', rules: ['geo.budget'] }).findings).toEqual([]);
+		expect(review(s, { stage: 'final', rules: ['geo.budget'], brief: { idea: 'x', limits: { cubes: 5 } } }).findings[0].message).toMatch(/^1\d cubes \(\d\d with every plane of a drawing\)/);
+	});
 	test('a rim on a limb is no thin limb', () => {
 		const spec = toadSpec();
 		spec.parts.push({ name: 'head_mass', bone: 'head', from: [-4, 12, -10], size: [8, 10, 7] }, { name: 'left_rim', bone: 'left_front_leg', from: [-8, 0, -3], size: [1, 6, 1] });
 		expect(review(build(spec), { stage: 'final', rules: ['geo.thin_limb'] }).findings).toEqual([]);
+	});
+});
+
+describe('shapes that are meant', () => {
+	const rule = (s: Snapshot, id: string) => review(s, { stage: 'final', rules: [id] }).findings.map((f) => f.message);
+	test('six or eight thin legs belong to an insect', () => {
+		const legs = (pairs: number) => build({
+			target: 'geckolib4.entity', texture: 256, bones: [{ name: 'body', pivot: [0, 20, 0] }, ...Array.from({ length: pairs * 2 }, (_, i) => ({ name: `${i % 2 ? 'left' : 'right'}_leg_${i >> 1}`, parent: 'body', pivot: [i % 2 ? -4 : 4, 20, i] as Vec3 }))],
+			parts: [{ name: 'thorax', bone: 'body', from: [-4, 18, -4], size: [8, 8, 14] }, ...Array.from({ length: pairs * 2 }, (_, i) => ({ name: `shin_${i}`, bone: `${i % 2 ? 'left' : 'right'}_leg_${i >> 1}`, from: [i % 2 ? -5 : 4, 0, i] as Vec3, size: [1, 20, 1] as Vec3 }))],
+		});
+		expect(rule(legs(2), 'geo.thin_limb')).toHaveLength(1);
+		expect(rule(legs(3), 'geo.thin_limb')).toEqual([]);
+	});
+	test('a wing may turn anywhere along its hinge, but not in its own middle', () => {
+		const wing = (pivot: Vec3) => build({
+			target: 'geckolib4.entity', texture: 256, bones: [{ name: 'body', pivot: [0, 8, 0] }, { name: 'left_wing_1', parent: 'body', pivot: [-4, 12, 0] }, { name: 'left_wing_2', parent: 'left_wing_1', pivot }],
+			parts: [
+				{ name: 'torso', bone: 'body', from: [-4, 6, -8], size: [8, 8, 16] }, { name: 'bar_1', bone: 'left_wing_1', from: [-12, 12, -8], size: [8, 1, 1] }, { name: 'skin_1', bone: 'left_wing_1', from: [-12, 12, -7], size: [8, 0, 14] },
+				{ name: 'bar_2', bone: 'left_wing_2', from: [-20, 12, -8], size: [8, 1, 1] }, { name: 'skin_2', bone: 'left_wing_2', from: [-20, 12, -7], size: [8, 0, 14] },
+			],
+		});
+		expect(rule(wing([-12, 12, 0]), 'rig.pivot')).toEqual([]);
+	});
+	test('the open sides of clothes are no holes', () => {
+		const dressed = (inflate: number) => {
+			const spec = toadSpec();
+			spec.texture = 128;
+			const torso = spec.parts.find((p) => p.name === 'torso')!;
+			spec.parts.push({ name: 'vest', bone: torso.bone, from: [torso.from[0], torso.from[1] + 1, torso.from[2]], size: [torso.size[0], torso.size[1] - 1, torso.size[2]], inflate });
+			const paint = spec.paint!;
+			spec.paint = (at) => (at.cube === 'vest' && (at.face === 'up' || at.face === 'down') ? -1 : paint(at));
+			return rule(build(spec), 'tex.unpainted').filter((message) => message.includes('vest'));
+		};
+		expect(dressed(0.5)).toEqual([]);
+	});
+	test('one drawing on two planes of different size is no accident', () => {
+		const s = DEFECTS.find((d) => d.rule === 'uv.overlap')!.make();
+		const [a, b] = s.cubes;
+		for (const f of Object.values(b.faces)) f.uv = [...a.faces.north.uv];
+		for (const f of Object.values(a.faces)) f.uv = [...a.faces.north.uv];
+		const pair = { ...s, cubes: [a, b] };
+		expect(rule(pair, 'uv.overlap')).toEqual([]);
 	});
 });
 

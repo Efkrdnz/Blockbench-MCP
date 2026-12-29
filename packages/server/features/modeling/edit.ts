@@ -17,11 +17,18 @@ export function planEdit(snapshot: Snapshot, input: EditInput): Plan {
 	const limits = limitsOf(snapshot);
 	const snaps = new Snaps();
 	const lines: string[] = [];
-	const { change, remove, copy, mirror, exact } = input;
-	if (!change.length && !remove.length && !copy.length && !mirror.length) throw new ToolError('BAD_INPUT', 'Nothing to do: change, remove, copy and mirror are empty.');
+	const { remove, copy, mirror, exact } = input;
+	if (!input.change.length && !remove.length && !copy.length && !mirror.length) throw new ToolError('BAD_INPUT', 'Nothing to do: change, remove, copy and mirror are empty.');
 	// Handles are looked up before anything is renamed or removed.
-	const targets = change.map((item) => draft.part(item.ref));
-	const doomed = remove.map((ref) => draft.part(ref));
+	const wanted = input.change.flatMap((item) => {
+		const nodes = draft.parts(item.ref);
+		if (nodes.length > 1 && item.name !== undefined) throw new ToolError('BAD_INPUT', `${item.ref} are ${nodes.length} parts, they cannot all be called ${item.name}.`);
+		// What moves with its bone is not moved a second time.
+		const inside = (node: DraftNode) => nodes.some((other) => other !== node && draft.inside(node, other.uuid));
+		return nodes.filter((node) => !item.move || !inside(node)).map((node) => ({ item, node }));
+	});
+	const change = wanted.map(({ item }) => item), targets = wanted.map(({ node }) => node);
+	const doomed = remove.flatMap((ref) => draft.parts(ref));
 	const originals = copy.map((item) => draft.part(item.ref));
 	const sources = mirror.map((item) => ({ node: draft.part(item.ref), keep: new Set((item.keep ?? []).map((ref) => draft.part(ref).uuid)) }));
 

@@ -46,6 +46,5 @@ export const LEVELS: Record<Detail, Level> = {
 
 /** Nothing said means standard. */
 export function detailOf(brief: Brief | undefined): Detail {
-	const said = (brief as { detail?: unknown } | undefined)?.detail;
-	return DETAIL.find((level) => level === said) ?? 'standard';
+	return DETAIL.find((level) => level === brief?.detail) ?? 'standard';
 }

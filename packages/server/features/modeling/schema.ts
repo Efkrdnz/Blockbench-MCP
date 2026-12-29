@@ -35,7 +35,7 @@ const repeat = z.strictObject({
 export const cubeInput = z.strictObject({
 	name: z.string().min(1).describe('What it is: snout, left_ear, lid'),
 	bone: z.string().nullable().optional().describe('Bone it belongs to: handle, or name from this call'),
-	size: vec3.describe('Whole pixels. One side 0 makes a plane'),
+	size: vec3.describe('Whole pixels. One side 0 makes a plane; for a drawn shape use bb_draw'),
 	from: vec3.optional().describe('Lowest corner, absolute. Or use `on`'),
 	on: z
 		.strictObject({ cube: z.string(), side: z.enum(SIDES), shift: vec3.optional() })
@@ -108,7 +108,7 @@ export const buildInput = {
 export type BuildInput = z.infer<z.ZodObject<typeof buildInput>>;
 
 export const changeInput = z.strictObject({
-	ref: z.string().describe('Handle or unique name of a bone or cube'),
+	ref: z.string().describe('Handle or unique name of a bone or cube. mane_* takes all of that name'),
 	name: z.string().optional(),
 	move: vec3.optional().describe('Moves it, a bone with everything inside'),
 	size: vec3.optional().describe('Cube: new size'),
@@ -124,7 +124,7 @@ export const changeInput = z.strictObject({
 export const editInput = {
 	label,
 	change: z.array(changeInput).default([]).describe('Done first'),
-	remove: z.array(z.string()).default([]).describe('Then these go, bones with everything inside'),
+	remove: z.array(z.string()).default([]).describe('Then these go, bones with everything inside. mane_* takes all of that name'),
 	copy: z
 		.array(z.strictObject({ ref: z.string(), name: z.string(), parent: z.string().nullable().optional(), move: vec3.optional() }))
 		.default([])

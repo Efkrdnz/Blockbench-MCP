@@ -9,7 +9,7 @@
 //   npm run bb -- shot                  picture of the whole window
 //   npm run bb -- reload                rebuild and reload the plugin
 import { createServer } from 'node:http';
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
@@ -80,7 +80,8 @@ switch (command) {
 		await new Promise((done) => shell.listen(0, '127.0.0.1', done));
 		writeFileSync(stateFile, JSON.stringify({ shell: shell.address().port, debugPort: running.debugPort, hubPort: running.hubPort, token: running.token, home: running.home, server: paths.server }));
 		const stop = async () => {
-			rmSync(stateFile, { force: true });
+			// A Blockbench started later may have taken over the file.
+			if (existsSync(stateFile) && state().shell === shell.address().port) rmSync(stateFile);
 			await running.stop();
 			process.exit(0);
 		};

@@ -22,7 +22,7 @@ export const TOPICS: Record<string, string> = {
 		'It stands in a grid beside vanilla blocks: whole outer sizes (a footprint of 14 or 16), few and thick parts, 2 px at least for posts, rails and lids.',
 		'Read the front at 16 blocks: two or three large areas of clearly different lightness, such as dark frame, light panel, dark opening.',
 		'Give openings real depth of 1 to 3 px and keep their inside dark. Rails and lids stand 1 px proud, so that they throw an edge.',
-		'Do not hang thin things on the front to make it interesting. One emblem, one opening or one tool is enough.',
+		'Do not hang thin things on the front to make it interesting. One emblem, one opening or one tool is enough. A block that hangs on a wall has the wall at its south side (z 16): switch the faces against it off.',
 		'More detail on a block goes into depth: a frame around the panel, a second step in the base, hinges and handle with thickness, things seen inside the opening. The outer box stays as it is.',
 		'Switch covered faces off with bb_uv trim before you pack. bb_export adds cullface, and takes a particle texture and facing for a block with a front.',
 	].join('\n'),
@@ -39,7 +39,7 @@ export const TOPICS: Record<string, string> = {
 		'A head is 8 px or larger and leads the silhouette. Legs are 3 to 5 px thick; an animal of cow size has legs about as long as its body is high, or shorter if it is heavy.',
 		'A leg starts under the body, or its thigh is a form of its own: 2 to 3 px proud, leaning 10 to 20 degrees, narrower at the knee, clear of the belly below. A large upright box that lies flat on the side of the body reads as a slab. A chain straight down does it: {"direction":"bottom","toward":"back","edge":"center","segments":[{"length":8,"width":5,"depth":7,"bend":-15},{"length":6,"width":4,"depth":4,"bend":30},{"length":3,"width":4,"depth":5,"bend":-15}]}. With bones: true every part of it can move.',
 		'Break the box where the body bends: shoulder hump, hip, neck. One or two cubes turned by 5 to 25 degrees do more than ten small ones.',
-		'Fur tufts, ears, fins, leaves: one flat plane with a cut-out outline, two at most crossed. Not a row of little cubes.',
+		'Fur tufts, ears, fins, leaves: one flat plane with a cut-out outline, two at most crossed. Not a row of little cubes. Draw it with bb_draw, see topic flat.',
 		'Eyes: 1 to 2 px wide, dark, with one light pixel at most, placed low and far apart for prey, close and forward for hunters. The face needs one clear area of contrast and calm around it.',
 	].join('\n'),
 	motion: [
@@ -48,6 +48,7 @@ export const TOPICS: Record<string, string> = {
 		'The hip or chest starts, limbs follow 1 to 2 ticks later, tail and ears 2 to 4. Nothing moves alone, nothing moves at the same moment.',
 		'Idle: breath at chest and shoulders (about 1 to 2 degrees or 0.5 px, 40 to 80 ticks), head nearly still, and one rare act that belongs to this creature.',
 		'Walk: body lowest just after a foot lands, highest as the legs pass. Four-legged heavy animals: hind left, front left, hind right, front right.',
+		'Wings: a loop between up and down. The down stroke takes a third less time than the up stroke, the outer piece arrives 1 to 2 ticks after the inner one, and the body rises half a pixel to a pixel while the wings go down. Leave the role strike out: it stops dead, a wing never does. A glide is one long hold with a slow roll of 2 to 4 degrees.',
 		'Watch the GIF of bb_filmstrip in mind frame by frame: if a pose could be left out and nobody would notice, leave it out.',
 	].join('\n'),
 };

@@ -1,5 +1,8 @@
+import { fixture } from '@bbmcp/contract/fixtures';
 import { expect, test } from 'vitest';
+import { fakeRunner } from '../../core/testing.ts';
 import { CUTOUTS } from './cutouts.ts';
+import guide from './index.ts';
 import { MATERIALS } from './materials.ts';
 
 test.each(Object.entries({ ...MATERIALS, ...CUTOUTS }))('%s: both swatches are clean grids of its own shades', (_name, { ramp, good, bad }) => {
@@ -9,4 +12,11 @@ test.each(Object.entries({ ...MATERIALS, ...CUTOUTS }))('%s: both swatches are c
 		for (const char of rows.join('')) expect(char === '.' || ramp[char.charCodeAt(0) - 97], char).toBeTruthy();
 	}
 	expect(good[0].length).toBe(bad[0].length);
+});
+
+test('without topics it lists them, and a project handle does no harm', async () => {
+	const { run } = fakeRunner(guide, fixture('creature'));
+	expect((await run('bb_guide', {})).text).toMatch(/Topics: design.*flat\.\nMaterials to paint: .*\nOutlines to draw: /);
+	expect(await run('bb_guide', { topics: ['flat'], project: 'creature~123456' })).toMatchObject({ ok: true, text: expect.stringContaining('FLAT') });
+	expect((await run('bb_guide', { topics: ['flat'], colour: 'red' })).error!.code).toBe('BAD_INPUT');
 });

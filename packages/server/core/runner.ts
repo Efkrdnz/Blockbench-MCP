@@ -59,7 +59,9 @@ export class Runner {
 		try {
 			const tool = this.registry.tools.get(name);
 			if (!tool) throw new ToolError('NOT_FOUND', `There is no tool called ${name}.`);
-			const parsed = inputSchema(tool).safeParse(args);
+			// AIs pass `project` everywhere once they had to pass it somewhere.
+			const { project: _unused, ...others } = args;
+			const parsed = inputSchema(tool).safeParse(tool.scope === 'global' && !('project' in tool.input) ? others : args);
 			if (!parsed.success) {
 				const problems = parsed.error.issues.slice(0, 6).map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`);
 				throw new ToolError('BAD_INPUT', problems.join('; '), 'Nothing was changed. Fix the arguments and call again.');
