@@ -8,7 +8,7 @@ description: Build, texture and animate Minecraft models in the running Blockben
 The tools explain themselves. This is the order that worked in trials, and where they went wrong.
 
 1. `bb_status`, then `bb_target` in the mod's folder, `bb_project` with that target. A model that exists: `bb_context` first.
-2. `bb_guide` with `design` and the kind of thing. Write `bb_brief`: one idea, two or three areas of different lightness, and `detail` from what the user asked for.
+2. `bb_guide` with `design` and the kind of thing. Write `bb_brief`: one idea, two or three areas of different lightness, and `detail` from what the user asked for. For a weapon, a tool or anything from a picture also `forms`: which parts are flat (blade, axe head) and which are bodies, round or square (club, hammer head, shaft), with thorns around them. The picture does not show it.
 3. Blockout with few cubes in one `bb_build`, at every level of detail. Curves with `chain`, swords with its `sword` form, fangs with `blade`. Look at the silhouette. If it is mediocre, build another one: `replace` is cheap, polishing a weak design is not. Then form: as much as the level asks for, one region per call on a showpiece.
    What is thin, ragged or finer than 2 px (leaves, hair, feathers, cloth, flames) is drawn on planes with `bb_draw`; `bb_guide` flat says how.
 4. `bb_uv` trim (blocks and items), then pack. `bb_palette`, then `bb_guide` for each material, then `bb_paint` with `light: "hard"` or `"soft"` on the call: material first, then the hand pass, light on in both.

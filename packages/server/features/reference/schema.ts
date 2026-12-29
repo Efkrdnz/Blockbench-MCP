@@ -19,6 +19,7 @@ export const referenceInput = {
 export const ROLES = {
 	blade: 'thin at its sharp sides, thicker behind them',
 	mass: 'guard, head of a tool, body: rounded, the thickest part. On a weapon with a blade only a little more than the blade',
+	body: 'club, mace, hammer head, staff, orb, log: as deep as it is wide, whatever else is thin on the weapon',
 	grip: 'a stick: about as deep as it is wide, slim enough for a hand',
 	spike: 'claw, horn, fang, branch: gets thinner to its tip, flat on a weapon',
 	gem: 'round and deeper than what is around it',
@@ -33,6 +34,7 @@ export const partInput = z.strictObject({
 	only: z.array(z.string()).min(1).optional().describe('Within the area only pixels of these materials, as bb_reference names them. Picks bone tips out of dark claws'),
 	role: z.enum(Object.keys(ROLES) as [Role, ...Role[]]).optional().describe(Object.entries(ROLES).map(([name, what]) => `${name}: ${what}`).join('. ')),
 	depth: z.number().multipleOf(0.5).min(0).max(24).optional().describe('Thickness in the middle, model pixels or halves. Leave it out: it follows from the role and the length of the thing, as on hand-made models. A blade 48 px long is 2 thick, its guard 3, a claw 1.5. Broad in the picture does not mean deep'),
+	cross: z.enum(['round', 'square']).optional().describe('body: seen along its length. Default round'),
 	sharp: sides.optional().describe('blade: sides with a cutting edge, seen in the grid. Default both long sides. A sword with one edge has a thick back'),
 	bevel: z.number().int().min(1).max(12).optional().describe('blade: pixels from the cutting edge to the full depth, for a real wedge: depth 4, bevel 4 gives 1/2/3/4'),
 	turn: z.union([z.enum(['none', 'auto', 'follow']), z.number().min(-180).max(180)]).optional().describe('How slanted parts avoid stairs, for pictures only. follow: 2 to 4 boxes along the curve of a claw, horn, tail or arm, each thinner than the one before (default for spikes from detail "detailed" on, when they are long enough; if it looks like broken bars, take none). A number or auto: the whole part on its own pixel grid, clockwise in steps of 22.5 degrees, auto along its long side; for slanted things at least 4 px wide. none: pixels of the main grid'),

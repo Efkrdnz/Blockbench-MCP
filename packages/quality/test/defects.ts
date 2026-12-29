@@ -52,6 +52,19 @@ const sword = (blade: number, guard: number, claw: number): ModelSpec => {
 	const part = (name: string, x: number, y: number, w: number, h: number, d: number) => ({ name, bone: 'sword', from: [x, y, -d / 2] as [number, number, number], size: [w, h, d] as [number, number, number] });
 	return { target: 'geckolib4.item', bones: [{ name: 'sword', pivot: [0, 0, 0] }], parts: [part('grip', -1, 0, 2, 10, 2), part('guard', -6, 10, 12, 5, guard), part('left_claw', -9, 8, 3, 6, claw), part('blade', -3, 15, 6, 29, blade)] };
 };
+/** 44 px long. Thorns by the side they stand on: x, z. */
+const club = (width: number, depth: number, thorns: [number, number][] = [], fire = false): ModelSpec => ({
+	target: 'geckolib4.item', texture: 256, bones: [{ name: 'club', pivot: [0, 0, 0] }],
+	parts: [
+		{ name: 'grip', bone: 'club', from: [-1, 0, -1], size: [2, 14, 2] }, { name: 'body', bone: 'club', from: [-width / 2, 14, -depth / 2], size: [width, 30, depth] }, { name: 'collar', bone: 'club', from: [-2, 12, -2], size: [4, 2, 4] },
+		...thorns.map(([x, z], i) => ({ name: `thorn_${i + 1}`, bone: 'club', from: [x * (width / 2 + 2) - (x ? 2 : 1), 18 + i * 6, z * (depth / 2 + 2) - (z ? 2 : 1)] as [number, number, number], size: [x ? 4 : 2, 2, z ? 4 : 2] as [number, number, number] })),
+		...(fire ? [{ name: 'flame', bone: 'club', from: [-5, 44, 0] as [number, number, number], size: [10, 9, 0] as [number, number, number] }] : []),
+	],
+});
+const forms = (list: [string, 'flat' | 'square' | 'round' | 'around'][], make: () => Snapshot) => after(make, (s) => void (s.meta.brief = { idea: 'x', forms: list.map(([part, section]) => ({ part, section })) }));
+export const goodClub = forms([['body', 'round'], ['thorn', 'around'], ['grip', 'round']], () => build(club(10, 10, [[-1, 0], [0, 1], [1, 0], [0, -1]])));
+/** A flat blade on a round shaft with a round head behind it. */
+export const mixedWeapon = (blade: number) => forms([['body', 'round'], ['blade', 'flat']], () => { const spec = club(10, 10); spec.parts.push({ name: 'blade', bone: 'club', from: [5, 18, -blade / 2], size: [14, 20, blade] }); return build(spec); });
 export const goodSword = () => build(sword(2, 3, 2));
 export const goodFigure = () => build(figure([8, 8, 8], 12));
 
@@ -111,6 +124,10 @@ export const DEFECTS: Defect[] = [
 	{ rule: 'geo.silhouette_useless', what: 'warts instead of detail', on: ['wart_0', 'wart_9'], severity: 'tell', make: atLevel('showpiece', toadWith((s) => { for (let i = 0; i < 10; i++) s.parts.push({ name: `wart_${i}`, bone: 'body', from: [4.3, 7 + (i % 2) * 2, -3 + Math.floor(i / 2) * 2], size: [1, 1, 1] }); })) },
 	{ rule: 'geo.thick', what: 'a sword like a plank', on: ['blade', 'guard', 'left_claw'], severity: 'tell', make: () => build(sword(4, 8, 4)) },
 	{ rule: 'geo.thick', what: 'ears like bricks', on: ['left_ear'], severity: 'tell', make: toadWith((s) => void s.parts.push({ name: 'left_ear', bone: 'head', from: [-6, 12, -6], size: [4, 6, 3] })) },
+	{ rule: 'geo.flat_body', what: 'a club like a board', on: ['body'], severity: 'tell', make: forms([['body', 'round']], () => build(club(12, 3))) },
+	{ rule: 'geo.flat_body', what: 'the same without a word about it', on: ['body'], severity: 'tell', make: () => build(club(12, 3)) },
+	{ rule: 'geo.flat_body', what: 'thorns left and right only', on: ['thorn_1', 'thorn_4'], severity: 'tell', make: forms([['body', 'square'], ['thorn', 'around']], () => build(club(10, 10, [[-1, 0], [1, 0], [-1, 0], [1, 0]]))) },
+	{ rule: 'flat.edge_on', what: 'a fire in one plane', on: ['flame'], severity: 'tell', make: () => build(club(10, 10, [], true)) },
 	{ rule: 'geo.small_head', what: 'a head like a real person', on: ['head'], severity: 'tell', make: () => build(figure([5, 5, 5], 18)) },
 	{ rule: 'rig.pivot', what: 'a pivot that was never set', on: ['tail'], severity: 'tell', make: toadWith((s) => void (s.bones!.find((b) => b.name === 'tail')!.pivot = [0, 0, 0])) },
 	{ rule: 'rig.pivot', what: 'a leg that turns around its middle', on: ['left_arm'], severity: 'tell', make: () => { const spec = figure([8, 8, 8], 12); spec.bones!.find((b) => b.name === 'left_arm')!.pivot = [-6, 18, 0]; part(spec, 'torso').from = [-4, 20, -2]; part(spec, 'torso').size = [8, 4, 4]; return build(spec); } },

@@ -65,7 +65,7 @@ const reference = defineTool({
 		return {
 			text: tell(reading, detail, before && changed ? before.parts.length : 0, limitsOf(snapshot).bounds ? 48 : 160).join('\n'),
 			images: [attach(pictureSheet(reading), 'the picture with its own pixels as ruler, background faded, lines of light green'), attach(gridSheet(reading), 'upright on the model grid: picture, and one colour per model pixel. Areas are given in these numbers')],
-			next: long || reading.note.kind === 'sprite' ? 'Look at the cut first. Then say what the parts are, and trace them: bb_trace. A creature or another body is built with bb_build instead, then painted with bb_skin.' : 'Look at the cut first. A flat thing (shield, wing, emblem): trace its parts with bb_trace. A body (creature, block, machine): read its sizes off the grid, build it with bb_build, then bb_skin.',
+			next: long || reading.note.kind === 'sprite' ? 'Look at the cut first. Then decide for every main part what the picture cannot show: is it flat (blade, axe head) or a body, round or square (club, mace, hammer head, shaft, torch)? Write it into forms of bb_brief before you build. Flat things are traced with bb_trace; a club or another body is better built with bb_build, its thorns around it. A creature or another body is built with bb_build instead, then painted with bb_skin.' : 'Look at the cut first. A flat thing (shield, wing, emblem): trace its parts with bb_trace. A body (creature, block, machine): read its sizes off the grid, build it with bb_build, then bb_skin.',
 		};
 	},
 });
@@ -132,6 +132,7 @@ const trace = defineTool({
 		'Turns areas of the picture read by bb_reference into parts of the model: cubes with a thickness that fits what the part is, painted from the picture in clean ramps, right on both sides, in one undo step. Seen from the front the outline is exact; what is too fine for a box is a flat drawing in its middle plane.',
 		'You say what is what, on the grid of bb_reference: an outline around each part, its role and its ramp. Blade, guard, grip, pommel, each claw, gem. One part for everything gives a cookie; 5 to 12 give a thing.',
 		'- role and the length of the thing decide the thickness, as on hand-made models: thin edge, flat blade, guard a little more, claws thin to the tip. Usually leave depth out; it comes in half pixels. sharp names the cutting side.',
+		'- A club, mace, hammer head or staff is role body: as deep as wide, round or square. The picture shows its thorns left and right only; put the others around it with bb_build, chain with repeat around.',
 		'- turn gives slanted claws, spikes and guards their own pixel grid, with straight sides instead of stairs. Not for sprites.',
 		'- over: scales, gems and rivets stand out on both sides.',
 		'- rows: repaint pixels after you have seen them. The picture is the start, not the end: close gaps, sharpen the focal point.',

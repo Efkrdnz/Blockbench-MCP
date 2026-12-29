@@ -92,4 +92,24 @@ const hover: Rule = {
 	},
 };
 
-export const flatRules: Rule[] = [behind, card, hover];
+const RISES = /(^|_)(flame|fire|smoke|wisp|mist|fog|ember|alev|ates|duman)s?(_|\d|$)/;
+const edgeOn: Rule = {
+	id: 'flat.edge_on', area: 'geometry', severity: 'tell', from: 'form',
+	about: 'fire or smoke that stands in one direction only and is a line from the edge',
+	check(facts) {
+		const planes = facts.cubes.flatMap((cube) => {
+			const face = cube.plane ? [...cube.faces].sort((a, b) => b.area - a.area)[0] : undefined, bone = cube.cube.parent ? facts.bones.get(cube.cube.parent)?.name ?? '' : '';
+			return face && RISES.test(`${bone}_${cube.cube.name}`.toLowerCase()) ? [{ cube, face }] : [];
+		});
+		const area = planes.reduce((sum, { face }) => sum + face.area, 0);
+		if (area < 24) return [];
+		// Three planes side by side are still one direction. A fifth of the drawing has to look another way.
+		const main = [...planes].sort((a, b) => b.face.area - a.face.area)[0].face.normal, other = planes.filter(({ face }) => Math.abs(face.normal.reduce((sum, v, i) => sum + v * main[i], 0)) < 0.8).reduce((sum, { face }) => sum + face.area, 0);
+		if (other >= area * 0.2) return [];
+		return [find('flat.edge_on', 'tell', planes.map(({ cube }) => cube.ref), `${names([...new Set(planes.map(({ cube }) => cube.cube.name))])}: everything looks the same way, so from the side the fire or smoke is a thin line.`, {
+			fix: 'Fire and smoke have volume. bb_draw with form cross, or three planes turned by 60 degrees around the middle; bb_effect crosses its planes by itself (kind flame, with planes: 4 four of them stand in a square, for a broad top).',
+		})];
+	},
+};
+
+export const flatRules: Rule[] = [behind, edgeOn, card, hover];

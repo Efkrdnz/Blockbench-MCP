@@ -424,6 +424,12 @@ test('a border follows its plate, angle and all', () => {
 test('a cube may stand on a part of a chain from the same call', () => {
 	const { after, text } = build(mob(), { label: 'x', cubes: [{ name: 'hip', from: [-6, 14, -3], size: [12, 6, 6] }, { name: 'left_toe', bone: 'left_foot', on: { cube: 'left_foot', side: 'front' }, size: [2, 2, 2] }], chain: [{ name: 'left_leg', at: [-3, 15, 0], direction: 'bottom', toward: 'back', bones: true, segments: [{ length: 8, width: 4 }, { length: 7, width: 4, name: 'left_foot' }] }] });
 	expect(get(after, 'cubes', 'left_toe').to[2]).toBeCloseTo(get(after, 'cubes', 'left_foot').from[2]);
+	// Thorns around a club, one after the other further up. By quarter turns also where only one axis may turn.
+	const thorn = (count: number, step?: Vec3) => ({ label: 'x', chain: [{ name: 'thorn', at: [0, 4, -5] as Vec3, direction: 'front' as const, toward: 'top' as const, segments: [{ length: 3, width: 2 }], repeat: { count, ...(step ? { step } : {}), around: { center: [0, 0, 0] as Vec3, axis: 'y' as const, degrees: 360 } } }] });
+	const ring = build(mob(), thorn(4, [0, 3, 0])).after.cubes.filter((c) => c.name.startsWith('thorn')), middles = ring.map((c) => c.from.map((v, i) => Math.round((v + c.to[i]) / 2)));
+	expect(middles.map(([, y]) => y)).toEqual([4, 7, 10, 13]);
+	expect(new Set(middles.map(([x, , z]) => `${Math.sign(x)},${Math.sign(z)}`)).size).toBe(4);
+	expect(build(mob(), thorn(5)).after.cubes.filter((c) => c.name.startsWith('thorn'))).toHaveLength(5);
 	const row = build(after, { label: 'x', chain: [{ name: 'claw', at: [-3, 2, -4], direction: 'front', toward: 'bottom', taper: 1, repeat: { count: 3, step: [2, 0, 0] }, segments: [{ length: 2, width: 2 }, { length: 2, bend: 10 }] }] });
 	expect(row.after.cubes.filter((c) => /^claw_\d_\d$/.test(c.name))).toHaveLength(6);
 	expect([text, row.text].join().match(/segments, tip/g)).toHaveLength(2);

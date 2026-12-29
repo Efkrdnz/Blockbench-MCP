@@ -492,16 +492,19 @@ class Tracer {
 		const limit = (v: number, low: number, high: number) => Math.max(low, Math.min(high, Math.round(v * 2) / 2));
 		const plate = limit(whole > 10 ? 2 : 1, 1, 2);
 		// Broad in the picture says nothing about how deep it is: a guard as wide as a hand is still a plate.
+		const body = limit(Math.min(wide * 1.6, 48), 2, 48), bodied = works.some((other) => other.item.role === 'body');
 		const usual: Record<Role, number> = this.#cuts(works) ? {
+			body,
 			blade: limit(wide * 0.35, 1, slim('blade', long).usual), mass: limit(wide * 0.6, 1.5, slim('guard', long).usual), grip: limit(wide, 1, slim('grip', long).usual),
 			spike: limit(wide * 0.7, 1, slim('claw', long).usual), gem: slim('guard', long).usual, plate: Math.min(plate, slim('blade', long).usual), drawing: 0,
 		} : {
-			blade: limit(wide * 0.22 * fine.deep, 1, 2 + big), mass: limit(wide * 0.6 * fine.deep, 2, 6 * Math.max(1, big)), grip: limit(wide, 1, 4 * Math.max(1, big)),
+			body,
+			blade: limit(wide * 0.22 * fine.deep, 1, 2 + big), mass: bodied ? limit(wide * 0.9, 2, 48) : limit(wide * 0.6 * fine.deep, 2, 6 * Math.max(1, big)), grip: limit(wide, 1, 4 * Math.max(1, big)),
 			spike: limit(wide * 0.8, 1, 4 * Math.max(1, big)), gem: limit(wide * 0.8, 2, 6), plate, drawing: 0,
 		};
-		const depth = item.depth ?? usual[role], form = role === 'drawing' || !depth ? 'flat' : role === 'blade' ? 'sharp' : role === 'plate' ? 'plate' : 'round';
+		const depth = item.depth ?? usual[role], form = role === 'drawing' || !depth ? 'flat' : role === 'blade' ? 'sharp' : role === 'plate' ? 'plate' : role === 'body' && item.cross === 'square' ? 'square' : 'round';
 		const sides: Side[] | undefined = item.sharp;
-		return { form, depth, edge: Math.min(1, depth), exact: item.depth !== undefined || this.#cuts(works), wide, bevel: item.bevel ?? Math.max(1, Math.min(3, Math.round(wide / 5))), steps: Math.max(fine.steps, depth >= 6 ? 3 : 2, item.bevel ? 5 : 0), ...(sides ? { sides } : {}) };
+		return { form, depth, edge: Math.min(1, depth), exact: item.depth !== undefined || (role !== 'body' && this.#cuts(works)), own: role === 'body', wide, bevel: item.bevel ?? Math.max(1, Math.min(3, Math.round(wide / 5))), steps: Math.max(fine.steps, role === 'body' ? 5 : depth >= 6 ? 3 : 2, item.bevel ? 5 : 0), ...(sides ? { sides } : {}) };
 	}
 	/** The boxes along a claw get thinner with it, down to one pixel at the tip. */
 	#clawDepth({ item, w, h, stretch }: Work, depth: number): number {
@@ -697,7 +700,7 @@ interface Look {
 	near: (Shade | null)[];
 	close?: (Shade | null)[];
 }
-const USUAL: Record<Role, Finish> = { blade: 'blade', mass: 'planes', grip: 'round', spike: 'horn', gem: 'planes', plate: 'planes', drawing: 'picture' };
+const USUAL: Record<Role, Finish> = { blade: 'blade', body: 'planes', mass: 'planes', grip: 'round', spike: 'horn', gem: 'planes', plate: 'planes', drawing: 'picture' };
 
 const both = ({ on, joined }: Pick<Work, 'on' | 'joined'>) => Uint8Array.from(on, (v, k) => v | joined[k]);
 const larger1 = (map: Uint8Array, w: number, by: number) => Uint8Array.from({ length: map.length * by * by }, (_, k) => map[Math.floor(k / (w * by) / by) * w + Math.floor((k % (w * by)) / by)]);

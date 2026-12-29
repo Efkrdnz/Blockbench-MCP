@@ -182,6 +182,15 @@ test('a weapon is as thin as hand-made ones, however broad the picture is, and h
 	expect(thick.plan.lines.join()).toContain('Thicker than on hand-made weapons of this length: blade 5 (usual 2, at most 2)');
 });
 
+test('a body is as deep as it is wide, round or square, also next to a blade', () => {
+	const rows = Array.from({ length: 48 }, (_, y) => (y < 28 ? '.rrrrrrrrrr' : '....bbb....')), reading = read(fromRows(rows, { r: '#c03030', b: '#3050c0' }), note, { size: 48 });
+	const parts = (cross: 'round' | 'square'): PartInput[] => [{ name: 'body', area: [[0, 0], [11, 0], [11, 28], [0, 28]], role: 'body', cross }, { name: 'grip', area: 'rest', role: 'grip' }];
+	const deep = (cross: 'round' | 'square') => trace(gecko(), reading, parts(cross), { detail: 'detailed' }).model.cubes.filter((c) => c.name.startsWith('body')).map((c) => c.to[2] - c.from[2]);
+	expect(Math.max(...deep('round'))).toBeGreaterThanOrEqual(9);
+	expect(Math.min(...deep('round'))).toBeLessThan(8);
+	expect(deep('square')).toEqual([10]);
+});
+
 test('a bent claw becomes a few straight pieces that get thinner and end at its tip', () => {
 	const w = 200, pixels: number[] = [], roots: number[] = [];
 	for (let i = 0; i < w * 200; i++) {
