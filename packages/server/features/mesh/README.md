@@ -42,12 +42,12 @@ are: the server reads the path the user gave. The plugin half only decodes pictu
 - **Movements only turn the bones** below the first. The file bends a skin over joints that the model does not have; copied positions tear stiff cubes apart.
   A bone aims at where its end lies in the file, a walk that walks away is put back on its spot and the speed is told.
 - **A blade ends in a point**: its last piece stops earlier and one or two narrower ones go on (`point` in `bent.ts`).
-- The numbers in `cast.ts` (`STEPS`), `open.ts` (`GROUPING`) and `group.ts` were set by eye on a fox, a dragon, a sabre and a street lantern.
+- The numbers in `cast.ts` (`STEPS`), `open.ts` (`GROUPING`) and `group.ts` were set by eye on an animal, a dragon, a sabre and a street lantern.
 
 ## What fresh AIs did with it
 
-Twelve runs with AIs that saw only the tools: a dragon, a lantern, and ten times the sabre or the fox, the last six on improved drafts. All ended in good models
-(sabre 31 to 58 cubes, fox 37 to 85). **Of the ten, none kept a single cube of the draft where it was**, not even of the last one, which follows the outline of the file closely.
+Twelve runs with AIs that saw only the tools: a dragon, a lantern, and ten times the sabre or an animal, the last six on improved drafts. All ended in good models
+(sabre 31 to 58 cubes, animal 37 to 85). **Of the ten, none kept a single cube of the draft where it was**, not even of the last one, which follows the outline of the file closely.
 They say why: a model that somebody can call made needs a head, fur, claws and proportions that are decided, not measured.
 
 What they did keep: the size, the division into parts with names and bones, most pivots, the materials and their places, the measurements on the rulers, and in
