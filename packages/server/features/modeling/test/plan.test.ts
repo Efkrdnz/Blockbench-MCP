@@ -5,6 +5,7 @@ import { expect, test } from 'vitest';
 import { bone, cube } from '../../../../contract/fixtures/build.ts';
 import type { FaceFields } from '../../../../plugin/features/modeling/wire.ts';
 import { fakeRunner, reply } from '../../../core/testing.ts';
+import { TOPICS } from '../../guide/topics.ts';
 import feature from '../index.ts';
 import { contact, joints, proportions, separation, symmetry } from '../measure.ts';
 import { acrossFace, mirrorFace } from '../mirror.ts';
@@ -365,9 +366,69 @@ test('bb_edit takes a bare name as long as only one part has it', () => {
 	expect(() => edit(after, { label: 'x', change: [{ ref: 'left_leg', move: [0, 1, 0] }] })).toThrow(/left_leg/);
 });
 
+test('mane_* names all pieces of a drawing', () => {
+	const m = mob({ bones: [bone(1, 'head')], cubes: [1, 2, 3].map((i) => cube(10 + i, `mane_${i}`, { parent: 'head~000001', from: [0, i, 0], to: [4, i + 4, 0] })).concat(cube(20, 'mantle', { parent: 'head~000001' })) });
+	expect(edit(m, { label: 'x', remove: ['mane_*'] }).after.cubes.map((c) => c.name)).toEqual(['mantle']);
+	expect(edit(m, { label: 'x', change: [{ ref: 'MANE_*', move: [0, 1, 0] }] }).after.cubes.filter((c) => c.name.startsWith('mane')).map((c) => c.from[1])).toEqual([2, 3, 4]);
+	expect(edit(m, { label: 'x', change: [{ ref: '*', move: [0, 1, 0] }] }).after.cubes.map((c) => c.from[1])).toEqual(m.cubes.map((c) => c.from[1] + 1));
+	expect(() => edit(m, { label: 'x', change: [{ ref: 'mane_*', name: 'x' }] })).toThrow('3 parts');
+	expect(() => edit(m, { label: 'x', remove: ['tuft_*'] })).toThrow('No part matches');
+});
 test('a hair to the side is no mistake, and stays when the size changes', () => {
 	const { after } = build(block(), { label: 'x', exact: true, cubes: [{ name: 'fang', from: [7.05, 0, 7], size: [2, 4, 2] }] });
 	expect(symmetry(after)).not.toContain('Nearly in the middle');
 	expect(get(edit(after, { label: 'x', change: [{ ref: 'fang', size: [4, 4, 2] }] }).after, 'cubes', 'fang').from[0]).toBeCloseTo(6.05);
 	expect(get(edit(after, { label: 'x', exact: true, change: [{ ref: 'fang', size: [1.9, 4, 2], hold: 'center' }] }).after, 'cubes', 'fang').from[0]).toBeCloseTo(7.1);
+});
+
+test('a row: named, centred on what it stands on, uneven, with a gap, and made again without leftovers', () => {
+	const jaw = { label: 'x', bones: [{ name: 'jaw' }], cubes: [{ name: 'jaw', bone: 'jaw', from: [-4, 0, -8], size: [8, 2, 8] }, { name: 'tooth', bone: 'jaw', on: { cube: 'jaw', side: 'top' as const, shift: [0, 0, -3.5] as Vec3 }, size: [1, 1, 1] as Vec3, repeat: { count: 4, step: [2, 0, 0] as Vec3, longer: [1, 0], skip: [2] } }] } as Parameters<typeof build>[1];
+	const { after } = build(mob(), jaw);
+	const teeth = after.cubes.filter((c) => c.name.startsWith('tooth')).map((c) => [c.name, c.from, c.to]);
+	expect(teeth).toEqual([['tooth_1', [-3.5, 2, -8], [-2.5, 4, -7]], ['tooth_3', [0.5, 2, -8], [1.5, 4, -7]], ['tooth_4', [2.5, 2, -8], [3.5, 3, -7]]]);
+	const fewer = structuredClone(jaw) as any;
+	fewer.cubes[1].repeat = { count: 2, step: [3, 0, 0] };
+	expect(build(after, { ...fewer, bones: [], replace: true }).after.cubes.map((c) => c.name).sort()).toEqual(['jaw', 'tooth_1', 'tooth_2']);
+	expect(() => build(mob(), { label: 'x', cubes: [{ name: 'a', from: [0, 0, 0], size: [1, 1, 1], repeat: { count: 2 } }] })).toThrow(/step/);
+});
+
+test('tilted copies that overlap do not flicker', () => {
+	const { after } = build(mob(), { label: 'x', cubes: [{ name: 'back', from: [-3, 0, -8], size: [6, 4, 16] }, { name: 'spine', on: { cube: 'back', side: 'top', shift: [0, -1, 0] }, size: [2, 5, 3], rotation: [-30, 0, 0], repeat: { count: 4, step: [0, 0, 2.5] } }] });
+	expect(review(after, { stage: 'final', rules: ['geo.zfight'] }).findings).toEqual([]);
+});
+
+test('a ring and an arch turn around their centre', () => {
+	const { after } = build(mob(), { label: 'x', cubes: [{ name: 'spoke', from: [-1, 13, -1], size: [2, 3, 2], repeat: { count: 8, around: { center: [0, 8, 0], axis: 'z' } } }, { name: 'stone', from: [5, 7, 4], size: [3, 2, 2], repeat: { count: 5, around: { center: [0, 8, 5], axis: 'z', degrees: 180 } } }] });
+	const middle = (name: string) => { const c = get(after, 'cubes', name), points = cubeCorners(c, cubeTransform(after, c)); return [0, 1].map((i) => Math.round(points.reduce((sum, p) => sum + p[i], 0) / 8 * 10) / 10 + 0); };
+	expect([middle('spoke_1'), middle('spoke_3'), middle('spoke_5')]).toEqual([[0, 14.5], [-6.5, 8], [0, 1.5]]);
+	expect([middle('stone_1'), middle('stone_3'), middle('stone_5')]).toEqual([[6.5, 8], [0, 14.5], [-6.5, 8]]);
+});
+
+test('a border follows its plate, angle and all', () => {
+	const { after } = build(mob(), { label: 'x', bones: [{ name: 'left_arm' }], cubes: [{ name: 'left_plate', bone: 'left_arm', from: [-8, 4, -3], size: [2, 6, 6], rotation: [0, 0, 15] }], trim: [{ name: 'left_rim', cube: 'left_plate', side: 'left' }] });
+	const plate = get(after, 'cubes', 'left_plate'), rim = after.cubes.filter((c) => c.name.startsWith('left_rim'));
+	expect(rim).toHaveLength(4);
+	for (const piece of rim) expect([piece.rotation, piece.origin, piece.parent, piece.from[0], piece.to[0]]).toEqual([plate.rotation, plate.origin, plate.parent, -9, -8]);
+	// Six by six with one pixel around: twenty of them, no overlap.
+	expect(rim.reduce((sum, { from, to }) => sum + (to[1] - from[1]) * (to[2] - from[2]), 0)).toBe(20);
+	expect(review(after, { stage: 'final', rules: ['geo.zfight', 'geo.floating'] }).findings).toEqual([]);
+	expect(() => build(after, { label: 'x', trim: [{ name: 'r', cube: 'left_plate', side: 'left', edges: ['right'] }] })).toThrow(/no edge/);
+	expect(() => build(after, { label: 'x', trim: [{ name: 'r', cube: 'left_plate', side: 'left', width: 3 }] })).toThrow(/leaves nothing open/);
+});
+
+test('a cube may stand on a part of a chain from the same call', () => {
+	const { after, text } = build(mob(), { label: 'x', cubes: [{ name: 'hip', from: [-6, 14, -3], size: [12, 6, 6] }, { name: 'left_toe', bone: 'left_foot', on: { cube: 'left_foot', side: 'front' }, size: [2, 2, 2] }], chain: [{ name: 'left_leg', at: [-3, 15, 0], direction: 'bottom', toward: 'back', bones: true, segments: [{ length: 8, width: 4 }, { length: 7, width: 4, name: 'left_foot' }] }] });
+	expect(get(after, 'cubes', 'left_toe').to[2]).toBeCloseTo(get(after, 'cubes', 'left_foot').from[2]);
+	const row = build(after, { label: 'x', chain: [{ name: 'claw', at: [-3, 2, -4], direction: 'front', toward: 'bottom', taper: 1, repeat: { count: 3, step: [2, 0, 0] }, segments: [{ length: 2, width: 2 }, { length: 2, bend: 10 }] }] });
+	expect(row.after.cubes.filter((c) => /^claw_\d_\d$/.test(c.name))).toHaveLength(6);
+	expect([text, row.text].join().match(/segments, tip/g)).toHaveLength(2);
+});
+
+test('the leg the guide shows is no slab, and the chain in it builds', () => {
+	const example = /\{"direction":"bottom".*?\]\}/.exec(TOPICS.creature)![0];
+	const flank = { name: 'torso', bone: 'body', from: [-6, 8, -8] as Vec3, size: [12, 12, 18] as Vec3 };
+	const { after } = build(mob(), { label: 'x', bones: [{ name: 'body' }], cubes: [flank], chain: [{ name: 'left_leg', bone: 'body', at: [-6, 16, -3], bones: true, mirror: true, ...JSON.parse(example) }] });
+	expect(review(after, { stage: 'form', rules: ['geo.slab_limb', 'geo.floating', 'geo.zfight'] }).findings.filter((f) => f.severity !== 'note')).toEqual([]);
+	const slab = build(mob(), { label: 'x', bones: [{ name: 'body' }, { name: 'left_leg', parent: 'body', mirror: true }], cubes: [flank, { name: 'left_leg', bone: 'left_leg', from: [-7, 5, -7], size: [5, 12, 8] }] }).after;
+	expect(review(slab, { stage: 'form', rules: ['geo.slab_limb'] }).findings).toHaveLength(2);
 });

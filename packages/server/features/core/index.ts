@@ -89,8 +89,10 @@ const project = defineTool({
 				const path = await ctx.files.resolve(wanted);
 				const { value } = await ctx.call<{ content: string }>('core.compile', {}, { project: chosen.uuid, timeout: 60_000 });
 				await ctx.files.write(path, value.content, { overwrite: input.overwrite || path === chosen.savePath });
-				await ctx.call('core.saved', { path, name: basename(path).replace(/\.bbmodel$/i, '') }, { project: chosen.uuid });
-				return { text: `Saved ${path}` };
+				const name = basename(path).replace(/\.bbmodel$/i, '');
+				await ctx.call('core.saved', { path, name }, { project: chosen.uuid });
+				// Blockbench names a project after its file, and exports are named after the project.
+				return { text: `Saved ${path}${name === chosen.name ? '' : `\nThe project was "${chosen.name}" and is now called "${name}", like the file. bb_export names its files after it too.`}` };
 			}
 		}
 	},

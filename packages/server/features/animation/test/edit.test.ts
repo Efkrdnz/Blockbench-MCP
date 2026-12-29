@@ -121,6 +121,7 @@ describe('bb_motion', () => {
 		expect(look([{ ...slide[0], keys: [key(0, [0, 0, 0]), key(4, [0, 0, -8]), key(14, [0, 0, 0])] }], 14)).not.toMatch(/slides/);
 		expect(look(slide, 20, 'once', 'clip', { feet: model.bones.filter((b) => b.name.endsWith('leg')).map((b) => b.ref) })).not.toMatch(/slides/);
 		expect(look([{ bone: refOf(model, 'root'), channel: 'position', keys: [key(0, [0, 0, 0]), key(10, [0, -2, 0]), key(20, [0, 0, 0])] }], 20)).toMatch(/Sinks into the floor: .* by 2 px/);
+		expect(look([{ bone: refOf(model, 'root'), channel: 'position', keys: [key(0, [0, 9, 0]), key(10, [0, -2, 0]), key(20, [0, 9, 0])] }], 20, 'loop', 'animation.wyvern.fly')).not.toMatch(/Sinks|Floats/);
 		expect(look([{ bone: tail, channel: 'rotation', keys: [{ ...key(0, [0, 5, 0]), interp: 'step' }, key(10, [0, 0, 0])] }], 20)).toMatch(/loses on export/);
 	});
 });

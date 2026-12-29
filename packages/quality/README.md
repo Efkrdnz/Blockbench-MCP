@@ -7,14 +7,15 @@ The judge. Pure rules over a snapshot: same model, same answer, no Blockbench im
 - **tell**: looks generated. Fix it, or waive it with a reason that the user can read.
 - **note**: worth knowing, never pushed at the AI after a change, listed by `bb_review`.
 
-`RULES` in `src/index.ts` holds all 44 with an `about` line each. A rule never rewards quantity: no minimum of cubes, colours or keys.
+`RULES` in `src/index.ts` holds all 49 with an `about` line each. A rule never rewards quantity: no minimum of cubes, colours or keys.
 
 | File | Holds |
 |---|---|
 | `src/facts.ts` | What all rules share: cubes in world space, faces with their pixels as seen from outside, what is visible, colours in use |
 | `src/space.ts`, `pixels.ts`, `motion.ts` | Overlap and outlines, order and light in pixels, timing of clips |
 | `src/geometry.ts`, `texture.ts`, `animation.ts` | The rules |
-| `test/defects.ts` | 63 planted defects. Each must be found, on the right parts, and its clean pair must stay silent |
+| `src/detail.ts` | The four levels of detail: usual and most cubes per kind, what the form is for, texture advice |
+| `test/defects.ts` | 66 planted defects. Each must be found, on the right parts, and its clean pair must stay silent |
 | `test/slop.ts` | Models built with the habits of generated work: dice noise, airbrush, stick limbs, everything keyed at once |
 | `test/calibration/` | How often each rule complains about models that people made |
 
@@ -50,6 +51,30 @@ Later changes to the shape rules, measured again on 67 vanilla mobs and the same
 - Cubes that continue each other in a curve (turned, touching, one axis in common) may have crooked and many angles.
 - `geo.zfight` counts no face that lies inside another cube, even if that cube has its hidden side switched off.
 
+## Detail levels
+
+The brief says how much form the user wants: `plain`, `standard` (nothing said), `detailed`, `showpiece`. `src/detail.ts` is the one place with the numbers.
+Measured in December 2026 on shapes only: 100 vanilla models, 137 creatures and 46 weapons of mods made by hand (MCDoom, HWG, Gigeresque, Bosses of Mass
+Destruction, Enderman Overhaul, Aquamirae), and the block models of Farmer's Delight and Quark.
+
+| Cubes | 25% | half | 75% | 90% | 97% |
+|---|---|---|---|---|---|
+| Vanilla | 8 | 10 | 11 | 15 | 23 |
+| Mod creatures, all | 16 | 34 | 63 | 85 | 106 |
+| Mod creatures with 40 or more | 53 | 65 | 85 | 103 | 220 |
+| Mod weapons | 14 | 19 | 38 | 97 | 156 |
+
+- `geo.budget` follows the level. `limits.cubes` in the brief still wins.
+- `geo.bare_sides` (detailed and showpiece only): share of the visible surface in the four largest sides that nothing covers or stands on. Vanilla has 26% in the
+  middle, mod creatures of 60 to 99 cubes 7%, nine in ten of them below 14%. It asks for form, never for a number of cubes. Blocks are left out, their large sides are the style.
+- `geo.silhouette_useless` gets louder with the level: above 30% of cubes that add nothing it is one tell. On good detailed models the middle is 8%.
+- `geo.slab_limb` at every level: a large plain thigh or shoulder less than 2 px in front of the body. 0 of 92 vanilla models, 1 of 57 detailed ones.
+- `geo.thin_limb` looks at the largest box of a bone, so the rim of a plate is no thin arm.
+- Complaints at the matching level: `geo.bare_sides` 4 of 57 creatures, clutter 3 of 57. Above the budget are 7 of 57, all of them larger than what the level is for.
+
+Limits for blocks above `standard` are a judgement: the block mods measured have no model between 17 and 56 cubes. Armour sets were left out,
+those measured are half crumbs. The weapon numbers come from guns more than from blades.
+
 **What these numbers do not show**
 
 - The thresholds were tuned on the same samples. There is no held-out set, so expect more false alarms on other styles.
@@ -65,6 +90,7 @@ Clones of public repositories, read locally. Results go to `.cache/calibration`,
 BBMCP_BEDROCK_PACK=<Mojang/bedrock-samples>/resource_pack npm run live -- collect
 BBMCP_GECKO_MODS=<a mod>/src/main/resources/assets/<id> npm run live -- collect
 BBMCP_BLOCK_MODS=farmersdelight=<clone>,quark=<clone> node packages/quality/test/calibration/measure.ts [rule ...]
+node packages/quality/test/calibration/detail.ts detailed <folder with .geo.json files> ...
 ```
 
 With rule names it also lists who was hit. Do this after changing a threshold.

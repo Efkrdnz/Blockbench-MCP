@@ -47,11 +47,12 @@ const build = defineTool({
 	title: 'Build bones and cubes',
 	description: [
 		'Builds a part or a whole model in one undo step: bones, cubes, chains, joints and the other side.',
-		'- Think in big, medium and small shapes and use as few cubes as the silhouette needs. Details belong in the texture.',
+		'- Think in big, medium and small shapes. How much form to build is the level of detail in the brief (bb_brief): standard takes as few cubes as the silhouette needs, higher levels add real form. What stands out by less than 1 px is paint at every level.',
 		'- Coordinates are absolute pixels, y up, front is -z, the creature\'s own left is -x. Block models live in 0..16.',
 		'- Leave `pivot` out. The joint is found where a part meets its parent. For a jaw, lid or wing name the hinge edge with `joint`.',
 		'- `on` puts a cube flush on another one, without gaps or arithmetic.',
 		'- `chain` makes anything that bends and tapers, never place rotated cubes yourself. `segments` is one row of cubes: tail, horn, branch. `blade` is for fang, claw, sickle, tusk: both outlines run on without steps, in 6 to 10 cubes.',
+		'- `repeat` on a cube or chain makes a row in one line: teeth, ribs, fingers, spines. `trim` gives a plate, door or lid a raised border.',
 		'- Build left_ parts and set mirror: true for the right ones.',
 		'- Sizes snap to whole pixels, positions to half pixels, angles to what the target can show. Every adjustment is reported.',
 		'- replace: true reshapes parts that already exist and keeps their animations and textures.',

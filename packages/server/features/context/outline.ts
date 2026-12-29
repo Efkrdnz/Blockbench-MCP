@@ -1,4 +1,5 @@
 import { modelBounds, type Bone, type Cube, type OtherNode, type Snapshot } from '@bbmcp/contract';
+import { detailOf } from '@bbmcp/quality';
 import { clip, count, num, some, turned, vec } from './text.ts';
 import type { View } from './view.ts';
 
@@ -62,7 +63,7 @@ export function headLines(snapshot: Snapshot, view: View, active: boolean): stri
 	const { project, meta, bones, cubes, others, textures, animations } = snapshot;
 	const parts = [count(bones.length, 'bone'), count(cubes.length, 'cube')];
 	if (others.length) parts.push(count(others.length, 'other part'));
-	const lines = [`${meta.target ?? project.format} · ${project.boxUv ? 'box UV' : 'per-face UV'} · UV space ${project.uvWidth}x${project.uvHeight} · ${parts.join(', ')}${meta.stage ? ` · stage ${meta.stage}` : ''}`];
+	const lines = [`${meta.target ?? project.format} · ${project.boxUv ? 'box UV' : 'per-face UV'} · UV space ${project.uvWidth}x${project.uvHeight} · ${parts.join(', ')}${meta.stage ? ` · stage ${meta.stage}` : ''}${meta.brief?.detail ? ` · detail ${detailOf(meta.brief)}` : ''}`];
 	const box = modelBounds(snapshot);
 	if (box) {
 		const size = box.max.map((v, i) => num(v - box.min[i]));

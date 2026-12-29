@@ -330,7 +330,7 @@ const manage = defineTool({
 			case 'glow': {
 				const done = await edit({ glow: { colors: need(input.colors, 'colors'), name } });
 				const share = Math.round(done.share! * 1000) / 10;
-				return { text: `${done.ref} holds ${done.count} glowing px, ${share}% of what is painted.${share > 10 ? ' That is a lot: glow loses its effect when much of the surface shines.' : ''}` };
+				return { text: `${done.ref} holds ${done.count} glowing px, ${share}% of what is painted.${share > 30 ? ' That is a lot: glow loses its effect when much of the surface shines.' : ''}` };
 			}
 			case 'import': {
 				const path = need(input.path, 'path');

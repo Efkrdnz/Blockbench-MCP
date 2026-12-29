@@ -8,9 +8,10 @@ description: Build, texture and animate Minecraft models in the running Blockben
 The tools explain themselves. This is the order that worked in trials, and where they went wrong.
 
 1. `bb_status`, then `bb_target` in the mod's folder, `bb_project` with that target. A model that exists: `bb_context` first.
-2. `bb_guide` with `design` and the kind of thing. Write `bb_brief`: one idea, two or three areas of different lightness.
-3. Blockout with few cubes in one `bb_build`. Curves with `chain`, blades and fangs with its `blade` form. Look at the silhouette. If it is mediocre, build another one: `replace` is cheap, polishing a weak design is not.
-4. `bb_uv` trim (blocks and items), then pack. `bb_palette`, then `bb_guide` for each material, then `bb_paint` in one or two big calls.
+2. `bb_guide` with `design` and the kind of thing. Write `bb_brief`: one idea, two or three areas of different lightness, and `detail` from what the user asked for.
+3. Blockout with few cubes in one `bb_build`, at every level of detail. Curves with `chain`, blades and fangs with its `blade` form. Look at the silhouette. If it is mediocre, build another one: `replace` is cheap, polishing a weak design is not. Then form: as much as the level asks for, one region per call on a showpiece.
+   What is thin, ragged or finer than 2 px (leaves, hair, feathers, cloth, flames) is drawn on planes with `bb_draw`; `bb_guide` flat says how.
+4. `bb_uv` trim (blocks and items), then pack. `bb_palette`, then `bb_guide` for each material, then `bb_paint` in one or two big calls: material, light, then the hand pass.
 5. Creatures: `bb_animate` pose by pose, `bb_filmstrip` to check, its `gif` for the user.
 6. Look at real size (`bb_look` show game, `bb_display` for items). Take away what nobody would miss. `bb_review`, `bb_export`.
 

@@ -271,7 +271,10 @@ describe('bb_look', () => {
 		expect(answer.images![0].data).toEqual((await fakeRunner(vision, plain).run('bb_look', { show: 'silhouette' })).images![0].data);
 		expect(answer.text).toMatch(/Still empty: \S+~\w+\./);
 		expect(answer.text).not.toMatch(/INVISIBLE|see-through/);
-		expect((await empty.run('bb_look', {})).text).not.toMatch(/empty|INVISIBLE/);
+		const first = await empty.run('bb_look', {});
+		expect(first.text).not.toMatch(/empty|INVISIBLE/);
+		expect(first.text).toContain('Nothing is painted yet');
+		expect(first.images![0].data).toEqual((await empty.run('bb_look', { show: 'clay' })).images![0].data);
 	});
 	test('faces without paint are named once, and again only after they had paint', async () => {
 		const snapshot = dice(), data = snapshot.pixels!['t~000009'];

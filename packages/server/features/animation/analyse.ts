@@ -185,7 +185,9 @@ export function analyse(snapshot: Snapshot, clip: Animation, motion: Motion, pla
 		const worlds = new Map(snapshot.bones.map((bone) => [bone.ref, rig.world(bone.ref, pose)]));
 		return visible.map((cube) => ({ cube, y: Math.min(...rig.corners(cube).map((p) => (cube.parent ? apply(worlds.get(cube.parent)!, p) : p)[1])) })).reduce((low, part) => (part.y < low.y ? part : low));
 	};
-	if (visible.length) {
+	// What flies is off the ground on purpose.
+	const flies = !!snapshot.meta.brief?.limits?.floating || /(^|[_.])(fly|flying|flight|flap|glide|hover|swim|float|soar|dive)/i.test(clip.name);
+	if (visible.length && !flies) {
 		const floor = lowest().y;
 		const lows = poses.map(lowest), depths = lows.map(({ y }) => y - floor);
 		const under = Math.min(...depths), over = Math.min(...depths.slice(0, last + 1).filter((d) => d > 0.5).concat(Infinity));

@@ -196,7 +196,7 @@ function posesOf(c: ClipFacts, facts: Facts): Map<CubeFacts, Matrix>[] {
 	return known;
 }
 const ground = each('anim.ground', 'feet under the floor, or a walk that hovers', 'tell', 'anim_block', (c, facts) => {
-	if (facts.kind !== 'entity' || !c.motion || c.moving.length === 0 || /swim|fly|jump|dig|emerge|death|die|dead|sit|sleep|lay|spawn|water/i.test(c.clip.name)) return null;
+	if (facts.kind !== 'entity' || !c.motion || c.moving.length === 0 || facts.limit('floating') || /swim|fly|flight|flap|glide|hover|float|soar|dive|jump|dig|emerge|death|die|dead|sit|sleep|lay|spawn|water/i.test(c.clip.name)) return null;
 	const feet = feetOf(facts);
 	if (feet.length < 2) return null;
 	const floor = facts.min[1];

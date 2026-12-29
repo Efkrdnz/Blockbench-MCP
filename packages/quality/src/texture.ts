@@ -1,6 +1,6 @@
-import type { Ref } from './contract.ts';
+import type { Ref, Vec3 } from './contract.ts';
 import { distance } from './colour.ts';
-import type { CubeFacts, FaceFacts, Facts } from './facts.ts';
+import { contains, type CubeFacts, type FaceFacts, type Facts } from './facts.ts';
 import { dims, names, num, plural } from './geometry.ts';
 import { at, cells, coherence, distinctFaces, gradientCells, nearTwins, pillow, ramps, specks, stripes } from './pixels.ts';
 import type { Finding, Rule, Severity } from './types.ts';
@@ -81,6 +81,8 @@ const overlap: Rule = {
 			if (p.face.cube === q.face.cube || p.face.texture !== q.face.texture) continue;
 			// The same box twice, as on a pair of legs, shares its skin on purpose.
 			if (p.face.cube.size.every((v, k) => Math.abs(v - q.face.cube.size[k]) < 0.01)) continue;
+			// One drawing used twice, as on the planes of a cross.
+			if (p.x1 === q.x1 && p.y1 === q.y1 && p.x2 === q.x2 && p.y2 === q.y2) continue;
 			const w = Math.min(p.x2, q.x2) - Math.max(p.x1, q.x1), h = Math.min(p.y2, q.y2) - Math.max(p.y1, q.y1);
 			if (w <= 0.01 || h <= 0.01) continue;
 			const key = `${p.face.cube.ref} ${q.face.cube.ref}`;
@@ -213,6 +215,11 @@ const softAlpha: Rule = {
 	check: (facts) =>
 		facts.limit('translucent') ? [] : facts.used.flatMap((used) => (used.soft >= 4 && used.soft / used.pixels > 0.002 ? [find('tex.soft_alpha', 'tell', [used.texture.ref], `${used.soft} visible pixels of ${used.texture.name} are half transparent. Cutout rendering shows them solid or not at all.`, { measured: `${num((used.soft / used.pixels) * 100, 1)}%`, fix: 'Make each pixel fully solid or fully clear. For glass, slime or ghosts set limits.translucent in the brief.' })] : [])),
 };
+/** Clothes, armour, moss: slightly grown and wrapped around something. Its open sides are the point of it. */
+const shell = (cube: CubeFacts, all: CubeFacts[]) => {
+	const { inflate } = cube.cube, centre = cube.min.map((v, i) => (v + cube.max[i]) / 2) as Vec3;
+	return inflate > 0 && inflate <= 1 && all.some((other) => other !== cube && other.cube.inflate < inflate && contains(other, centre));
+};
 const unpainted: Rule = {
 	id: 'tex.unpainted', area: 'texture', severity: 'error', from: 'texture',
 	about: 'visible faces without a picture',
@@ -221,7 +228,7 @@ const unpainted: Rule = {
 		const out: Finding[] = [];
 		const unset = facts.cubes.flatMap((cube) => cube.faces).filter((face) => !face.texture && face.exposed > 0.05);
 		if (unset.length) out.push(find('tex.unpainted', 'error', cubesOf(unset), `${plural(unset.length, 'visible face')} without a texture: ${names(unset.map(label))}. The game shows the purple and black pattern there.`, { fix: 'Assign the texture, or switch the face off.' }));
-		const empty = facts.cubes.filter((cube) => !cube.plane && !cube.overlay && cube.faces.some((face) => face.grid?.rgb.some((v) => v >= 0))).flatMap((cube) => cube.faces).filter((face) => face.grid && face.exposed > 0.2 && face.area >= 1 && face.grid.rgb.every((v) => v < 0));
+		const empty = facts.cubes.filter((cube) => !cube.plane && !cube.overlay && !shell(cube, facts.cubes) && cube.faces.some((face) => face.grid?.rgb.some((v) => v >= 0))).flatMap((cube) => cube.faces).filter((face) => face.grid && face.exposed > 0.2 && face.area >= 1 && face.grid.rgb.every((v) => v < 0));
 		const blank = facts.cubes.filter((cube) => !cube.overlay && cube.faces.length && cube.faces.every((face) => face.grid && face.grid.rgb.every((v) => v < 0)));
 		if (empty.length) out.push(find('tex.unpainted', 'note', cubesOf(empty), `Holes: ${names(empty.map(label))} ${empty.length > 1 ? 'have' : 'has'} no pixels, while the rest of the cube does.`, { fix: 'Paint the face, or switch it off if nobody can see it.' }));
 		if (blank.length) out.push(find('tex.unpainted', 'tell', blank.map((c) => c.ref), `${plural(blank.length, 'cube')} completely invisible, because no pixel is painted: ${names(blank.map((c) => `${c.cube.name} ${dims(c)}`))}.`, { fix: 'Paint it or delete it.' }));
