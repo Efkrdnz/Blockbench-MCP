@@ -80,3 +80,13 @@ export function depthInside(w: number, h: number, on: ArrayLike<number | boolean
 	for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) if (out[y * w + x]) out[y * w + x] = Math.min(out[y * w + x], at(x + 1, y) + 1, at(x, y + 1) + 1, at(x + 1, y + 1) + D, at(x - 1, y + 1) + D);
 	return out;
 }
+
+/** Is the point inside the outline? */
+export function holds(polygon: readonly (readonly [number, number])[], x: number, y: number): boolean {
+	let inside = false;
+	for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+		const [a, b] = [polygon[i], polygon[j]];
+		if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+	}
+	return inside;
+}

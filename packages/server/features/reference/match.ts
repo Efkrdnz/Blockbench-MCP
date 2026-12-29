@@ -46,7 +46,8 @@ export interface Aligned {
 export function align(points: readonly Vec3[], { cut, note, frame }: Reading, view: string): Aligned {
 	const traced = view === 'front' && !!note.at;
 	const facing = view === 'front' ? direction('front', 0, 0) : parseViews([view])[0].direction({ min: [0, 0, 0], max: [16, 16, 16] });
-	const zoom = Math.max(3, Math.min(20, Math.floor(470 / Math.max(frame.h, frame.w)))), margin = 14;
+	const large = ({ w, h }: Frame) => Math.max(3, Math.min(26, Math.floor(470 / Math.max(h, w)))), margin = 14;
+	let zoom = large(frame);
 	let grid: Frame = frame, camera: Camera, spill = 0;
 	if (traced) {
 		const [x, y] = [note.at![0] + frame.w / 2, note.at![1] + frame.h];
@@ -57,6 +58,7 @@ export function align(points: readonly Vec3[], { cut, note, frame }: Reading, vi
 		// The size that fits height and width equally well; the middle of both boxes meets.
 		const tall = layGrid(cut, note.angle, { height: Math.max(1, y2 - y1) }), wide = layGrid(cut, note.angle, { width: Math.max(1, x2 - x1) });
 		grid = layGrid(cut, note.angle, { cell: Math.sqrt(tall.cell * wide.cell) });
+		zoom = large(grid);
 		spill = Math.max(0, Math.ceil((x2 - x1 - grid.w) / 2)) * zoom;
 		camera = { ...facing, scale: zoom, cx: margin + spill + (grid.w / 2 - (x1 + x2) / 2) * zoom, cy: margin + (grid.h / 2 - (y1 + y2) / 2) * zoom };
 	}

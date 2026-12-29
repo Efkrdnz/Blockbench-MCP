@@ -2,14 +2,15 @@ import { createHash } from 'node:crypto';
 import { FACES, resolveRef, ToolError, type FaceName, type Palette, type Snapshot, type Texture, type Vec2, type Vec3, type Vec4 } from '@bbmcp/contract';
 import { LEVELS, type DETAIL } from '@bbmcp/quality';
 import type { Sketch } from '../../../plugin/features/flat/wire.ts';
-import { Colors, toHex, type Rgba } from '../../../plugin/features/texture/color.ts';
+import { Colors, parseHex, toHex, type Rgba } from '../../../plugin/features/texture/color.ts';
 import { blank, cut, flip, trim, type Picture } from '../flat/drawing.ts';
 import { layOut, type Skin } from '../flat/sheet.ts';
 import { Draft, type DraftBone, type DraftCube } from '../modeling/draft.ts';
 import { checkBounds, limitsOf } from '../modeling/snap.ts';
 import { tidy } from '../modeling/space.ts';
 import { outline, sample, toGrid, toPicture, turned, type Frame } from './grid.ts';
-import { hexOf, toRgb, type Lab } from './picture.ts';
+import { accents, acrossOf, finish, isTall, litSide, type Finish, type Surface } from './finish.ts';
+import { apart, depthInside, hexOf, holds, toLab, toRgb, type Lab } from './picture.ts';
 import { ramp as makeRamp } from './palette.ts';
 import { segments, spine, widerEnd, type Segment } from './spine.ts';
 import { boxes, thickness, type Block, type Body, type Side } from './relief.ts';
@@ -65,6 +66,8 @@ interface Work {
 	about: Vec2;
 	/** One of the boxes along a claw: filled to its corners, as thick as it is wide. */
 	piece?: boolean;
+	/** Which stretch of the claw a piece is, 0 at the root to 1 at the tip, and which way it grows on its own grid: up, right, down, left. */
+	stretch?: { from: number; to: number; quarter: number };
 	blocks: Block[];
 	rest: Uint8Array;
 	depths: Uint8Array;
@@ -226,7 +229,8 @@ class Tracer {
 			if (asked) this.#lines.push(`${item.name}: ${why}, so it stays on the grid.`);
 			return null;
 		};
-		if (own.length < 5) return refuse('too small to follow a curve');
+		const swell = item.swell ?? 1;
+		if (own.length < (asked ? 3 : 5)) return refuse('too small to follow a curve');
 		const cells = new Set(own), width = cut.source.w, pixels: number[] = [], roots = new Map<number, number[]>();
 		// The outermost pixels of a tip may lie in a pixel of the grid that is mostly empty.
 		const mine = (k: number) => cells.has(k) || (!on[k] && [k - 1, k + 1, k - w, k + w].some((next) => cells.has(next)));
@@ -242,22 +246,28 @@ class Tracer {
 		// Of several neighbours it grows from the largest: an arm from the guard, not from its own claws.
 		const sizeOf = (part: number) => owner.reduce((sum, v) => sum + Number(v === part), 0), [root] = [...roots.keys()].sort((a, b) => sizeOf(b) - sizeOf(a));
 		const line = pixels.length ? spine(pixels, width, free ? widerEnd(pixels, width) : roots.get(root)!) : null;
-		if (!line || line.length / frame.cell < 4) return refuse('too short to follow a curve');
+		if (!line || (line.length / frame.cell) * swell < (asked ? 2.5 : 4)) return refuse('too short to follow a curve');
 		const mean = pixels.length / line.length / frame.cell;
 		// Two pixels wide, turned boxes look like broken bars. Broad ones are no claws.
 		if (!asked && (mean < 2.2 || line.length / frame.cell / mean < 2)) return null;
 		if (line.reached < 0.88) return refuse('its pixels do not hang together, other parts cut through it');
-		const list = segments({ points: line.points.map((p) => toGrid(frame, p)), widths: line.widths.map((v) => v / frame.cell) }, detail === 'showpiece' ? 4 : 3);
+		// Larger than in the picture: it grows from its root.
+		const from = toGrid(frame, line.points[0]), larger = ([x, y]: readonly [number, number]): [number, number] => [from[0] + (x - from[0]) * swell, from[1] + (y - from[1]) * swell];
+		const list = segments({ points: line.points.map((p) => larger(toGrid(frame, p))), widths: line.widths.map((v) => (v / frame.cell) * swell) }, detail === 'showpiece' ? 4 : 3);
 		if (!list.length) return refuse('it has no clear direction');
-		const kept = new Set(pixels), fit = this.#fit(list, kept);
+		const kept = new Set(pixels), fit = swell > 1 ? 1 : this.#fit(list, kept);
 		if (!asked && fit < 0.64) return null;
 		if (asked && fit < 0.5) this.#lines.push(`${item.name}: its boxes cover the outline badly. For a broad or branching shape use turn "none", or split it into parts.`);
 		this.#slanted.add(n);
+		const total = list.reduce((sum, { length }) => sum + length, 0);
+		let before = 0;
 		return list.map(({ at, direction, length, width: wide }): Work => {
 			const angle = ((((direction + 45) % 90) + 90) % 90) - 45, quarter = ((Math.round((direction - angle) / 90) % 4) + 4) % 4;
 			const box = quarter % 2 ? { x: quarter === 1 ? 0 : -length, y: -wide / 2, w: length, h: wide } : { x: -wide / 2, y: quarter === 0 ? -length : 0, w: wide, h: length };
-			const own_ = turned(frame, at, angle, box), keep = (i: number) => kept.has(i), sampled = sample(cut, own_, keep), full = new Uint8Array(box.w * box.h).fill(1);
-			return { ...this.#work(item, { w: box.w, h: box.h, on: full, joined: new Uint8Array(full.length), tones: tonesOf(this.#reading, sampled, full, item.streaks), angle, x: box.x, y: box.y, about: [at[0], at[1]], frame: own_, keep }), piece: true };
+			const own_ = turned(frame, at, angle, box), still = line.points[0];
+			if (swell > 1) Object.assign(own_, { cell: own_.cell / swell, at: own_.at.map((v, i) => still[i] + (v - still[i]) / swell) });
+			const keep = (i: number) => kept.has(i), sampled = sample(cut, own_, keep), full = new Uint8Array(box.w * box.h).fill(1);
+			return { ...this.#work(item, { w: box.w, h: box.h, on: full, joined: new Uint8Array(full.length), tones: tonesOf(this.#reading, sampled, full, item.streaks), angle, x: box.x, y: box.y, about: [at[0], at[1]], frame: own_, keep }), piece: true, stretch: { from: before / total, to: (before += length) / total, quarter } };
 		});
 	}
 	/** How well boxes along a curve fill its outline: shared area by the area of both. */
@@ -281,8 +291,29 @@ class Tracer {
 	#straight(item: PartInput, own: number[], owner: Int16Array): Work {
 		const { sampled } = this.#reading, on = new Uint8Array(this.#w * this.#h);
 		for (const k of own) on[k] = 1;
+		if (item.role === 'grip' && this.#reading.note.kind === 'picture') this.#even(on, owner);
 		const joined = Uint8Array.from(owner, (n, k) => Number(!on[k] && n >= 0 && !this.#slanted.has(n)));
 		return this.#work(item, { w: this.#w, h: this.#h, on, joined, tones: tonesOf(this.#reading, sampled, on, item.streaks), angle: 0, x: 0, y: 0, about: [0, 0], frame: this.#reading.frame });
+	}
+	/** A stick has straight sides. What sticks out by a pixel here and there comes from the drawn outline and the grid. */
+	#even(on: Uint8Array, owner: Int16Array): void {
+		const w = this.#w, h = this.#h, tall = isTall({ w, h, on }), [long, wide] = tall ? [h, w] : [w, h], at = (i: number, j: number) => (tall ? i * w + j : j * w + i);
+		const runs = Array.from({ length: long }, (_, i) => {
+			const own = Array.from({ length: wide }, (_v, j) => j).filter((j) => on[at(i, j)]);
+			return own.length ? ([own[0], own[own.length - 1]] as const) : null;
+		});
+		const middle = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1], mine = [...on.keys()].find((k) => on[k])!, self = owner[mine];
+		runs.forEach((run, i) => {
+			if (!run) return;
+			const near = runs.slice(Math.max(0, i - 5), i + 6).filter((v) => v !== null);
+			if (near.length < 6) return;
+			const [from, to] = [middle(near.map((v) => v[0])), middle(near.map((v) => v[1]))];
+			for (let j = Math.min(from, run[0]); j <= Math.max(to, run[1]); j++) {
+				const k = at(i, j), wanted = j >= from && j <= to;
+				if (!wanted && on[k]) on[k] = 0;
+				else if (wanted && !on[k] && (owner[k] < 0 || owner[k] === self)) on[k] = 1;
+			}
+		});
 	}
 	/** The part is sampled again from the picture, on a grid that follows its own direction. */
 	#turned(item: PartInput, own: number[], owner: Int16Array, n: number, angle: number): Work {
@@ -316,43 +347,42 @@ class Tracer {
 	/* ---------- colours ---------- */
 
 	#paint(works: Work[]): void {
-		const { note, cut } = this.#reading;
-		const pools = new Map<string, Work[]>(), closer = new Map<Work, Uint8Array>(), F = this.#fine;
+		const { note, cut } = this.#reading, photo = note.kind === 'picture', F = this.#fine;
+		const pools = new Map<string, Work[]>(), looks = new Map<Work, Look>();
 		for (const work of works) {
 			const name = work.item.ramp ?? work.item.name.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^[^a-z]+/, '').slice(0, 24);
 			pools.set(name, [...(pools.get(name) ?? []), work]);
 		}
-		if (note.kind === 'picture') for (const [name, own] of pools) {
-			const cells = own.flatMap(({ tones }) => tones.filter((tone): tone is Tone => !!tone && !Number.isNaN(tone.light)));
-			let known = this.#palette.ramps.find((ramp) => ramp.name === name);
-			if (!known) {
-				const count = own.find(({ item }) => item.shades)?.item.shades ?? (cells.length < 40 ? 4 : this.#fine > 1 ? 6 : 5);
-				known = { name, colors: rampFrom(cells.map(({ color }) => color), count, spanOf(cells.map(({ light }) => light))) };
-				this.#palette.ramps.push(known);
-				this.#lines.push(`New ramp ${name}: ${known.colors.join(' ')}.`);
-			}
-			const span = spanOf(cells.map(({ light }) => light));
-			for (const work of own) {
-				const list = work.tones.flatMap((tone, k) => (tone && !Number.isNaN(tone.light) ? [{ k, light: tone.light }] : []));
-				const shades = shadesOf(list, work.w, work.h, known.colors.length, span);
-				work.shades = [...work.on].map((v, k) => (v ? LETTERS[shades.get(k) ?? 0] : '_'));
-				if (this.#fine > 1) closer.set(work, this.#closer(work, known.colors.length, span));
+		const lightsOf = (own: Work[]) => own.flatMap(({ tones }) => tones.filter((tone): tone is Tone => !!tone && !Number.isNaN(tone.light)));
+		if (photo) for (const [name, own] of pools) {
+			if (this.#palette.ramps.some((ramp) => ramp.name === name)) continue;
+			const cells = oneMaterial(lightsOf(own)), count = own.find(({ item }) => item.shades)?.item.shades ?? (cells.length < 40 ? 4 : 5);
+			const known = { name, colors: rampFrom(cells.map(({ color }) => color), count, spanOf(cells.map(({ light }) => light))) };
+			this.#palette.ramps.push(known);
+			this.#lines.push(`New ramp ${name}: ${known.colors.join(' ')}.`);
+		}
+		const colors = new Colors(this.#palette), ramps = photo ? [...pools.keys()].map((name) => ({ name, shades: colors.ramp(name) })) : [];
+		if (photo) for (const [name, own] of pools) {
+			const span = spanOf(oneMaterial(lightsOf(own)).map(({ light }) => light));
+			for (const part of new Set(own.map(({ item }) => item.name))) {
+				const mine = own.filter(({ item }) => item.name === part);
+				for (const [work, look] of this.#looks(mine, ramps.find((ramp) => ramp.name === name)!, ramps.filter((ramp) => ramp.name !== name), span)) looks.set(work, look);
 			}
 		}
-		const colors = new Colors(this.#palette);
 		for (const [name, own] of pools) for (const work of own) {
 			const { on, w, h, item, picture } = work;
-			const legend = new Map<string, Rgba>();
-			if (note.kind === 'picture') {
+			const legend = new Map<string, Rgba>(), look = looks.get(work);
+			if (look) {
 				colors.ramp(name).forEach(({ color }, i) => legend.set(LETTERS[i], color));
-				work.shades.forEach((char, k) => char !== '_' && picture.data.set(legend.get(char)!, k * 4));
+				look.near.forEach((shade, k) => shade && picture.data.set(shade.color, k * 4));
+				work.shades = look.near.map((shade) => (!shade ? '_' : shade.ramp === name ? LETTERS[shade.step - 1] : shade.letter ?? '#'));
 			} else {
 				const { data } = cut.source;
 				on.forEach((v, k) => v && picture.data.set(data.subarray(k * 4, k * 4 + 4), k * 4));
 				work.shades = [...on].map((v) => (v ? '#' : '_'));
 			}
-			const fine = (work.fine = larger(picture, F)), shades = closer.get(work);
-			if (shades) for (let k = 0; k < fine.w * fine.h; k++) if (fine.data[k * 4 + 3]) fine.data.set(legend.get(LETTERS[shades[k]])!, k * 4);
+			const fine = (work.fine = larger(picture, F));
+			look?.close?.forEach((shade, k) => shade && fine.data.set(shade.color, k * 4));
 			const first = trim(picture), [x, y] = item.rows_at ?? [first.x + (work.angle ? work.x : 0), first.y + (work.angle ? work.y : 0)];
 			work.corner = [x, y];
 			if (!item.rows) continue;
@@ -381,13 +411,39 @@ class Tracer {
 		}
 	}
 
-	/** Shade of every texture pixel, where the texture is finer than the model. The outline stays that of the boxes. */
-	#closer(work: Work, steps: number, span: [number, number]): Uint8Array {
-		const F = this.#fine, [w, h] = [work.w * F, work.h * F], coarse = (k: number) => Math.floor(k / w / F) * work.w + Math.floor((k % w) / F);
-		const on = Uint8Array.from({ length: w * h }, (_, k) => work.on[coarse(k)]);
-		const near = tonesOf(this.#reading, sample(this.#reading.cut, { ...work.frame, cell: work.frame.cell / F, w, h }, work.keep), on, work.item.streaks);
-		const list = near.flatMap((tone, k) => (tone && !Number.isNaN(tone.light) ? [{ k, light: tone.light }] : [])), shades = shadesOf(list, w, h, steps, span, 2, 3);
-		return on.map((v, k) => (v ? shades.get(k) ?? Math.max(0, LETTERS.indexOf(work.shades[coarse(k)])) : 0));
+	/** The colour of every model pixel of a part, and of every texture pixel where the texture is finer. The outline stays that of the boxes. */
+	#looks(works: Work[], own: Ramp, others: Ramp[], span: [number, number]): Map<Work, Look> {
+		const { item } = works[0], kind: Finish = item.finish ?? USUAL[item.role], steps = own.shades.length, labs = (ramp: Ramp) => ramp.shades.map(({ color: [r, g, b] }) => toLab(r, g, b));
+		const at = (F: number) => {
+			const surfaces = works.map((work): Surface & { tones: (Tone | null)[] } => {
+				const [w, h] = [work.w * F, work.h * F], on = F === 1 ? work.on : Uint8Array.from({ length: w * h }, (_, k) => work.on[Math.floor(k / w / F) * work.w + Math.floor((k % w) / F)]);
+				const tones = F === 1 ? work.tones : tonesOf(this.#reading, sample(this.#reading.cut, { ...work.frame, cell: work.frame.cell / F, w, h }, work.keep), on, item.streaks);
+				// A part uses its whole ramp, or nearly: parts of one material in one picture differ less than their drawing may.
+				const lights = tones.flatMap((tone) => (tone && !Number.isNaN(tone.light) ? [tone.light] : [])), mine = lights.length > 8 ? spanOf(lights) : span, [low, high] = [0, 1].map((i) => span[i] * 0.4 + mine[i] * 0.6);
+				const light = Float32Array.from(on, (v, k) => {
+					const tone = tones[k];
+					return !v ? 0 : !tone || Number.isNaN(tone.light) ? 0.4 : Math.max(0, Math.min(1, (tone.light - low) / Math.max(0.02, high - low)));
+				});
+				const inside = kind === 'blade' ? depthInside(w, h, F === 1 ? both(work) : larger1(both(work), work.w, F)).map((d) => (d - 0.5) / F + 0.5) : undefined;
+				return { w, h, on, light, fine: F, tones, ...(inside ? { inside, along: alongOf(work, F).along } : {}), ...(kind === 'horn' || (kind === 'plates' && work.stretch) ? { ...alongOf(work, F), across: turnedAcross(work, w, h, on) } : {}) };
+			});
+			// One side of a claw is lit from its root to its tip, not each piece as it likes.
+			const lit = kind === 'horn' && works[0].stretch ? Math.sign(surfaces.reduce((sum, s) => sum + litSide(s, s.across!) * s.w * s.h, 0)) || -1 : undefined;
+			return surfaces.map((surface): (Shade | null)[] => {
+				const { w, h, on, tones } = surface;
+				const shades = kind === 'picture' ? shadesOf(tones.flatMap((tone, k) => (tone && !Number.isNaN(tone.light) ? [{ k, light: tone.light }] : [])), w, h, steps, span, 2, F > 1 ? 3 : 2) : finish(kind, lit ? { ...surface, lit } : surface, steps);
+				const strange = accents(surface, tones.map((tone) => (tone && !Number.isNaN(tone.light) ? tone.color : null)), labs(own), others.map(labs));
+				return [...on].map((v, k) => {
+					if (!v) return null;
+					const other = others[strange[k]];
+					if (!other) return own.shades[(shades instanceof Map ? shades.get(k) : shades[k]) ?? 0];
+					const list = labs(other), color = tones[k]!.color;
+					return other.shades[list.reduce((best, lab, i) => (apart(lab, color) < apart(list[best], color) ? i : best), 0)];
+				});
+			});
+		};
+		const near = at(1), close = this.#fine > 1 ? at(this.#fine) : undefined;
+		return new Map(works.map((work, i) => [work, { near: near[i], close: close?.[i] }]));
 	}
 
 	/* ---------- thickness ---------- */
@@ -508,9 +564,10 @@ class Tracer {
 					}
 				});
 				if (!rest.some(Boolean)) continue;
+				// Straight parts share no pixel, so their drawings share one plane. A step between two of them would be a slit seen from the side.
 				const small = blank(fine.w, fine.h);
 				for (let k = 0; k < fine.w * fine.h; k++) if (rest[Math.floor(k / fine.w / F) * work.w + Math.floor((k % fine.w) / F)]) small.data.set(fine.data.subarray(k * 4, k * 4 + 4), k * 4);
-				const { picture: flat, x: fx, y: fy } = trim(small), cube = place(fx / F, fy / F, flat.w / F, flat.h / F, 0, count ? `${item}_rim` : item, SHIFTS[sheets++ % SHIFTS.length]);
+				const { picture: flat, x: fx, y: fy } = trim(small), cube = place(fx / F, fy / F, flat.w / F, flat.h / F, 0, count ? `${item}_rim` : item, free ? SHIFTS[sheets++ % SHIFTS.length] : 0);
 				if (this.#java && !count) cube.shade = false;
 				const skin = dummy(flat);
 				skins.push(skin);
@@ -596,6 +653,57 @@ class Tracer {
 		return this.#snapshot.cubes.some((cube) => cube.parent && bones.has(cube.parent) && FACES.some((face) => cube.faces[face].texture === texture.ref));
 	}
 }
+type Shade = Colors['shades'][number];
+interface Ramp {
+	name: string;
+	shades: Shade[];
+}
+interface Look {
+	near: (Shade | null)[];
+	close?: (Shade | null)[];
+}
+const USUAL: Record<Role, Finish> = { blade: 'blade', mass: 'planes', grip: 'round', spike: 'horn', gem: 'planes', plate: 'planes', drawing: 'picture' };
+
+const both = ({ on, joined }: Pick<Work, 'on' | 'joined'>) => Uint8Array.from(on, (v, k) => v | joined[k]);
+const larger1 = (map: Uint8Array, w: number, by: number) => Uint8Array.from({ length: map.length * by * by }, (_, k) => map[Math.floor(k / (w * by) / by) * w + Math.floor((k % (w * by)) / by)]);
+
+/** Without the few pixels of quite another colour, a glowing crack in black armour. They would give the ramp a shade that does not belong to it. */
+function oneMaterial(cells: Tone[]): Tone[] {
+	const middle = (n: 1 | 2) => cells.map(({ color }) => color[n]).sort((a, b) => a - b)[cells.length >> 1], [a, b] = [middle(1), middle(2)];
+	const kept = cells.filter(({ color }) => Math.hypot(color[1] - a, color[2] - b) < 0.055);
+	return kept.length > cells.length * 0.65 ? kept : cells;
+}
+/** How far every pixel is from where the part grows out of the rest. */
+function alongOf({ w, h, on, joined, stretch, tones }: Work, F: number): { along: Float32Array; reach: number } {
+	const out = new Float32Array(w * F * h * F), coarse = new Float32Array(w * h).fill(-1);
+	if (stretch) {
+		const [W, H] = [w * F, h * F];
+		const reach = [H, W, H, W][stretch.quarter] / (stretch.to - stretch.from);
+		return { reach, along: out.map((_, k) => {
+			const x = (k % W) + 0.5, y = Math.floor(k / W) + 0.5, t = [(H - y) / H, x / W, y / H, (W - x) / W][stretch.quarter];
+			return stretch.from + t * (stretch.to - stretch.from);
+		}) };
+	}
+	let list = [...on.keys()].filter((k) => on[k] && [k - 1, k + 1, k - w, k + w].some((n) => joined[n]));
+	if (!list.length) {
+		// Nothing to grow out of: the darker end is the root.
+		const tall = isTall({ w, h, on }), place = (k: number) => (tall ? Math.floor(k / w) : k % w), own = [...on.keys()].filter((k) => on[k]), ends = [Math.min(...own.map(place)), Math.max(...own.map(place))];
+		const light = (end: number) => own.filter((k) => Math.abs(place(k) - end) <= (ends[1] - ends[0]) / 4).reduce((sum, k, _, all) => sum + (tones[k]?.light || 0) / all.length, 0);
+		list = own.filter((k) => place(k) === (light(ends[0]) <= light(ends[1]) ? ends[0] : ends[1]));
+	}
+	for (const k of list) coarse[k] = 0;
+	for (const k of list) for (const n of [k % w ? k - 1 : -1, k % w < w - 1 ? k + 1 : -1, k - w, k + w]) if (n >= 0 && n < w * h && on[n] && coarse[n] < 0) (coarse[n] = coarse[k] + 1), list.push(n);
+	const far = Math.max(1, ...coarse);
+	return { reach: far * F, along: out.map((_, k) => Math.max(0, coarse[Math.floor(k / (w * F) / F) * w + Math.floor((k % (w * F)) / F)]) / far) };
+}
+/** Across the way it grows, seen from its root: -1 is its left side. */
+function turnedAcross({ stretch }: Work, w: number, h: number, on: Uint8Array): Float32Array {
+	if (!stretch) return acrossOf({ w, h, on });
+	return Float32Array.from({ length: w * h }, (_, k) => {
+		const u = (((k % w) + 0.5) / w) * 2 - 1, v = ((Math.floor(k / w) + 0.5) / h) * 2 - 1;
+		return [u, v, -u, -v][stretch.quarter];
+	});
+}
 /** Next to the part, or in it. */
 const touches = ({ w, on }: Pick<Work, 'w' | 'on'>, k: number) => [k, k - 1, k + 1, k - w, k + w].some((n) => on[n]);
 const SHIFTS = [0.05, -0.05, 0.1, -0.1, 0.075, -0.075];
@@ -614,15 +722,6 @@ function larger(picture: Picture, by: number): Picture {
 /** A picture that needs a place on the texture. */
 function dummy(picture: Picture): Skin {
 	return { cube: { uuid: '', boxUv: false, faces: Object.fromEntries(FACES.map((f) => [f, { uv: [0, 0, 0, 0], rotation: 0, cullface: '', tint: -1 }])) } as unknown as DraftCube, faces: { north: picture } };
-}
-
-export function holds(polygon: readonly (readonly [number, number])[], x: number, y: number): boolean {
-	let inside = false;
-	for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-		const [a, b] = [polygon[i], polygon[j]];
-		if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
-	}
-	return inside;
 }
 
 /** The usual width of a shape: how far it is across, not along. */
@@ -652,4 +751,4 @@ export function rampFrom(colors: readonly Lab[], count: number, span?: readonly 
 	const hexes = out.map((shade) => hexOf(toRgb(shade)));
 	return hexes.filter((hex, i) => hexes.indexOf(hex) === i);
 }
-export { cut, flip, toHex };
+export { cut, flip, holds, toHex };

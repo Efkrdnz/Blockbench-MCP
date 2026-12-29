@@ -17,6 +17,8 @@ export interface Note {
 	forced?: boolean;
 	size: number;
 	angle: number;
+	/** Outline of the thing in a photo. */
+	around?: Spot[];
 	empty: Spot[];
 	solid: Spot[];
 	parts: PartInput[];
@@ -77,7 +79,7 @@ export async function loadPicture(ctx: ToolContext, picture: string, fresh: bool
 export function read(source: Source, note: Omit<Note, 'kind' | 'size' | 'angle' | 'parts' | 'built'> & Partial<Note>, wish: { size?: number; up?: 'auto' | 'as_is' | { from: Spot; to: Spot } }): Reading {
 	const sprite = note.kind === 'picture' ? null : asSprite(source, note.kind === 'sprite');
 	const kind = sprite ? 'sprite' : 'picture';
-	const cut = cutOut(sprite?.source ?? source, { empty: shrink(note.empty, sprite?.by), solid: shrink(note.solid, sprite?.by), exact: Boolean(sprite) });
+	const cut = cutOut(sprite?.source ?? source, { empty: shrink(note.empty, sprite?.by), solid: shrink(note.solid, sprite?.by), exact: Boolean(sprite), ...(note.around ? { around: note.around } : {}) });
 	if (!cut.solid.some(Boolean)) throw new ToolError('BAD_INPUT', 'Nothing stands out from the background of this picture.', 'Name points of the thing with solid: [[x,y]], or use a picture with a plain or empty background.');
 	let angle = note.angle ?? 0;
 	if (wish.up === 'as_is') angle = 0;
@@ -96,7 +98,7 @@ export function read(source: Source, note: Omit<Note, 'kind' | 'size' | 'angle' 
 		frame = tall.w > size ? layGrid(cut, angle, { width: size }) : tall;
 	}
 	const sampled = sample(cut, frame), on = sprite ? Uint8Array.from(sampled.cover, (v) => Number(v > 0)) : outline(sampled);
-	const lines = sprite ? [] : streaks(cut), light = new Uint8Array(cut.solid.length);
+	const lines = sprite || note.around ? [] : streaks(cut), light = new Uint8Array(cut.solid.length);
 	for (const { pixels } of lines) for (const i of pixels) light[i] = 1;
 	if (!sprite) grow(light, cut.source.w);
 	const ink = sprite ? new Uint8Array(cut.solid.length) : inkOf(cut, inkWidth(cut));

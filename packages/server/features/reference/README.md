@@ -12,10 +12,11 @@ only turns files into pixels, because Blockbench is a browser and reads every fo
 
 | File | What it does |
 | --- | --- |
-| `cutout.ts` | background, soft shine, holes. Pixel art without an empty pixel is a tile, all of it belongs to it |
+| `cutout.ts` | background, soft shine, holes; for photos a rough outline that is pulled in to the thing. Pixel art without an empty pixel is a tile, all of it belongs to it |
 | `sprite.ts` | finds pixel art, also enlarged, and brings it back to its own size |
 | `grid.ts` | the model grid on the picture at any angle; which pixels are filled, tips included |
 | `palette.ts`, `shade.ts` | materials, ramps, shades in clusters instead of noise, the drawn outline left out |
+| `finish.ts` | how a part is drawn: light and dark of the picture turned into the clear shapes of a blade, claw, plate, scale, wrap; colours of another material inside a part (a glowing crack) |
 | `bolts.ts`, `effects.ts` | lines of light, and the `bb_effect` call that follows from them |
 | `relief.ts` | thickness from outline and role (sharp, round, plate, flat), few boxes from that, the rest one flat drawing in the middle |
 | `spine.ts` | curved claws as a few straight pieces |
@@ -30,13 +31,15 @@ only turns files into pixels, because Blockbench is a browser and reads every fo
 - **Thickness** follows the role: a blade is thin at its sharp sides and towards its free end, a grip is as deep as wide, `over` parts stand out on both sides.
 - **Level of detail** decides size on the grid, number of thicknesses, smallest box and budget of cubes. The front outline stays the same whatever the budget is.
 - **`pixels: 2`** (or `pixels` in the brief) samples the picture twice as finely for the texture. Shape and boxes stay. For this `flat.apply` and `flat/sheet.ts` know patches with several pixels per model pixel.
+- **Every part is redrawn** (`finish`). Sampled pixels look like a photo that was scaled down. Kuwahara's filter makes calm patches, small ones join their neighbours, and form comes from what the part is. `finish: picture` keeps the samples.
+- **Straight parts share one plane** for what is too fine for a box. Two planes 0.05 px apart open a slit seen from the side.
 - **Fronts stay in one piece** on the texture, so a part can be repainted like any sprite.
 
 ## Known weak spots, and what was not tested
 
-- A picture with a busy background needs `solid` and `empty` points by hand. There is no recognition of things.
-- Claws below 3 px become stubs. Curved ones are stairs unless they are turned, and turned pieces show small steps at their joints.
+- A photo needs an outline by hand (`around`). There is no recognition of things, and nothing works out the angle a photo was taken from, so bodies are measured by eye.
+- Claws below 3 px become stubs without `swell`. Curved ones are stairs unless they are turned, and turned pieces show small steps at their joints.
 - The back is a mirror image. What only the side would show has to be built.
 - `bb_skin view` gives each cube its main material; a face with eyes and mouth has to be painted afterwards. It paints whole model pixels, also on a finer texture.
 - Targets with box UV only (vanilla entities) cannot be traced, only skinned.
-- Not tested: inside the game, Blockbench on Windows and macOS, photographs (only drawings and renders).
+- Not tested: inside the game, Blockbench on Windows and macOS. One photograph was tried (a cup on wood, free of rights), as a body built with `bb_build`.
