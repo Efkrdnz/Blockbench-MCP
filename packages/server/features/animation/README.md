@@ -71,5 +71,5 @@ Read in the source of the GeckoLib plugin 4.2.5 and of GeckoLib 4 (branches 1.20
 - That a mob walks at 2.2 times the square of its movement speed attribute is worked out from the game's friction, not measured.
 - Knees bend around the x axis only. Toes are not bent on their own: a foot rolls over its front edge as one piece.
 - Drag has no gravity. Collisions are pushes on the bone's corners: two loose parts do not notice each other, and cloth pressed from both sides still gets through.
-- The controller code from `bb_export` was read against GeckoLib's source, not compiled or run.
+- The controller code from `bb_export` compiles and runs in GeckoLib's own engine (see `target/README.md`), but it has not run inside the game.
 - Null objects with inverse kinematics, Blockbench's animation controllers and blend weights are neither read nor written. Sound and particle keys are kept, not made.
