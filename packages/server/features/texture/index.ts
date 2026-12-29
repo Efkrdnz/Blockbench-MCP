@@ -176,7 +176,7 @@ const paint = defineTool({
 		'Paints cube faces. You work on each face as seen from outside, upright, 0,0 top left; UV mirroring and rotation are handled. All steps of a call are one undo step.',
 		'Work in this order, each stage over the whole model before the next: 1. material: draws a whole material on any number of cubes in one step. Boards with seams, locks of fur or folds run on from cube to cube. One step per material and ramp. 2. light: once, on everything: shadows where parts meet, worn lit edges, darker undersides. 3. By hand with grid, line, dots, shade: what makes this thing itself: a face, a scar, nails, a mended board, a ragged border between two materials, dirt where it stands. This stage decides whether it looks made by somebody; spend most of your steps here. bb_guide has recipes per material.',
 		'To draw over several cubes at once give a step side: big shapes such as a pale belly, stripes, a torn edge of moss or one crack belong there, not on single faces. To mix materials on a face, sketch the areas in their ramps first (grid), then use material with from: the ramp to replace, or rows as a mask. Do not repeat the same mark on every cube, frame every face or scatter single pixels.',
-		'Returns the model from two sides and the painted faces laid flat: look at both and fix what does not read.',
+		'Returns the model from two sides and the painted faces laid flat: look at both. More marks are not better: if a part looks grainy or patchy from 16 blocks (bb_look show game), take marks away until its planes read again, first of all at the face or emblem.',
 	].join('\n'),
 	scope: 'project',
 	effect: 'write',

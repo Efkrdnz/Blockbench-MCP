@@ -121,6 +121,9 @@ export function lightOn(form: Form, plot: Plot, edges: Edges): (x: number, y: nu
 	const unitPx = 1 / plot.density;
 	const left = right.map((v) => -v) as Vec3, down = up.map((v) => -v) as Vec3;
 	const steep = Math.abs(out[1]) < 0.75;
+	// On posts and grips broken edges and teeth would fall apart into camouflage: there the light goes in whole rows.
+	const narrow = Math.min(width, height) < 4;
+	const stroke = (i: number) => narrow || strokeAt(i), tooth = (i: number) => (narrow ? 0 : toothAt(i));
 	const seed = Math.round((plot.cube.from[0] + plot.cube.from[1] * 3 + plot.cube.from[2] * 5) * plot.density) + { north: 0, east: 7, south: 13, west: 19, up: 23, down: 29 }[plot.face];
 	return (x, y) => {
 		const at = plot.world(x, y);
@@ -128,11 +131,11 @@ export function lightOn(form: Form, plot: Plot, edges: Edges): (x: number, y: nu
 		if (form.inside(front)) return null;
 		let step = 0;
 		// What stands above or on the left keeps the light away. On a floor every wall does.
-		const beside = steep ? [left, up] : [left, right, up, down];
+		const beside = !steep ? [left, right, up, down] : narrow ? [up] : [left, up];
 		const under = steep && form.inside(along(along(at, out, 0.6 * unitPx), UP, 2 * unitPx));
 		const touched = beside.some((side) => form.inside(along(front, side, unitPx)));
 		// Hair, cloth and leaves have no sharp line where they meet: the shadow is short and broken.
-		const shaded = edges === 'soft' ? touched && strokeAt(x + y + seed) : touched || under;
+		const shaded = edges === 'soft' ? touched && stroke(x + y + seed) : touched || under;
 		if (shaded) step -= 1;
 		// Gaps and slots: something stands close in front and keeps the light out.
 		if (form.near(front, out, 4, unitPx)) step -= 1;
@@ -145,16 +148,17 @@ export function lightOn(form: Form, plot: Plot, edges: Edges): (x: number, y: nu
 			const tall = (above + below + 1) * plot.density;
 			if (tall >= 5) {
 				const band = Math.min(5, Math.round(tall * 0.2));
-				if (below * plot.density < band + toothAt(x + seed)) step -= 1;
-				else if (!shaded && edges === 'soft' && above * plot.density < Math.min(3, Math.round(tall * 0.12)) + toothAt(x + seed + 9) - 0.5) step += 1;
+				if (below * plot.density < band + tooth(x + seed)) step -= 1;
+				// Only the top of the whole body is rounded, not the upper end of a shoulder that lies against it.
+				else if (!shaded && edges === 'soft' && !form.inside(along(along(within, UP, above + 1.5), out, -2 * unitPx)) && above * plot.density < Math.min(3, Math.round(tall * 0.12)) + tooth(x + seed + 9) - 0.5) step += 1;
 			}
 			if (edges === 'hard' && !shaded) {
-				if (lit && strokeAt(x + seed)) step += 1;
+				if (lit && stroke(x + seed)) step += 1;
 				else if (width > 3 && height > 3 && up[1] > 0.3 && ends(down) && step === 0 && !strokeAt(x + seed + 5)) step -= 1;
 			}
 		} else if (out[1] > 0 && edges === 'hard' && !shaded && width > 3 && height > 3) {
 			// Rim of a top: worn where things rub along it.
-			const rim = (ends(up) && strokeAt(x + seed)) || (ends(left) && strokeAt(y + seed + 11));
+			const rim = (ends(up) && stroke(x + seed)) || (ends(left) && stroke(y + seed + 11));
 			if (rim) step += 1;
 			else if ((ends(down) && !strokeAt(x + seed + 3)) || (ends(right) && !strokeAt(y + seed + 17))) step -= 1;
 		}

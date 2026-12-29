@@ -218,7 +218,7 @@ export const MATERIALS: Record<string, Material> = {
 		text: [
 			'START {"op":"material","kind":"bone","ramp":"ivory","level":4} on all cubes of one bone or tusk in one step, ramp of 6 shades with low contrast, light with hard edges. Cracks follow its longest side.',
 			'On small slices of a curved tooth it leaves plain planes. THEN BY HAND its form along the whole length, with side "left" and "right" over all pieces together. The root or socket two shades darker with a ragged border, the tip lightest. On a tooth or blade one lit line along the ridge or the cutting edge, one darker plane beside it. Holes: darkest shade inside, a light lower rim. One crack that opens towards an edge.',
-			'AVOID several shades in patches: that is stone.',
+			'A skull or mask is the calmest and lightest thing on the model: large planes in one shade each (top lightest, front one darker, sides two), and only at holes, broken edges and one crack the full contrast. AVOID several shades in patches: that is stone.',
 		].join('\n'),
 	},
 	leather: {
@@ -254,7 +254,7 @@ export const MATERIALS: Record<string, Material> = {
 		text: [
 			'START {"op":"material","kind":"leather","ramp":"hide"} for bags, belts and armour, {"op":"material","kind":"wrap"} for a grip with strips wound around it (size is one turn, 3 by default; parts under 6 px get level turns). Ramp of 5 or 6 shades with low contrast.',
 			'THEN BY HAND: a stitched line 1 px from the edge, one light and two dark in turn. Wear, two shades lighter, at bends, corners and where a thumb rests. A strap end with one hole, a buckle in the metal ramp.',
-			'AVOID large even squares of two shades and stitches around every face.',
+			'On cords and grips up to 3 px wide draw in rows and runs of 2 or 3 px, never pixel by pixel. AVOID a checkerboard of two shades and stitches around every face.',
 		].join('\n'),
 	},
 	cloth: {
@@ -417,6 +417,42 @@ export const MATERIALS: Record<string, Material> = {
 			'START {"op":"material","kind":"leaves","ramp":"leaf","level":3}, holes true for a crown one can look through. Ramp of 6 shades with low contrast, light with soft edges.',
 			'THEN BY HAND the big form: two or three groups of leaves 4 to 6 px wide that catch the light at the upper left, and a dark hollow between them. A few stems in the bark ramp show in the hollows. Single leaves and grass on a flat plane: one light half, one dark half, the rib between them.',
 			'The outline does most of the work: erase corner pixels so that no edge is straight for more than 3 px. AVOID flowers or berries on every face; two or three on the lit side are plenty.',
+		].join('\n'),
+	},
+	emblem: {
+		ramp: ['#35211f', '#77503f', '#966a51', '#b48265', '#cb9c76', '#dfb78d'],
+		good: [
+			'ddeeeeeddeeeeedd',
+			'deeefaaaaaaabeed',
+			'eeeefaaaaaaabeee',
+			'dddefaaaaaaabedd',
+			'eeeeebbaabbbeeee',
+			'eeeeeefaadeeeeee',
+			'ddddeefaadeedddd',
+			'eeeeeefaadeeeeee',
+			'eedddefaadeeeeed',
+			'deeeeefaadeeeddd',
+			'ddddddfbbddccddd',
+			'cccddccccccccccc',
+		],
+		bad: [
+			'dfdcdaaaaadcdfdc',
+			'cdaaacdfdcaaafdc',
+			'daacfdaaaadfcaad',
+			'facdaacdfcaadcfa',
+			'adcafdcaafdcacda',
+			'acfadcaffacdafca',
+			'adcafcaffacfacda',
+			'acdacfdaadcfadca',
+			'facdaacfdcaacdfa',
+			'daafcdaaaacdfaac',
+			'cdaaadcfdcdaaadf',
+			'dfcdcaaaaafdcdfc',
+		],
+		text: [
+			'For a painted, carved or burnt sign on a face. START with a calm ground: one plank or slab without seams (material with size 16, amount "calm"), so that no joint runs through the sign.',
+			'THEN BY HAND in one grid: strokes 1 px wide, closed outer shape, at least 1 px of ground on every side and 2 px between parallel strokes. Take away until three or four strokes are left; a sign of 8 px has no room for ornaments. The contrast to the ground is three shades or a colour of its own.',
+			'Make it part of the thing: burnt lines are darkest with one lighter pixel beside them, paint is worn where the grain stands up, a carving has a dark upper and a light lower edge. Parts above it hide its first row from a standing player: check with bb_look, views player and front_left, and show game.',
 		].join('\n'),
 	},
 };

@@ -24,7 +24,8 @@ const FAR = 64;
 export function sideSurface(side: Side, parts: readonly { surface: Surface; plot: Plot }[], form: Form): Surface | null {
 	const [toward, right, up] = LOOK[side];
 	const only = new Set(parts.map(({ plot }) => plot.cube.uuid));
-	const density = Math.max(...parts.map(({ plot }) => plot.density));
+	// Parts with a fractional size have slightly finer pixels. The picture has the size of the whole ones.
+	const density = Math.min(...parts.map(({ plot }) => plot.density));
 	const seen: { at: number; u: number; v: number; label: string; hidden: boolean; thin: boolean }[] = [];
 	for (const { surface, plot } of parts) {
 		const facing = dot(plot.out, toward);

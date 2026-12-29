@@ -29,6 +29,8 @@ const sizeOf = (cube: Cube) => cube.to.map((v, i) => v - cube.from[i]) as Vec3;
 /** Upright when nothing is longer. */
 const longest = (size: readonly number[]) => (size[1] >= Math.max(size[0], size[2]) ? 1 : size[0] >= size[2] ? 0 : 2);
 
+const cubeTurn = ({ rotation: [x, y, z] }: Cube) => Math.abs(x) + 2 * Math.abs(y) + 3 * Math.abs(z);
+
 function mark(char: string, amount: Amount): number | null {
 	if (amount === 'calm' && (char === ',' || char === "'")) return 0;
 	if (char === '_') return null;
@@ -53,7 +55,8 @@ function tiled(name: TileName, plot: Plot, options: MaterialOptions, flow?: numb
 	const turned = plot.through === flow ? plot.width > plot.height : plot.across.axis === flow;
 	const flip = flow !== undefined && (tile.run === 'across') !== turned;
 	const [height, width] = [rows.length, rows[0].length];
-	const shift = options.shift * 5 + SIDE[plot.face];
+	// Turned parts do not lie in one plane with others. They get their own piece of the drawing.
+	const shift = options.shift * 5 + SIDE[plot.face] + Math.round(cubeTurn(plot.cube));
 	return (x, y) => {
 		const [px, py] = at(x, y);
 		const [u, v] = flip ? [py, px] : [px, py];
