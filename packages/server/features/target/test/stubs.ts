@@ -81,6 +81,31 @@ export function stubs(mappings: Mappings, version: MinecraftVersion): Record<str
 	return files;
 }
 
+/** What a layer needs on top of that, and a program that prints which picture it draws at some moments. */
+export function layerStubs(mappings: Mappings, version: MinecraftVersion): Record<string, string> {
+	const m = mappings === 'mojmap', old = version === '1.20.1';
+	const n = m
+		? { pose: 'com.mojang.blaze3d.vertex.PoseStack', consumer: 'com.mojang.blaze3d.vertex.VertexConsumer', model: 'net.minecraft.client.model.EntityModel', buffers: 'net.minecraft.client.renderer.MultiBufferSource', type: 'net.minecraft.client.renderer.RenderType', parent: 'net.minecraft.client.renderer.entity.RenderLayerParent', base: 'net.minecraft.client.renderer.entity.layers.RenderLayer', overlay: 'net.minecraft.client.renderer.texture.OverlayTexture', id: 'net.minecraft.resources.ResourceLocation', entity: 'net.minecraft.world.entity.Entity' }
+		: { pose: 'net.minecraft.client.util.math.MatrixStack', consumer: 'net.minecraft.client.render.VertexConsumer', model: 'net.minecraft.client.render.entity.model.EntityModel', buffers: 'net.minecraft.client.render.VertexConsumerProvider', type: 'net.minecraft.client.render.RenderLayer', parent: 'net.minecraft.client.render.entity.feature.FeatureRendererContext', base: 'net.minecraft.client.render.entity.feature.FeatureRenderer', overlay: 'net.minecraft.client.render.OverlayTexture', id: 'net.minecraft.util.Identifier', entity: 'net.minecraft.entity.Entity' };
+	const own = (path: string) => path.split('.').at(-1)!, files: Record<string, string> = {};
+	const all = Object.values(n).map((path) => `import ${path};`).join('\n');
+	const file = (path: string, body: string) => { files[`${path.replaceAll('.', '/')}.java`] = `package ${path.slice(0, path.lastIndexOf('.'))};\n${all.split('\n').filter((line) => line !== `import ${path};`).join('\n')}\n${body}\n`; };
+	file(n.pose, `public class ${own(n.pose)} {}`);
+	file(n.consumer, `public record ${own(n.consumer)}(String of) {}`);
+	file(n.overlay, `public class OverlayTexture { public static final int ${m ? 'NO_OVERLAY' : 'DEFAULT_UV'} = 655360; }`);
+	file(n.entity, 'public class Entity {}');
+	file(n.id, `public record ${own(n.id)}(String path) { ${old ? `public ${own(n.id)}(String space, String path) { this(space + ":" + path); }` : `public static ${own(n.id)} ${m ? 'fromNamespaceAndPath' : 'of'}(String space, String path) { return new ${own(n.id)}(space + ":" + path); }`} }`);
+	file(n.type, `public record ${own(n.type)}(String of) { public static ${own(n.type)} ${m ? 'eyes' : 'getEyes'}(${own(n.id)} id) { return new ${own(n.type)}("eyes " + id.path()); } public static ${own(n.type)} ${m ? 'entityCutoutNoCull' : 'getEntityCutoutNoCull'}(${own(n.id)} id) { return new ${own(n.type)}("cutout " + id.path()); } }`);
+	file(n.buffers, `public interface ${own(n.buffers)} { ${own(n.consumer)} getBuffer(${own(n.type)} type); }`);
+	file(n.model, `public class EntityModel<T extends Entity> { public void ${m ? 'renderToBuffer' : 'render'}(${own(n.pose)} pose, ${own(n.consumer)} to, int light, int overlay${old ? ', float r, float g, float b, float a' : ''}) { System.out.println(to.of() + " " + light); } }`);
+	file(n.parent, `public interface ${own(n.parent)}<T extends Entity, M extends EntityModel<T>> { M getModel(); }`);
+	file(n.base, `public abstract class ${own(n.base)}<T extends Entity, M extends EntityModel<T>> { private final ${own(n.parent)}<T, M> parent; public ${own(n.base)}(${own(n.parent)}<T, M> parent) { this.parent = parent; } public M ${m ? 'getParentModel' : 'getContextModel'}() { return parent.getModel(); } public abstract void render(${own(n.pose)} pose, ${own(n.buffers)} buffers, int light, T entity, float a, float b, float c, float d, float e, float f); }`);
+	file('check.Layer', `public class Layer { public static void main(String[] args) { EntityModel<Entity> model = new EntityModel<>(); ${own(n.parent)}<Entity, EntityModel<Entity>> parent = () -> model;
+		var layer = new com.example.client.model.ThingEffectLayer<Entity, EntityModel<Entity>>(parent);
+		for (float age : new float[] {0, 2.9F, 3, 17.5F, 18}) layer.render(new ${own(n.pose)}(), type -> new ${own(n.consumer)}(type.of()), 7, new Entity(), 0, 0, 0, age, 0, 0); } }`);
+	return files;
+}
+
 /** The same for a block: a class made of the lines that bb_export prints, and what it answers for each direction. */
 export function blockStubs(mappings: Mappings, lines: string[]): Record<string, string> {
 	const m = mappings === 'mojmap';

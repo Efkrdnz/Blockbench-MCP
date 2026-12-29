@@ -46,12 +46,12 @@ export default defineFeature({
 	},
 });
 
-function setBone(bone: BB.Group, fields: Partial<BoneFields>): void {
+export function setBone(bone: BB.Group, fields: Partial<BoneFields>): void {
 	if (fields.name !== undefined) bone.name = fields.name;
 	if (fields.pivot) bone.origin = [...fields.pivot];
 	if (fields.rotation) bone.rotation = [...fields.rotation];
 }
-function setCube(cube: BB.Cube, fields: Partial<CubeFields>): void {
+export function setCube(cube: BB.Cube, fields: Partial<CubeFields>): void {
 	// First, because it decides what the faces below mean.
 	if (fields.boxUv !== undefined) cube.box_uv = fields.boxUv;
 	for (const key of ['from', 'to', 'origin', 'rotation'] as const) if (fields[key]) cube[key] = [...fields[key]];
@@ -62,7 +62,7 @@ function setCube(cube: BB.Cube, fields: Partial<CubeFields>): void {
 	if (fields.shade !== undefined) cube.shade = fields.shade;
 	if (fields.faces) setFaces(cube, fields.faces);
 }
-function setFaces(cube: BB.Cube, faces: CubeFields['faces']): void {
+export function setFaces(cube: BB.Cube, faces: CubeFields['faces']): void {
 	for (const [name, data] of Object.entries(faces)) {
 		const face = cube.faces[name as FaceName];
 		if (data.uv) face.uv = [...data.uv];
@@ -73,7 +73,7 @@ function setFaces(cube: BB.Cube, faces: CubeFields['faces']): void {
 }
 
 /** A larger UV space with everything where it was. Each frame of an animated texture gets the new room at its right and lower edge. */
-function grow(project: BB.Project, [width, height]: [number, number]): void {
+export function grow(project: BB.Project, [width, height]: [number, number]): void {
 	const [oldWidth, oldHeight] = [project.texture_width, project.texture_height];
 	for (const texture of Texture.all) {
 		const fine = texture.canvas.width / oldWidth, frames = Math.max(1, Math.round(texture.canvas.height / (oldHeight * fine)));
@@ -112,7 +112,7 @@ function drawOn(texture: BB.Texture, patches: readonly Patch[], uvWidth: number)
 	}
 	finish(texture, width, height);
 }
-function finish(texture: BB.Texture, width: number, height: number): void {
+export function finish(texture: BB.Texture, width: number, height: number): void {
 	texture.width = width;
 	texture.height = height;
 	texture.keep_size = true;

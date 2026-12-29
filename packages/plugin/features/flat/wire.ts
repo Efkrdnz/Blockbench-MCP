@@ -9,6 +9,8 @@ export interface Patch {
 	h: number;
 	/** RGBA as base64. */
 	rgba: string;
+	/** Only this frame, from 0. Left out: all of them. */
+	frame?: number;
 }
 export interface Sketch {
 	label: string;

@@ -84,7 +84,7 @@ export interface JavaOptions {
 	minecraft: MinecraftVersion;
 	mappings: Mappings;
 }
-export const javaClasses = (name: string) => ({ model: `${className(name)}Model`, animations: `${className(name)}Animations` });
+export const javaClasses = (name: string) => ({ model: `${className(name)}Model`, animations: `${className(name)}Animations`, layer: `${className(name)}EffectLayer` });
 
 const float = (value: number, digits = 4): string => {
 	const text = String(Math.round(value * 10 ** digits) / 10 ** digits || 0);
@@ -198,6 +198,50 @@ ${lines.join('\n\n')}
 	@Override
 	public void ${n.setAngles}(T entity, float limbSwing, float limbSwingAmount, float ageInTicks, float netHeadYaw, float headPitch) {
 		${n.reset}
+	}
+}
+`;
+}
+
+const LAYER_NAMES = {
+	mojmap: {
+		imports: ['com.mojang.blaze3d.vertex.PoseStack', 'net.minecraft.client.model.EntityModel', 'net.minecraft.client.renderer.MultiBufferSource', 'net.minecraft.client.renderer.RenderType', 'net.minecraft.client.renderer.entity.RenderLayerParent', 'net.minecraft.client.renderer.entity.layers.RenderLayer', 'net.minecraft.client.renderer.texture.OverlayTexture', 'net.minecraft.resources.ResourceLocation', 'net.minecraft.world.entity.Entity'],
+		base: 'RenderLayer', parent: 'RenderLayerParent', id: 'ResourceLocation', pose: 'PoseStack', buffers: 'MultiBufferSource', type: 'RenderType',
+		glow: 'RenderType.eyes', plain: 'RenderType.entityCutoutNoCull', model: 'getParentModel()', draw: 'renderToBuffer', none: 'OverlayTexture.NO_OVERLAY',
+	},
+	yarn: {
+		imports: ['net.minecraft.client.render.OverlayTexture', 'net.minecraft.client.render.RenderLayer', 'net.minecraft.client.render.VertexConsumerProvider', 'net.minecraft.client.render.entity.feature.FeatureRenderer', 'net.minecraft.client.render.entity.feature.FeatureRendererContext', 'net.minecraft.client.render.entity.model.EntityModel', 'net.minecraft.client.util.math.MatrixStack', 'net.minecraft.entity.Entity', 'net.minecraft.util.Identifier'],
+		base: 'FeatureRenderer', parent: 'FeatureRendererContext', id: 'Identifier', pose: 'MatrixStack', buffers: 'VertexConsumerProvider', type: 'RenderLayer',
+		glow: 'RenderLayer.getEyes', plain: 'RenderLayer.getEntityCutoutNoCull', model: 'getContextModel()', draw: 'render', none: 'OverlayTexture.DEFAULT_UV',
+	},
+} as const;
+/** The class that shows one picture after the other over the model, as the game's own glowing eyes are drawn. */
+export function writeEffectLayer(options: JavaOptions, textures: { path: string; frames: number; ticks: number; glow: boolean }): string {
+	const n = LAYER_NAMES[options.mappings], name = javaClasses(options.name).layer, { path, frames, ticks, glow } = textures;
+	const colour = options.minecraft === '1.20.1' ? ', 1.0F, 1.0F, 1.0F, 1.0F' : '';
+	return `package ${options.package};
+
+${n.imports.map((name) => `import ${name};`).join('\n')}
+
+${note(options)}
+public class ${name}<T extends Entity, M extends EntityModel<T>> extends ${n.base}<T, M> {
+	private static final int TICKS_PER_FRAME = ${ticks};
+	private static final ${n.type}[] FRAMES = new ${n.type}[${frames}];
+
+	static {
+		for (int i = 0; i < FRAMES.length; i++) {
+			FRAMES[i] = ${glow ? n.glow : n.plain}(${NAMES[options.mappings].location[options.minecraft](options.modId, `${path}`).replace(/"([^"]*)#([^"]*)"\)$/, '"$1" + (i + 1) + "$2")')});
+		}
+	}
+
+	public ${name}(${n.parent}<T, M> parent) {
+		super(parent);
+	}
+
+	@Override
+	public void render(${n.pose} pose, ${n.buffers} buffers, int light, T entity, float limbSwing, float limbSwingAmount, float partialTick, float ageInTicks, float netHeadYaw, float headPitch) {
+		${n.type} frame = FRAMES[(int) (ageInTicks / TICKS_PER_FRAME) % FRAMES.length];
+		this.${n.model}.${n.draw}(pose, buffers.getBuffer(frame), ${glow ? '15728880' : 'light'}, ${n.none}${colour});
 	}
 }
 `;

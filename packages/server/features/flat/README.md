@@ -31,6 +31,8 @@ have flat parts. Mobs: 159 planes, 81 painted on one side, 33 on both, of these 
 
 `packages/quality/src/flat.ts` holds the checks: `flat.behind`, `flat.card`, `flat.hover`.
 
+A `Picture` can carry further frames (`more`). `sheet.ts` then takes room for all of them at once and packs in half pixels when it is asked to; `features/effects` uses both.
+
 ## Known weak spots
 
 - A plane is a line when seen from its edge. The tool names wings and free-standing planes for which this will show, it cannot change it.
