@@ -432,3 +432,18 @@ test('the leg the guide shows is no slab, and the chain in it builds', () => {
 	const slab = build(mob(), { label: 'x', bones: [{ name: 'body' }, { name: 'left_leg', parent: 'body', mirror: true }], cubes: [flank, { name: 'left_leg', bone: 'left_leg', from: [-7, 5, -7], size: [5, 12, 8] }] }).after;
 	expect(review(slab, { stage: 'form', rules: ['geo.slab_limb'] }).findings).toHaveLength(2);
 });
+
+test('a bone and a cube of the same name: the fields say which, or the answer names both', () => {
+	const { after } = build(mob(), { label: 'x', bones: [{ name: 'left_leg' }], cubes: [{ name: 'left_leg', bone: 'left_leg', from: [-4, 0, -2], size: [3, 8, 4] }] });
+	const { after: longer } = edit(after, { label: 'x', change: [{ ref: 'left_leg', size: [3, 10, 4] }, { ref: 'left_leg', pivot: [-2, 9, 0] }] });
+	expect((get(longer, 'cubes', 'left_leg') as Snapshot['cubes'][number]).to).toEqual([-1, 10, 2]);
+	expect((get(longer, 'bones', 'left_leg') as Snapshot['bones'][number]).pivot).toEqual([-2, 9, 0]);
+	const failed = (() => { try { edit(after, { label: 'x', change: [{ ref: 'left_leg', move: [0, 1, 0] }] }); } catch (error) { return error as { code: string; next: string }; } })();
+	expect(failed).toMatchObject({ code: 'AMBIGUOUS', next: expect.stringMatching(/left_leg~\w{6} for the bone[^]*left_leg~\w{6} for the cube/) });
+});
+
+test('what mirror makes at the end cannot be used in the same call, and the answer says so', () => {
+	const arm = { bones: [{ name: 'left_hand', mirror: true }], cubes: [{ name: 'left_palm', bone: 'left_hand', from: [-6, 8, -1] as Vec3, size: [2, 3, 2] as Vec3 }, { name: 'hook', bone: 'right_hand', from: [4, 6, -1] as Vec3, size: [1, 2, 1] as Vec3 }] };
+	expect(() => build(mob(), { label: 'x', ...arm })).toThrow(/right_hand does not exist yet: `mirror` makes it at the end/);
+	expect(() => build(mob(), { label: 'x', ...arm, cubes: [{ ...arm.cubes[1], bone: 'tail' }] })).toThrow(/No bone matches "tail"/);
+});
