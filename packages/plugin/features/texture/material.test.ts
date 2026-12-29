@@ -126,6 +126,23 @@ describe('material', () => {
 		second.paint({ op: 'planes', on: everything(covered), ramp: 'hide', level: 3 });
 		expect([second.rows('c1.up')[0][0], second.rows('c2.up')[0][0]]).toEqual([3, 4]);
 	});
+	test('a short coat stays calm, and its flecks sink towards the tail on both flanks', () => {
+		const body = model({ from: [0, 0, 0], to: [10, 14, 32] }), { paint, rows } = painter(body);
+		paint({ op: 'material', on: everything(body), kind: 'coat', ramp: 'hide', level: 4, fade: 0 });
+		for (const [face, tail] of [['east', -1], ['west', 1]] as const) {
+			const flank = rows(`c1.${face}`), marks = flank.flat().filter((shade) => shade !== 4).length / flank.flat().length;
+			expect(marks, face).toBeGreaterThan(0.03);
+			expect(marks, face).toBeLessThan(0.14);
+			// Where a fleck steps down a row, the lower half lies nearer to the tail.
+			let back = 0, front = 0;
+			for (let y = 0; y < 13; y++) for (let x = 1; x < 31; x++) if (flank[y][x] < 4 && flank[y + 1][x] === 4) {
+				back += Number(flank[y + 1][x + tail] < 4);
+				front += Number(flank[y + 1][x - tail] < 4);
+			}
+			expect(back, face).toBeGreaterThan(front);
+		}
+		expect(new Set(rows('c1.north').flat())).toEqual(new Set([4]));
+	});
 	test('from and rows limit it, holes cut through', () => {
 		const shape = model({ from: [0, 0, 0], to: [8, 8, 8] });
 		const { paint, rows, notes } = painter(shape);

@@ -301,7 +301,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 }
 
 /** Animals are light on the back and dark at the feet. Without that every leg looks like every other part. */
-const FADE: Partial<Record<MaterialName, number>> = { fur: 2, skin: 1, scales: 1, feathers: 1 };
+const FADE: Partial<Record<MaterialName, number>> = { fur: 2, coat: 2, skin: 1, scales: 1, feathers: 1 };
 function footOf(cubes: readonly Cube[], form: Form): [number, number] {
 	const heights = [...new Set(cubes)].flatMap((cube) => form.corners(cube).map(([, y]) => y));
 	return [Math.min(...heights), Math.max(...heights)];
