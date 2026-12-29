@@ -66,18 +66,23 @@ test('a file becomes named bones and few cubes, one undo step for each call', as
 	expect(opened.text).toMatch(/PLY, \d+ triangles.*painted corners; the same left and right/);
 	expect(opened.images).toHaveLength(1);
 	expect((await snapshot()).cubes).toHaveLength(0);
-	const legs = [...opened.text.matchAll(/^- (left_part\d+) on/gm)].map(([, name]) => name);
-	expect(legs).toHaveLength(2);
+	// The file calls nothing anything. Where the parts are gives them their first names, and it is said that those are guesses.
+	expect(opened.text).toMatch(/names from where the parts are: body, .*front_leg.*\(correct them\)/);
+	const legs = [...opened.text.matchAll(/^- (left_\w+_leg) on/gm)].map(([, name]) => name);
+	expect(legs.sort()).toEqual(['left_front_leg', 'left_hind_leg']);
 	const before = await steps();
-	await rig.tool('bb_mesh', { action: 'parts', rename: { [legs[0]]: 'left_front_leg', [legs[1]]: 'left_hind_leg' } });
+	await rig.tool('bb_mesh', { action: 'parts', rename: { left_front_leg: 'left_foreleg' } });
 	expect(await steps()).toBe(before);
 
 	const { text, images } = await rig.tool('bb_cast', { what: 'shape' });
 	expect(await steps()).toBe(before + 1);
 	expect(images).toHaveLength(1);
-	expect(text).toMatch(/Outlines that match: front_left 9\d%|front 9\d%|front 100%/);
+	// From the front a little less than all: the legs stand half a pixel out of the body on purpose.
+	const [front, left, top] = [...text.matchAll(/(front|left|top) (\d+)%/g)].map(([, , share]) => Number(share));
+	expect(front).toBeGreaterThanOrEqual(80);
+	expect(Math.min(left, top)).toBeGreaterThanOrEqual(90);
 	const shaped = await snapshot();
-	expect(shaped.bones.map(({ name }) => name)).toEqual(expect.arrayContaining(['left_front_leg', 'right_front_leg', 'left_hind_leg', 'right_hind_leg']));
+	expect(shaped.bones.map(({ name }) => name)).toEqual(expect.arrayContaining(['left_foreleg', 'right_foreleg', 'left_hind_leg', 'right_hind_leg']));
 	expect(boxes(shaped)).toContain('6x6x16');
 	expect(shaped.cubes.length).toBeLessThanOrEqual(10);
 
@@ -103,26 +108,26 @@ test('called again it rebuilds in place: no second set of bones, and what the us
 	const first = await snapshot();
 	await rig.user('hat', () => void new Cube({ name: 'hat', from: [-2, 30, -2], to: [2, 32, 2] }).init().addTo(undefined as never));
 	const [big] = first.bones;
-	await rig.tool('bb_mesh', { action: 'parts', rename: { [big.name]: 'body' }, set: { body: { cubes: 1 } } });
+	await rig.tool('bb_mesh', { action: 'parts', rename: { [big.name]: 'trunk' }, set: { trunk: { cubes: 1 } } });
 	await rig.tool('bb_cast', { what: 'shape' });
 	const second = await snapshot();
-	expect(second.bones.filter(({ name }) => name === 'body')).toHaveLength(1);
+	expect(second.bones.filter(({ name }) => name === 'trunk')).toHaveLength(1);
 	expect(second.bones.some(({ name }) => name === big.name)).toBe(false);
 	expect(second.bones).toHaveLength(first.bones.length);
 	// The same bone, so its animations stay.
-	expect(second.bones.find(({ name }) => name === 'body')!.uuid).toBe(big.uuid);
+	expect(second.bones.find(({ name }) => name === 'trunk')!.uuid).toBe(big.uuid);
 	expect(second.cubes.some(({ name }) => name === 'hat')).toBe(true);
 });
 
 test('another session, or the same one after a restart, goes on where this one stopped', async () => {
 	await start();
-	await rig.tool('bb_mesh', { action: 'open', path: 'dog.ply', size: 28, up: 'y', front: '-z', rename: { part1: 'body' } });
+	await rig.tool('bb_mesh', { action: 'open', path: 'dog.ply', size: 28, up: 'y', front: '-z', rename: { body: 'trunk' } });
 	const later = await rig.another('later');
 	try {
 		const { text } = await later.tool('bb_mesh', { action: 'parts' });
-		expect(text).toMatch(/^- body \(root\)/m);
+		expect(text).toMatch(/^- trunk \(root\)/m);
 		await later.tool('bb_cast', { what: 'shape' });
-		expect((await snapshot()).bones.some(({ name }) => name === 'body')).toBe(true);
+		expect((await snapshot()).bones.some(({ name }) => name === 'trunk')).toBe(true);
 	} finally {
 		await later.close();
 	}

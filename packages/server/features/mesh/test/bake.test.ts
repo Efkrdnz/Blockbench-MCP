@@ -5,7 +5,7 @@ import { cloudOf, reduce, sample, type FaceMap } from '../bake.ts';
 import { openMesh } from '../open.ts';
 import { free, meshOf, placed, type Solid } from './make.ts';
 
-const map = (w: number, h: number, colour: (x: number, y: number) => readonly number[], stuff = -1): FaceMap => ({ cube: { uuid: `${w}${h}${stuff}` } as never, face: 'north', w, h, rgb: Float32Array.from({ length: w * h }, (_, i) => i).length ? Float32Array.from(Array.from({ length: w * h }, (_, i) => colour(i % w, Math.floor(i / w))).flat()) : new Float32Array(), solid: new Uint8Array(w * h).fill(1), stuff: new Int16Array(w * h).fill(stuff) });
+const map = (w: number, h: number, colour: (x: number, y: number) => readonly number[], stuff = -1): FaceMap => ({ cube: { uuid: `${w}${h}${stuff}` } as never, face: 'north', fine: 1, kind: 'soft', w, h, rgb: Float32Array.from({ length: w * h }, (_, i) => i).length ? Float32Array.from(Array.from({ length: w * h }, (_, i) => colour(i % w, Math.floor(i / w))).flat()) : new Float32Array(), solid: new Uint8Array(w * h).fill(1), stuff: new Int16Array(w * h).fill(stuff) });
 const hexes = ({ pictures }: ReturnType<typeof reduce>) => [...pictures.values()].flatMap((faces) => Object.values(faces).flatMap(({ w, h, data }) => Array.from({ length: w * h }, (_, i) => [...data.subarray(i * 4, i * 4 + 3)].map((v) => v.toString(16).padStart(2, '0')).join(''))));
 
 test('two paints with noise become two ramps, and every pixel is one of their shades', () => {

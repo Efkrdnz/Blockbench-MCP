@@ -9,7 +9,7 @@ import { planBuild } from '../modeling/build.ts';
 import type { DraftCube } from '../modeling/draft.ts';
 import { cloudOf, reduce, sample } from './bake.ts';
 import { castAll } from './cast.ts';
-import { paintOn, pickTexture } from './colour.ts';
+import { fineOf, paintOn, pickTexture } from './colour.ts';
 import { compared, keep, kindOf, turningOf, type Memory } from './memory.ts';
 import type { Opened } from './open.ts';
 import { toBuild } from './plan.ts';
@@ -49,13 +49,14 @@ export async function shape(ctx: ToolContext, memory: Memory, { label, cubes }: 
 			texture = value;
 		} else ({ stale } = (await ctx.call<Applied>('modeling.apply', change)).value);
 		if (stale) continue;
-		await keep(ctx, memory, { ext: { ...snapshot.meta.ext, mesh: memory.kept, meshMade: input.bones.map(({ name }) => name) } });
+		await keep(ctx, memory, { ext: { ...snapshot.meta.ext, mesh: memory.kept, meshMade: input.bones.map(({ name }) => name), meshSheets: sheets } });
 		for (const part of opened.parts) part.made = part.name;
 		const told = casts.filter(({ why, form, gap }) => why || form !== 'boxes' || gap).map(({ part, form, why, gap }) => `${part.name}: ${form === 'bent' ? 'a bent row' : form === 'sheet' ? 'a flat plane' : 'boxes'}${why ? `, ${why}` : ''}${gap ? `; does not touch ${part.parent}` : ''}`);
+		const fewer = casts.filter(({ part, cubes: made }) => part.boxes && made.length < part.boxes).map(({ part, cubes: made }) => `${part.name} ${made.length} of ${part.boxes}`);
 		const result = await compared(ctx, opened, undefined, 'clay'), count = casts.reduce((sum, one) => sum + one.cubes.length, 0);
 		return {
 			...result,
-			text: [`${count} cubes in ${casts.length} bones, level ${detail} (usual ${LEVELS[detail].usual[kind].join(' to ')}).`, ...(told.length ? [`Not plain boxes: ${told.join('; ')}.`] : []), ...plan.lines, result.text].join('\n'),
+			text: [`${count} cubes in ${casts.length} bones, level ${detail} (usual ${LEVELS[detail].usual[kind].join(' to ')}).`, ...(count < LEVELS[detail].usual[kind][0] ? ['Fewer than usual for the level, because the file itself is plain there. Keep these as the ground and add what a modeller would: layers of fur or plates, brows, toes, straps, trim.'] : []), ...(fewer.length ? [`Asked for more cubes than the form has a use for: ${fewer.join(', ')}.`] : []), ...(told.length ? [`Not plain boxes: ${told.join('; ')}.`] : []), ...plan.lines, result.text].join('\n'),
 			snapped: plan.snaps.list,
 			next: `Judge the lower row as an art director: does it read at once, does every cube earn its place, does something stick out oddly? Too few or too many: detail in bb_brief, or cubes per part with bb_mesh parts, set. ${snapshot.project.format === 'java_block' && !texture ? 'Then bb_uv trim, ' : 'Then '}bb_cast colour${texture ? ': only the planes have their picture so far, the rest is not painted yet, whatever the findings say' : ''}.`,
 		};
@@ -72,9 +73,9 @@ function isInside(snapshot: Snapshot, ref: string, uuid: string): boolean {
 function sketchSheets(opened: Opened, snapshot: Snapshot, change: ReturnType<typeof planBuild>['change'], flat: Extract<Creation, { kind: 'cube' }>[]): Sketch {
 	const cubes = flat.map(({ uuid, parent, fields }): DraftCube => ({ kind: 'cube', uuid, parent, ...structuredClone(fields), faces: Object.fromEntries((['north', 'east', 'south', 'west', 'up', 'down'] as FaceName[]).map((face) => [face, { uv: [0, 0, 0, 0], rotation: 0, cullface: '', tint: -1, ...fields.faces[face] }])) as DraftCube['faces'] }));
 	const like = asSnapshotCubes(snapshot, change.create, cubes);
-	const { pictures } = reduce(sample(opened, cloudOf(opened), like.snapshot, like.cubes), { ramps: 4 });
-	const known = pickTexture(snapshot), uuid = known?.uuid ?? randomUUID();
-	const layout = paintOn(snapshot, known, uuid, cubes.map((cube) => ({ cube, faces: pictures.get(cube.uuid) ?? {} })), new Set());
+	const known = pickTexture(snapshot), uuid = known?.uuid ?? randomUUID(), fine = fineOf(snapshot, known);
+	const { pictures } = reduce(sample(opened, cloudOf(opened), like.snapshot, like.cubes, fine), { ramps: 4 });
+	const layout = paintOn(snapshot, known, uuid, cubes.map((cube) => ({ cube, faces: pictures.get(cube.uuid) ?? {} })), new Set(), fine);
 	for (const one of flat) {
 		const cube = cubes.find((c) => c.uuid === one.uuid)!;
 		one.fields.uvOffset = cube.uvOffset;

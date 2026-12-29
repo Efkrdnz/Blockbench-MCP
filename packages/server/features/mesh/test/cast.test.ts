@@ -26,7 +26,7 @@ describe('a creature in one lump', () => {
 		expect(boxes(casts).length).toBeLessThanOrEqual(10);
 		expect(boxes(casts).every(({ frame }) => frame.rotation.every((v) => v === 0))).toBe(true);
 		expect(boxes(casts).some(({ box }) => box.size.join() === '6,6,16')).toBe(true);
-		expect(reachOf(casts)).toEqual([[-3, 3], [0, 17], [-14, 14]]);
+		expect(reachOf(casts)).toEqual([[-3.5, 3.5], [0, 17], [-14, 14]]);
 	});
 
 	test('twins are exact mirror images', () => {
