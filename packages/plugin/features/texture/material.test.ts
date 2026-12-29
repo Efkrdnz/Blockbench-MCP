@@ -5,7 +5,7 @@ import { Colors } from './color.ts';
 import { Form } from './form.ts';
 import { MATERIALS } from './material.ts';
 import { FINE_TILES } from './fine.ts';
-import { applyOps, closeSeams, readPixel, type Bitmap, type PaintOp } from './ops.ts';
+import { applyOps, closeSeams, readPixel, type Bitmap, type Maker, type PaintOp } from './ops.ts';
 import { sideSurface, type Side } from './side.ts';
 import { faceSurface, type Sheet, type Surface } from './surface.ts';
 import { TILES } from './tiles.ts';
@@ -27,7 +27,7 @@ function model(...boxes: { from: Vec3; to: Vec3; rotation?: Vec3 }[]): Snapshot 
 	});
 	return { ...fixture('creature'), bones: [], others: [], cubes: cubes.map((c) => ({ ...c, parent: null })) };
 }
-function painter(snapshot: Snapshot, sheet: Sheet = SHEET) {
+function painter(snapshot: Snapshot, sheet: Sheet = SHEET, fresh?: Map<number, Maker>) {
 	const bitmap: Bitmap = { width: sheet.width, height: sheet.height, data: new Uint8ClampedArray(sheet.width * sheet.height * 4) };
 	const colors = new Colors(PALETTE), form = new Form(snapshot), notes: string[] = [];
 	const known = new Map<Surface, { cube: Cube; face: FaceName }>();
@@ -49,7 +49,7 @@ function painter(snapshot: Snapshot, sheet: Sheet = SHEET) {
 		notes, seenFrom,
 		seams: () => snapshot.cubes.forEach((part) => closeSeams(part, { face: (c, side) => surfaceOf(`${c.name}.${side}`)[0] ?? null, plot, form: () => form, colors, bitmap }, (at, color) => void bitmap.data.set(color, at * 4))),
 		paint: (...steps: PaintOp[]) =>
-			applyOps(steps, { bitmap, colors, notes, touched: new Set(), surfaces: (on, side) => (side ? [seenFrom(side, on)] : on.flatMap(surfaceOf)), form: () => form, plot, face: (part, side) => surfaceOf(`${part.name}.${side}`)[0] ?? null }),
+			applyOps(steps, { bitmap, colors, notes, fresh, touched: new Set(), surfaces: (on, side) => (side ? [seenFrom(side, on)] : on.flatMap(surfaceOf)), form: () => form, plot, face: (part, side) => surfaceOf(`${part.name}.${side}`)[0] ?? null }),
 		/** Shade numbers from 1, 0 for empty. */
 		rows: (target: string) => {
 			const [surface] = surfaceOf(target);
@@ -125,6 +125,31 @@ describe('material', () => {
 		const second = painter(covered);
 		second.paint({ op: 'planes', on: everything(covered), ramp: 'hide', level: 3 });
 		expect([second.rows('c1.up')[0][0], second.rows('c2.up')[0][0]]).toEqual([3, 4]);
+	});
+	test('a short coat stays calm, and its flecks sink towards the tail on both flanks', () => {
+		const body = model({ from: [0, 0, 0], to: [10, 14, 32] }), { paint, rows } = painter(body);
+		paint({ op: 'material', on: everything(body), kind: 'coat', ramp: 'hide', level: 4, fade: 0 });
+		for (const [face, tail] of [['east', -1], ['west', 1]] as const) {
+			const flank = rows(`c1.${face}`), marks = flank.flat().filter((shade) => shade !== 4).length / flank.flat().length;
+			expect(marks, face).toBeGreaterThan(0.03);
+			expect(marks, face).toBeLessThan(0.14);
+			// Where a fleck steps down a row, the lower half lies nearer to the tail.
+			let back = 0, front = 0;
+			for (let y = 0; y < 13; y++) for (let x = 1; x < 31; x++) if (flank[y][x] < 4 && flank[y + 1][x] === 4) {
+				back += Number(flank[y + 1][x + tail] < 4);
+				front += Number(flank[y + 1][x - tail] < 4);
+			}
+			expect(back, face).toBeGreaterThan(front);
+		}
+		expect(new Set(rows('c1.north').flat())).toEqual(new Set([4]));
+	});
+	test('the light of a call leaves a blade of many pieces alone, and knows what a hand paints on it', () => {
+		const blade = model(...Array.from({ length: 6 }, (_, i) => ({ from: [i * 0.25, i * 4, 0] as Vec3, to: [i * 0.25 + 4, i * 4 + 4, 1] as Vec3 }))), all = everything(blade);
+		const fresh = new Map<number, Maker>(), p = painter(blade, SHEET, fresh);
+		p.paint({ op: 'material', on: all, kind: 'blade', ramp: 'hide', level: 4, edge: 'left' });
+		expect(new Set(fresh.values())).toEqual(new Set(['lit']));
+		p.paint({ op: 'dots', on: ['c3.north'], points: [[1, 1]], color: 'hide.2' });
+		expect([...fresh.values()].filter((maker) => maker === 'hand')).toHaveLength(1);
 	});
 	test('from and rows limit it, holes cut through', () => {
 		const shape = model({ from: [0, 0, 0], to: [8, 8, 8] });

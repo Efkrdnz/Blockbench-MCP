@@ -50,7 +50,8 @@ export interface PaintOp {
 }
 
 /** material and planes; a plain fill; or drawn pixel by pixel. */
-export type Maker = 'ground' | 'fill' | 'hand';
+/** lit: a long blade out of many pieces, whose light runs along all of them. Edges of the single pieces would show how it is built. */
+export type Maker = 'ground' | 'fill' | 'hand' | 'lit';
 
 export interface OpContext {
 	bitmap: Bitmap;
@@ -95,7 +96,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 			bitmap.data.set(color[3] === 0 ? CLEAR : color, at * 4);
 			ctx.touched.add(at);
 			if (op.op === 'shade' || op.op === 'light') return;
-			if (color[3]) ctx.fresh?.set(at, op.op === 'material' || op.op === 'planes' ? 'ground' : op.op === 'fill' ? 'fill' : 'hand');
+			if (color[3]) ctx.fresh?.set(at, op.kind === 'blade' && limb && limb.pieces > 4 ? 'lit' : op.op === 'material' || op.op === 'planes' ? 'ground' : op.op === 'fill' ? 'fill' : 'hand');
 			else ctx.fresh?.delete(at);
 		};
 		/** On a picture of a whole side one place can stand for several pixels. */
@@ -301,7 +302,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 }
 
 /** Animals are light on the back and dark at the feet. Without that every leg looks like every other part. */
-const FADE: Partial<Record<MaterialName, number>> = { fur: 2, skin: 1, scales: 1, feathers: 1 };
+const FADE: Partial<Record<MaterialName, number>> = { fur: 2, coat: 2, skin: 1, scales: 1, feathers: 1 };
 function footOf(cubes: readonly Cube[], form: Form): [number, number] {
 	const heights = [...new Set(cubes)].flatMap((cube) => form.corners(cube).map(([, y]) => y));
 	return [Math.min(...heights), Math.max(...heights)];
@@ -330,7 +331,7 @@ export function lightFace(surface: Surface, plot: Plot, edges: Edges, { form, co
 	for (let y = 0; y < surface.height; y++) {
 		for (let x = 0; x < surface.width; x++) {
 			const at = surface.at(x, y);
-			if (at < 0 || done.has(at) || (only && !only.has(at))) continue;
+			if (at < 0 || done.has(at) || (only && !only.has(at)) || only?.get(at) === 'lit') continue;
 			done.add(at);
 			const now = readPixel(bitmap, at);
 			if (now[3] === 0 || isAccent(colors, now)) continue;

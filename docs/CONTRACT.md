@@ -122,6 +122,7 @@ error finding stands. Everything else is advice.
 | bb_guide | craft notes, everybody |
 | bb_effect (`effects.apply`) | effects, round 3. `ext.effects[name] = {kind, frames, frametime, glow, texture?}`, cubes are called `<name>_<number>` |
 | bb_reference, bb_trace, bb_skin, bb_match | pictures, round 3. `ext.reference` |
+| bb_mesh, bb_cast | 3D files (GLB, FBX, OBJ, STL, PLY), round 3. `ext.mesh` |
 
 `features/context`, `features/vision` and `features/modeling` hold thin first versions for the end-to-end test. Their owners
 replace them completely, keeping the tool names.

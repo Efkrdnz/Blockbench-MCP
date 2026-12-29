@@ -23,6 +23,8 @@ export interface SwordShape {
 	tip: 'slant' | 'point' | 'clip';
 	/** Angles come in steps of this, 0 for free. */
 	step: number;
+	/** With such steps a bend is one corner. Fine: quarter pixels before and behind it make an arc of the two halves. */
+	fine: boolean;
 }
 export type SwordBox = Omit<BladeBox, 'row'> & { row: 'back' | 'edge' | 'tip' };
 type Part = Rect & Pick<SwordBox, 'row'>;
@@ -34,6 +36,8 @@ interface Piece {
 interface Line {
 	pieces: (Piece & { back: number; ahead: number })[];
 	points: Flat[];
+	/** The same with both corners of every step aside. */
+	outline: Flat[];
 }
 type Curve = (u: number) => number;
 interface Fit {
@@ -53,25 +57,67 @@ interface Fit {
 }
 /** In whole pixels nothing ends exactly where it should. Under a hair of this nobody sees it. */
 const HAIR = 0.05;
+/** A step aside: seen at arm's length it is less than a pixel of the screen, where half a pixel already reads as a saw. */
+const ASIDE = 0.25;
 /** Whole lengths miss the outline by this much at most, so what is open there is no hole. */
 const EDGE = 0.14;
 
 /** Joins pieces that reach from `low` to `high` across the line, so that no bend opens: both reach on until their outer corners meet. */
 function join(start: Flat, pieces: Piece[], low: number, high: number): Line {
-	const line: Line = { pieces: pieces.map((piece) => ({ ...piece, back: 0, ahead: 0 })), points: [start] };
+	const line: Line = { pieces: pieces.map((piece) => ({ ...piece, back: 0, ahead: 0 })), points: [start], outline: [start] };
 	line.pieces.forEach((piece, i) => {
 		const next = line.pieces[i + 1];
 		if (next) piece.ahead = next.back = ((next.angle > piece.angle ? -low : high) * sin(Math.abs(next.angle - piece.angle) / 2)) / cos(Math.abs(next.angle - piece.angle) / 2);
 		line.points.push(go(line.points[i], piece.angle, piece.length - piece.back - piece.ahead));
 	});
+	line.outline = line.points;
 	return line;
 }
+const samples = (until: number, count: number) => Array.from({ length: count }, (_, i) => (until * (i + 1)) / count);
+/** The curve as an arc: turned as rarely as the angles allow, and in between a quarter of a pixel aside wherever it drifts off. */
+function arc(curve: Curve, { low, high, until, last, end, root = 0, against }: Fit, step: number): Line {
+	interface Way { cost: number; at: Flat; angle: number; back: number; turns: number; line: Line }
+	const start: Flat = [root, curve(0)], most = Math.max(last, 12);
+	let ways: Way[] = [{ cost: 0, at: start, angle: 0, back: 0, turns: 0, line: { pieces: [], points: [start], outline: [start] } }], best: Way | undefined;
+	const way = Math.sign(curve(until) - curve(0));
+	// Where the curve has turned half as far, a corner needs the fewest steps.
+	const corner = samples(until, 40).find((u) => Math.abs(curve(u + 0.5) - curve(u - 0.5)) > sin(step / 2) / cos(step / 2)) ?? until;
+	while (ways.length) {
+		const next = new Map<string, Way>();
+		for (const { cost, at, angle, back, turns, line } of ways) for (const move of ['aside', 'turn', 'end'] as const) for (let length = move === 'end' ? last : 1; length <= (move === 'end' ? until : most); length++) {
+			const turned = angle + way * step, half = step / 2;
+			if (move === 'turn' && (Math.abs(turned) > 45 || turns)) break;
+			const ahead = move === 'turn' ? ((way > 0 ? -low : high) * sin(half)) / cos(half) : 0, shown = length - back - ahead;
+			if (shown < 0.7) continue;
+			const to = go(at, angle, shown);
+			if (to[0] > until + 0.6) break;
+			if (move === 'end' ? to[0] < until - 0.6 || (end !== undefined && end !== angle) : to[0] > until - last * 0.8) continue;
+			let off = 0;
+			for (const t of [0.1, 0.3, 0.5, 0.7, 0.9]) off += (at[1] + (to[1] - at[1]) * t - curve(at[0] + (to[0] - at[0]) * t)) ** 2;
+			const point = move === 'aside' ? go(to, angle, 0, turns ? -way * ASIDE : way * ASIDE) : to;
+			const sum = cost + (off * shown) / 5 + 0.03 + (move === 'turn' ? Math.abs(to[0] - corner) * 0.03 : 0) + (move === 'end' ? (to[0] - until) ** 2 * 0.1 + (against?.(to) ?? 0) : 0);
+			const grown: Way = {
+				cost: sum, at: point, angle: move === 'turn' ? turned : angle, back: ahead, turns: turns + Number(move === 'turn'),
+				line: { pieces: [...line.pieces, { angle, length, back, ahead }], points: [...line.points, point], outline: [...line.outline, ...(point === to ? [to] : [to, point])] },
+			};
+			if (move === 'end') {
+				if (!best || sum < best.cost) best = grown;
+				continue;
+			}
+			const key = `${Math.round(point[0] * 4)} ${Math.round((point[1] - curve(point[0])) * 8)} ${grown.angle} ${ahead ? 1 : 0}`, other = next.get(key);
+			if (!other || sum < other.cost) next.set(key, grown);
+		}
+		ways = [...next.values()].filter(({ cost }) => !best || cost < best.cost).sort((a, b) => a.cost - b.cost).slice(0, 40);
+	}
+	return best?.line ?? trace(curve, { low, high, until, last, end, root, against }, step);
+}
 /** Whole-pixel pieces that follow a curve. */
-function trace(curve: Curve, fit: Fit, step: number): Line {
+function trace(curve: Curve, fit: Fit, step: number, fine = false): Line {
 	const { low, high, until, last, end, root = 0, belly, against } = fit, start: Flat = [root, curve(0)], pieces: Piece[] = [];
-	const samples = Array.from({ length: 16 }, (_, i) => (until * (i + 1)) / 16), wanted = samples.map(curve);
+	const at = samples(until, 16), wanted = at.map(curve);
 	const straight = join(start, [{ angle: 0, length: Math.round(until - root) }], low, high);
 	if (wanted.every((v) => Math.abs(v - start[1]) < HAIR)) return straight;
+	if (step && fine) return arc(curve, fit, step);
 	if (!step) {
 		// Every piece aims at the curve where it will end, about 5 px further on.
 		for (let line = join(start, [], low, high); until - line.points.at(-1)![0] > 1.5; line = join(start, pieces, low, high)) {
@@ -83,7 +129,7 @@ function trace(curve: Curve, fit: Fit, step: number): Line {
 	let best = straight, least = Infinity;
 	const rate = ({ points, pieces }: Line) => {
 		let i = 1;
-		const off = samples.map((u, k) => {
+		const off = at.map((u, k) => {
 			while (i < points.length - 1 && points[i][0] < u) i++;
 			const [a, b] = [points[i - 1], points[i]];
 			return a[1] + ((b[1] - a[1]) * (u - a[0])) / (b[0] - a[0]) - wanted[k];
@@ -168,7 +214,7 @@ export function planSword(shape: SwordShape): Sword {
 	return best;
 }
 function drawSword(shape: SwordShape, length: number, thin = 0): Sword {
-	const { width, upper, thickness, curve, ground, double, tip, step } = shape, half = double ? 0.5 : 0, even = upper === width;
+	const { width, upper, thickness, curve, ground, double, tip, step, fine } = shape, half = double ? 0.5 : 0, even = upper === width;
 	const sway: Curve = (u) => -curve * (u / length) ** 2;
 	const wide: Curve = (u) => {
 		const t = upper < width ? u / length : Math.max(0, Math.min(1, (u / length - 0.1) / 0.6));
@@ -179,13 +225,13 @@ function drawSword(shape: SwordShape, length: number, thin = 0): Sword {
 	const height = ({ edge, slope, cap }: Point) => edge * cos(slope) + cap * Math.SQRT1_2;
 
 	const rough = height(choosePoint(upper, shape));
-	const middle = trace(back, { low, high, until: length, last: Math.ceil(rough + 2) }, step), end = middle.pieces.at(-1)!.angle, axis = { at: middle.points.at(-1)!, angle: end };
+	const middle = trace(back, { low, high, until: length, last: Math.ceil(rough + 2) }, step, fine), end = middle.pieces.at(-1)!.angle, axis = { at: middle.points.at(-1)!, angle: end };
 	/** From the middle line to the edge, at its end. */
 	const offset = (at: Flat) => -seen({ at, angle: end }, axis.at)[1] / (1 - half);
 	const until = length - rough * cos(end), belly = upper > width;
 	// A double edge of one width is one row of boxes from side to side.
 	const band = double && even ? trace(back, { low: -width / 2, high: width / 2, until, last: 2, root: -HAIR, end: step ? end : undefined, against: (at) => Math.abs(seen(axis, at)[1]) * 6 }, step) : undefined;
-	const cut = band ?? trace(edge, { low: -ground - 1, high: 0, until, last: 2, root: -HAIR, end: step ? end : undefined, belly, against: (at) => (step ? Math.max(0, choosePoint(offset(at), shape).off - 0.08) * 3 : 0) }, step);
+	const cut = band ?? trace(edge, { low: -ground - 1, high: 0, until, last: 2, root: -HAIR, end: step ? end : undefined, belly, against: (at) => (step ? Math.max(0, choosePoint(offset(at), shape).off - 0.08) * 3 : 0) }, step, fine && !belly);
 
 	// The point grows from where the edge ends.
 	const R = band ? go(cut.points.at(-1)!, end, 0, width / 2) : cut.points.at(-1)!, own = band ? width : offset(R), point = choosePoint(own, shape), { slope, cap, across } = point;
@@ -195,7 +241,7 @@ function drawSword(shape: SwordShape, length: number, thin = 0): Sword {
 	const sides = band ? ([-1, 1] as const).map((side) => cut.points.map((p, i): Flat => {
 		const a = cut.pieces[Math.max(0, i - 1)].angle, b = (cut.pieces[i] ?? cut.pieces[i - 1]).angle;
 		return go(p, (a + b) / 2, 0, (side * width) / 2 / cos((a - b) / 2));
-	})) : [double ? cut.points.map(mirrored) : middle.points, cut.points];
+	})) : [double ? cut.outline.map(mirrored) : middle.outline, cut.outline];
 	const below = (line: Flat[]) => line.filter((p, i) => !i || seen({ at: J, angle: end }, p)[0] < -0.3);
 	const side = { at: sides[0].at(-1)!, angle: end };
 	const ring: Flat[] = [...below(sides[0]), go(side.at, end, seen(side, J)[0]), J, C, P, S, ...sides[1].toReversed()];
@@ -209,7 +255,7 @@ function drawSword(shape: SwordShape, length: number, thin = 0): Sword {
 		if (i === middle.pieces.length - 1) for (; ; box.length = full) {
 			while (box.length > 1 && !clear(box)) box.length--;
 			// Where the blade gets narrow a whole back would end early. With few pieces all of it gets thinner, or the joint shows a ledge.
-			if (box.length > full * 0.4 || box.high - box.low < 2) break;
+			if (box.length > full * 0.4 || box.high - box.low < 2 || (fine && i)) break;
 			if (step && i) return drawSword(shape, length, thin + 1);
 			[box.low, box.high] = double ? [box.low + 0.5, box.high - 0.5] : [box.low, box.high - 1];
 		}
