@@ -27,13 +27,29 @@ const SLACK = 0.35;
 // Names come from the project, its bones and cubes, and the idea in the brief, which is in the language of the user.
 const CUTS = /sword|blade|katana|odachi|sab(er|re)|scimitar|dagger|knife|cleaver|glaive|spear|scythe|sickle|(^|[^x])axe(?!l)|halberd|trident|lance|rapier|k[ıi]l[ıi][cç]|balta|han[cç]er|m[ıi]zrak|t[ıi]rpan|b[ıi][cç]a[kğ]/i;
 const BLUNT = /(^|[^a-z])(war_?hammer|hammer|great_?hammer|mace|club|staff|gun|cannon|rifle|pistol|crossbow|wand|orb|saw|shield|[cç]eki[cç]|g[üu]rz|t[üu]fek|kalkan|rack|stand|stone|table)/i;
-const EFFECT = /lightning|spark|bolt|aura|glow|flame|smoke|trail|effect/i;
+export const EFFECT = /lightning|spark|bolt|aura|glow|flame|smoke|trail|effect/i;
 const PARTS: [SlimPart, RegExp][] = [
 	['claw', /claw|spike|fang|thorn|talon|tooth|teeth|barb/i],
 	['grip', /grip|handle|hilt|shaft|haft|wrap|pommel/i],
 	['guard', /guard|cross|quillon|collar|ricasso|wing|skull|jaw/i],
 	['blade', /blade|edge|tip|fuller|point|spine/i],
 ];
+
+export type Section = NonNullable<NonNullable<Facts['brief']>['forms']>[number]['section'];
+const plain = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9*]+/g, '_');
+/** What the brief says a cube is, by its own name first, then by its bones from the inside out. */
+export function declared(facts: Facts): Map<CubeFacts, { part: string; section: Section }> {
+	const forms = (facts.brief?.forms ?? []).map((form) => ({ ...form, test: new RegExp(`(^|_)${plain(form.part).replace(/^_+|_+$/g, '').replaceAll('*', '.*')}(_|\\d|$)`) })), out = new Map<CubeFacts, { part: string; section: Section }>();
+	if (forms.length) for (const cube of facts.cubes) {
+		const names = [cube.cube.name];
+		for (let at = cube.cube.parent; at; at = facts.bones.get(at)?.parent ?? null) names.push(facts.bones.get(at)?.name ?? '');
+		for (const name of names) {
+			const form = forms.find(({ test }) => test.test(plain(name)));
+			if (form) { out.set(cube, form); break; }
+		}
+	}
+	return out;
+}
 
 interface Slice {
 	depth: number;
@@ -85,17 +101,23 @@ export function slices(all: readonly CubeFacts[]): Slimness | null {
 }
 
 const num = (value: number) => String(Math.round(value * 10) / 10);
-const middle = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1];
-const nameOf = (facts: Facts, cube: CubeFacts) => `${cube.cube.parent ? (facts.bones.get(cube.cube.parent)?.name ?? '') : ''} ${cube.cube.name}`;
+export const middle = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1];
+export const nameOf = (facts: Facts, cube: CubeFacts) => `${cube.cube.parent ? (facts.bones.get(cube.cube.parent)?.name ?? '') : ''} ${cube.cube.name}`;
 const partOf = (facts: Facts, cube: CubeFacts): SlimPart | undefined => {
 	const own = PARTS.find(([, test]) => test.test(cube.cube.name)) ?? PARTS.find(([, test]) => test.test(nameOf(facts, cube)));
 	return own?.[0];
 };
 
-function weapon(facts: Facts, all: readonly CubeFacts[]): Finding[] {
-	const cubes = all.filter((cube) => !EFFECT.test(nameOf(facts, cube))), shape = slices(cubes);
-	if (!shape || shape.length < 12 || cubes.length < 3) return [];
-	const { length, axis } = shape, refs = new Set<Ref>(), said: string[] = [], kept: string[] = [];
+function weapon(facts: Facts, everything: readonly CubeFacts[]): Finding[] {
+	const all = everything.filter((cube) => !EFFECT.test(nameOf(facts, cube))), whole = slices(all);
+	if (!whole || whole.length < 12 || all.length < 3) return [];
+	// A body is as deep as it is, and what sits on it or grows from it as well. Then only what is said to be flat, or is called a blade, has to be thin.
+	const forms = declared(facts), section = (cube: CubeFacts) => forms.get(cube)?.section, full = (cube: CubeFacts) => section(cube) !== undefined && section(cube) !== 'flat';
+	const bodies = all.filter((cube) => full(cube) && !cube.plane && partOf(facts, cube) !== 'grip'), mixed = bodies.length > 0 && Math.max(...[0, 1, 2].map((i) => Math.max(...bodies.map((c) => c.max[i])) - Math.min(...bodies.map((c) => c.min[i])))) > whole.length * 0.2;
+	const cubes = all.filter((cube) => !full(cube) && (!mixed || section(cube) === 'flat' || partOf(facts, cube) === 'blade'));
+	const shape = slices(cubes);
+	if (!shape) return [];
+	const { length } = whole, { axis } = shape, refs = new Set<Ref>(), said: string[] = [], kept: string[] = [];
 	const blame = (part: SlimPart, measured: number, whose: readonly CubeFacts[], what: string) => {
 		const { usual, most } = slim(part, length);
 		if (measured <= most + SLACK) return;
@@ -153,7 +175,7 @@ export const thickRule: Rule = {
 		}
 		const names = [snapshot.project.name, ...snapshot.bones.map(({ name }) => name), ...snapshot.cubes.map(({ name }) => name)].join(' ');
 		const says = `${names} ${facts.brief?.idea ?? ''}`;
-		if (!CUTS.test(says) || BLUNT.test(names)) return [];
+		if (!facts.brief?.forms?.some(({ section }) => section === 'flat') && (!CUTS.test(says) || BLUNT.test(names))) return [];
 		// Items for Java are block models. What fits into a block may be furniture with a blade in it.
 		return facts.kind === 'item' || Math.max(...facts.max.map((v, i) => v - facts.min[i])) > 18 ? weapon(facts, cubes) : [];
 	},

@@ -24,7 +24,7 @@ export const effectInput = z.strictObject({
 	strength: z.enum(STRENGTHS).default('normal').describe('How much of it at once'),
 	frames: z.number().int().min(4).max(16).optional().describe('Default 8'),
 	frametime: z.number().int().min(1).max(20).optional().describe('Ticks per frame. Default electric 2, others 3'),
-	planes: z.number().int().min(1).max(12).optional().describe('At most this many planes. Default 6'),
+	planes: z.number().int().min(1).max(12).optional().describe('At most this many planes. Default 6. With at: 2 crossed ones, 4 stand in a square and give a broad fire or cloud an inside'),
 	glow: z.boolean().optional().describe('Full light in the dark. Default true, smoke false'),
 	density: z.union([z.literal(1), z.literal(2)]).optional().describe('Block and item models: 2 = pixels half as large. Default: as the model'),
 	seed: z.number().int().min(0).max(9999).default(0).describe('Another number draws other shapes with the same settings'),

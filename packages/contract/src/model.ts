@@ -172,6 +172,8 @@ export interface Brief {
 	pixels?: number;
 	shapes?: string[];
 	focalPoint?: string;
+	/** What the main parts are seen along their length, decided before building: a blade is flat, a club is a body. `part` is a name of bones or cubes. */
+	forms?: { part: string; section: 'flat' | 'square' | 'round' | 'around' }[];
 	asymmetry?: string;
 	ramps?: string[];
 	movement?: string;

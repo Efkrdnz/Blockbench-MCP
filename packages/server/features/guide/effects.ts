@@ -6,12 +6,12 @@ export const EFFECTS = [
 	'Which kind:\n'
 	+ '- electric: jumps. Every picture is another bolt: a thick strike, thinner, broken up, a gap. 2 ticks per frame. A bolt that keeps its shape and slides looks like a worm.\n'
 	+ '- aura: flows one way for ever, tongues of different length with 2 or 3 long ones. flow [0,1,0] rises, along the blade it looks like speed. Slow, 3 ticks.\n'
-	+ '- flame: wide foot, bright inside, tips tear off. In a bowl or on a wick with at and size, a cross of two planes.\n'
+	+ '- flame: wide foot, bright inside, tips tear off. In a bowl or on a wick with at and size, a cross of two planes. On a broad top (a burning club, a brazier) planes: 4 stand in a square, so that the fire has an inside from every side; set at on the height of the rim, not on the floor of a hollow, where the walls hide it, and make it as wide as the opening.\n'
 	+ '- sparks: few, 1 or 2 px, for embers and metal. smoke: matte, does not glow. Both leave the model, so a particle does it better.\n'
 	+ '- slash: happens once, on a swing. Always a particle.',
 	'Around: name the parts that carry it, without grip, feet and face. The mask or eyes of a creature stay free. On a blade the bolts run from guard to tip; courses are for a picture you follow or for two poles with a gap between them.',
 	'Strength: people have to recognise the model in a still picture. calm for armour and jewels, normal for a weapon, wild for a boss or a moment. reach about half the width of the blade.',
-	'Seen from the edge, a plane is a line. That is why a blade gets a plane across it. Bodies with depth need planes in two directions, which is the default: do not save planes below 4.',
+	'Seen from the edge, a plane is a line. That is why a blade gets a plane across it. Bodies with depth need planes in two directions, which is the default: do not save planes below 4. The same counts for fire and smoke you draw yourself with bb_draw: form cross, or several planes turned around the middle.',
 	'Pixels: as large as those of the model. density 2 (block and item models) draws finer bolts; good for a weapon close to the camera, wrong on a model with coarse pixels beside plain blocks.',
 	'What the game shows:\n'
 	+ '- Block and item models, 1.20.1 and 1.21.1: a texture with frames and .mcmeta moves everywhere, also in the hand and in the inventory, without code. All copies move in step. Full light needs Forge or NeoForge (the export writes forge_data or neoforge_data). On Fabric and in resource packs it is as bright as its place: a block can give light itself, an item needs code.\n'

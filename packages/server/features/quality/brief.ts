@@ -21,6 +21,7 @@ const STAGE_GOAL: Record<StageId, string> = {
 const has = (value: Brief[keyof Brief]) => (typeof value === 'string' || Array.isArray(value) ? value.length > 0 : value !== undefined);
 const WANTED: [keyof Brief, string][] = [
 	['idea', 'idea: one sentence on what it is and what makes it this one and no other'],
+	['forms', 'forms: which parts are flat (blade) and which are bodies, round or square (club, hammer head, shaft), and what grows around them'],
 	['scale', 'scale: how big next to a player'],
 	['shapes', 'shapes: the one or two forms that carry the silhouette'],
 	['focalPoint', 'focal_point: where the eye goes first'],
@@ -44,6 +45,10 @@ export const brief = defineTool({
 		scale: line(120, 'Size next to a player or block, e.g. "waist high, 1.5 blocks long"'),
 		detail: z.enum(DETAIL).optional().describe('How much form the user wants, from their words in any language. plain: "simple", "vanilla style", many of them at once. standard: nothing said. detailed: "detailed", "more detail", or they list parts such as armour, fingers, teeth. showpiece: a boss, a hero item, "as detailed as possible". Do not raise it by yourself'),
 		shapes: z.array(z.string().min(2).max(80)).min(1).max(4).optional().describe('The one or two forms that carry the silhouette'),
+		forms: z.array(z.strictObject({
+			part: z.string().trim().min(2).max(40).describe('Name that its bone or cubes will have: body, head, thorn, blade, grip'),
+			section: z.enum(['flat', 'square', 'round', 'around']).describe('flat: a sheet of metal, thin from the edge (blade, axe head, guard, wing). round, square: a body, as deep as it is wide (club, mace, hammer head, staff, torch, handle, orb, log). around: grows from a body on all its sides (thorns, spikes, flanges, flames of a torch)'),
+		})).min(1).max(12).optional().describe('For weapons, tools and whatever is made from a picture: what each main part is when you look along its length. A picture does not show depth, so decide it from what the thing IS before you build: wood grain, a hollow burning top, rings or straps that run around it, thorns that point at the viewer mean a body; a ground edge and a point mean a blade. One weapon can have both. If the picture leaves it open, ask the user, or build your best guess and tell them'),
 		focal_point: line(120, 'Where the eye goes first, e.g. "the lantern flame"'),
 		asymmetry: line(160, 'What use or story left on one side, or "none". No moss, cracks or odd boards by reflex'),
 		ramps: z.array(z.string().min(2).max(120)).min(1).max(6).optional().describe('Materials with their shades dark to light, e.g. "moss: #1f3a3d #2f5a41 #4c7a3e #7a9a44"'),
@@ -90,7 +95,9 @@ export const brief = defineTool({
 		if (open.length) text.push(`Still open from ${meta.stage}: ${[...new Set(open.map((f) => f.rule))].join(', ')}. See bb_review.`);
 		// Colours can wait until the shape stands.
 		const early = stageIndex((patch.stage as StageId | undefined) ?? meta.stage) < stageIndex('uv');
-		const missing = WANTED.filter(([key]) => !has(next[key]) && !(early && key === 'ramps')).map(([, what]) => what);
+		// Only a held thing is easily taken for flat. A creature has bodies anyway.
+		const held = /item/.test(meta.target ?? '') || !!meta.ext?.reference;
+		const missing = WANTED.filter(([key]) => !has(next[key]) && !(early && key === 'ramps') && (key !== 'forms' || held)).map(([, what]) => what);
 		return { text: text.join('\n'), next: missing.length ? `Worth deciding now: ${missing.slice(0, 3).join('; ')}.` : undefined };
 	},
 });
@@ -109,6 +116,7 @@ function show(snapshot: Snapshot, brief: Brief | undefined, stage: StageId | und
 	add('Idea', brief.idea);
 	add('Scale', brief.scale);
 	lines.push(detailLine(snapshot, brief, stage));
+	add('Seen along their length', brief.forms?.map(({ part, section }) => `${part} ${section}`).join(', '));
 	add('Shapes', brief.shapes?.join(' / '));
 	add('Focal point', brief.focalPoint);
 	add('Asymmetry', brief.asymmetry);

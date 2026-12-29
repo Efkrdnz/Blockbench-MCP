@@ -222,6 +222,11 @@ export function along(points: readonly Vec3[], reach: number, body: Body, room: 
 
 /** A pair of upright planes over a foot. */
 export function upright(at: Vec3, [w, h]: Vec2, body: Body, most: number, room: Room): Plane[] {
+	// A broad fire: four planes in a square, each a third of the way out, so that it has an inside from every side.
+	if (most >= 4) return [0, 1, 2, 3].map((k) => {
+		const off = (k < 2 ? -1 : 1) * Math.max(1, Math.round(w / 5)), foot = add(at, k % 2 ? [off, 0, 0] : [0, 0, off]), half = w / 2;
+		return read(plane('free', k % 2 ? 'west' : 'north', foot, IDENTITY, k % 2 ? [add(foot, [0, 0, -half]), add(foot, [0, h, half])] : [add(foot, [-half, 0, 0]), add(foot, [half, h, 0])], 0, room), body);
+	});
 	// Turned by 45 degrees against the blocks, as the plants of the game are.
 	const angles = most > 1 ? [45, -45] : [0];
 	const box = [[-w / 2, 0], [w / 2, h]];

@@ -250,25 +250,25 @@ function tongues(scene: Scene): void {
 
 /** Fire that stands by itself: a few tongues that never leave, and licks that tear off. */
 function fire(scene: Scene): void {
-	const { plane: { w, h, origin }, style, layers, roll } = scene, by = BY[style.strength];
+	const { plane: { fine, w, h, origin }, style, layers, roll } = scene, by = BY[style.strength];
 	const foot = Math.min(h, origin[1]), wide = w * 0.8, high = foot * 0.92;
-	const count = clamp(Math.round(3 * (0.7 + by * 0.3)) + (w > 14 ? 1 : 0), 2, 6), two = Math.PI * 2;
+	const count = clamp(Math.round(3 * (0.7 + by * 0.3)) + (w > 14 * fine ? 1 : 0), 2, 6), two = Math.PI * 2;
 	const own = Array.from({ length: count }, (_, i) => {
 		const x = ((i + 0.5) / count - 0.5) * wide * 0.72 + between(roll, -0.06, 0.06) * w;
-		return { x, high: high * (1 - Math.abs(x / wide) * 1.25) * between(roll, 0.72, 0.95), thick: (wide / count) * between(roll, 1.15, 1.6), a: roll() * two, b: roll() * two, turns: roll() < 0.5 ? 1 : 2 };
+		return { x, high: high * (1 - Math.abs(x / wide) * 1.25) * between(roll, 0.72, 0.95), thick: (wide / count) * between(roll, 1.5, 2), a: roll() * two, b: roll() * two, turns: roll() < 0.5 ? 1 : 2 };
 	});
 	layers.forEach((layer, f) => {
 		const turn = (f / layers.length) * two;
 		for (const { x, high, thick, a, b, turns } of own) {
 			const tall = high * (0.84 + 0.16 * Math.sin(turn * turns + a)), sway = w * 0.11;
 			const point = (s: number): Vec2 => [origin[0] + x * (1 - s * 0.35) + Math.sin(turn + b - s * 3.2) * sway * s, foot - tall * s];
-			tongue(layer, [0, 0.25, 0.5, 0.75, 1].map(point), [thick * 0.85, thick * 1.1, thick * 0.8, thick * 0.4, 0.2], Math.max(1, thick * 0.17));
+			tongue(layer, [0, 0.25, 0.5, 0.75, 1].map(point), [thick * 0.9, thick * 1.15, thick * 0.95, thick * 0.5, 0.2], Math.max(fine * 0.8, thick * 0.13));
 		}
 	});
 	lives(scene, clamp(Math.round(2 * by), 1, 4), style.frames / 2, () => {
 		const x = origin[0] + between(roll, -0.3, 0.3) * w, from = between(roll, 0.55, 0.75) * high, lean = between(roll, -0.25, 0.25);
 		return (layer, age) => {
-			const y = foot - from - age * high * 0.35, size = Math.max(1.2, w * 0.16 * (1 - age));
+			const y = foot - from - age * high * 0.35, size = Math.max(1.2 * fine, w * 0.17 * (1 - age));
 			tongue(layer, [[x + lean * age * w * 0.5, y], [x + lean * (age + 0.3) * w * 0.5, y - size * 1.6]], [size, 0.3], Math.max(1, size * 0.4));
 		};
 	});

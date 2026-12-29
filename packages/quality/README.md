@@ -7,7 +7,7 @@ The judge. Pure rules over a snapshot: same model, same answer, no Blockbench im
 - **tell**: looks generated. Fix it, or waive it with a reason that the user can read.
 - **note**: worth knowing, never pushed at the AI after a change, listed by `bb_review`.
 
-`RULES` in `src/index.ts` holds all 50 with an `about` line each. A rule never rewards quantity: no minimum of cubes, colours or keys.
+`RULES` in `src/index.ts` holds all 52 with an `about` line each. A rule never rewards quantity: no minimum of cubes, colours or keys.
 
 | File | Holds |
 |---|---|
@@ -66,6 +66,17 @@ a highest thickness for blade, guard, grip and claw, the usual one with half of 
 slices counts. Hammers, staffs, guns and shields are left out, and so is what bosses hold: 5 of 9 of those are slabs by hand too.
 In vanilla ears are 1 px, fins 0 to 1, wing skin 0, capes 0 to 1; none of 168 creature and entity models made by hand is above the limit for thin parts. Rods inside a wing may be thicker. Whether names can be read decides what is judged: a sword
 whose project, bones and brief never say so is not looked at.
+
+## Bodies
+
+A picture shows no depth, and a rule that asks for thin weapons turns a club into a board (it happened, December 2026). So the brief says what each main part is
+seen along its length (`forms`: flat, square, round, around), and the checks follow it:
+
+- `geo.flat_body`: a part that was called round or square needs a depth of 62% of its width or more, half way along its slices. What grows `around` a body has to stand
+  out in at least four directions. Without `forms` the names decide, and only the plain case is reported: a club, mace, hammer or torch whose widest fifth has a depth
+  below 33% of its width. None of 60 hand-made weapons and tools of the calibration set is hit. A model made from a picture without `forms` gets one tell that asks for them.
+- `geo.thick` leaves declared bodies alone, and on a weapon with a large body it judges only what is flat by its word or is called a blade.
+- `flat.edge_on`: fire and smoke whose planes all look one way.
 
 ## Detail levels
 

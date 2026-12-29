@@ -159,7 +159,7 @@ class Planner {
 		const lines = courses?.map(({ points, branches }) => ({ points: points as Vec3[], branches: branches ?? 2 })) ?? [];
 		const own = new Map<Plane, typeof lines>();
 		if (kind === 'slash') planes = [single(at!, size, body, room)];
-		else if (at) planes = upright(at, size, body, Math.min(2, most), room);
+		else if (at) planes = upright(at, size, body, effect.planes ? most : 2, room);
 		else {
 			planes = effect.around ? around(body, reach, kind === 'electric', most, room) : [];
 			if (lines.length) this.#courses(name, lines, body, reach, planes, own, room);

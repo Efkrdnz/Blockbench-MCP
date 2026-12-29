@@ -3,7 +3,7 @@ import { cube, FIXTURES, fixture } from '@bbmcp/contract/fixtures';
 import { describe, expect, test } from 'vitest';
 import { buried, covers, DETAIL, gatherFacts, guessStage, keyOf, LEVELS, review, RULES } from '../src/index.ts';
 import { strikingChain, stutterOf } from '../src/motion.ts';
-import { DEFECTS, goodFigure, goodFin, goodSprig, goodSword, goodVanillaFin } from './defects.ts';
+import { DEFECTS, goodFigure, goodFin, goodSprig, goodSword, goodVanillaFin, goodClub, mixedWeapon } from './defects.ts';
 import { build, lamp, toad, toadSpec, type PartSpec } from './samples.ts';
 
 const nameOf = (s: Snapshot, ref: string) => [...s.cubes, ...s.bones, ...s.textures, ...s.animations].find((item) => item.ref === ref)?.name;
@@ -21,6 +21,26 @@ describe('clean models', () => {
 		expect(thick(s)).toEqual([]);
 		s.cubes.push(cube(900, 'streak', { from: [-0, 15, -12], to: [0, 40, 12] }));
 		expect(thick(s)).toEqual([]);
+	});
+	test('a round club with thorns all around it is neither too thick nor flat, and its blade still has to be thin', () => {
+		const say_ = (at: Snapshot) => review(at, { stage: 'final', rules: ['geo.thick', 'geo.flat_body', 'flat.edge_on'] }).findings;
+		expect(say_(goodClub())).toEqual([]);
+		expect(say_(mixedWeapon(2)())).toEqual([]);
+		expect(say_(mixedWeapon(6)()).map(({ rule, refs }) => [rule, refs.length])).toEqual([['geo.thick', 1]]);
+	});
+	test('a low square pommel is looked at along the weapon, not along itself', () => {
+		const s = goodClub();
+		s.meta.brief!.forms = [{ part: 'collar', section: 'square' }];
+		expect(review(s, { stage: 'final', rules: ['geo.flat_body'] }).findings).toEqual([]);
+	});
+	test('what is made from a picture asks once which parts are flat, and a promised part has to have its name', () => {
+		const s = goodSword(), ask = () => review(s, { stage: 'form', rules: ['geo.flat_body'] }).findings.map(({ severity, message }) => `${severity} ${message}`);
+		s.meta.brief = { idea: 'a sword' };
+		expect(ask()).toEqual([]);
+		s.meta.ext = { reference: {} };
+		expect(ask()[0]).toMatch(/^tell .*nobody has decided/);
+		s.meta.brief.forms = [{ part: 'blade', section: 'flat' }, { part: 'orb', section: 'round' }];
+		expect(ask()).toEqual([expect.stringMatching(/^note .*orb/)]);
 	});
 	test.each(FIXTURES)('shared fixture %s: no error and no tell', (name) => {
 		expect(say(fixture(name)).filter((line) => !line.startsWith('note'))).toEqual([]);
