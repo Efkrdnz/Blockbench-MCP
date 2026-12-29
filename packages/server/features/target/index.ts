@@ -65,12 +65,13 @@ function merge(stored: Settings, input: Where): Settings {
 
 const SAME_AS: Record<string, MinecraftVersion> = { '1.20': '1.20.1', '1.20.1': '1.20.1', '1.21': '1.21.1', '1.21.1': '1.21.1' };
 
-async function destination(ctx: ToolContext, snapshot: Snapshot, target: TargetId, settings: Settings): Promise<{ to: Destination; mod: ModProject | null }> {
+async function destination(ctx: ToolContext, snapshot: Snapshot, target: TargetId, settings: Settings, loose = false): Promise<{ to: Destination; mod: ModProject | null }> {
 	// A path from another computer or another working folder is no use here.
 	const folder = settings.folder ?? '.';
 	const full = await ctx.files.resolve(folder);
 	const mod = await inspectMod(ctx.files, full);
-	if (!mod && settings.folder === undefined) {
+	// A check writes nothing, so it needs no place for the files.
+	if (!mod && !loose && settings.folder === undefined) {
 		throw new ToolError('BAD_INPUT', `${full} is not a mod project: there is no build.gradle and no mods.toml or fabric.mod.json.`, 'Pass folder: the mod\'s folder below it, or any other folder to get the files side by side.');
 	}
 	const wanted = /1_2\d_1$/.exec(target)?.[0].replaceAll('_', '.') as MinecraftVersion | undefined;
@@ -205,7 +206,8 @@ const exporter = defineTool({
 		const errors = problems.filter((problem) => problem.severity === 'error');
 		if (errors.length) throw new ToolError('TARGET_LIMIT', `The model does not fit ${id}:\n${errors.map((problem) => `  ${describeProblem(problem)}`).join('\n')}`, 'Fix these, then export again. Nothing was written.');
 		const settings = merge(settingsOf(snapshot), input);
-		const { to } = await destination(ctx, snapshot, id, settings);
+		const { to, mod } = await destination(ctx, snapshot, id, settings, check_only);
+		const assumed = !settings.minecraft && !mod?.minecraft && !/1_2\d_1$/.test(id);
 		if (profile.animation && snapshot.animations.length) snapshot = { ...(await ctx.snapshot({ motion: true })), pixels: snapshot.pixels };
 
 		const compiled: Compiled = { display: (await ctx.call<{ display: Record<string, DisplayJson> }>('target.display')).value.display };
@@ -257,7 +259,7 @@ const exporter = defineTool({
 		}
 		const lines = [differences.length
 			? `${check_only ? 'Nothing written' : 'Written on request'}, DIFFERENT IN THE GAME:\n${list}`
-			: `${check_only ? 'Nothing written, this was a check' : 'Written'}. Read back for ${to.minecraft} and equal to the model: ${bundle.checked.join(', ')}.`];
+			: `${check_only ? 'Nothing written, this was a check' : 'Written'}. Read back for ${to.minecraft} and equal to the model: ${bundle.checked.join(', ')}.${assumed ? ' That version was assumed, because neither the target nor the folder names one: pass minecraft for the other.' : ''}`];
 		if (blocked.length) lines.push(`Changed by hand, an export would stop at: ${blocked.join(', ')}`);
 		// The folder once, not on every line.
 		const assets = `${short(ctx, paths(id, kind, to).assets)}/`;

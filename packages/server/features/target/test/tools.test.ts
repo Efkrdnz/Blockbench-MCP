@@ -357,6 +357,15 @@ describe('see-through pixels', () => {
 		expect(json().render_type).toBeUndefined();
 		expect(answer.text).toMatch(/BlockRenderLayerMap\.INSTANCE\.putBlock\(<the block>, Render(Layer\.getCutout|Type\.cutout)\(\)\);/);
 	});
+	test('a check needs no mod folder, and a sword written as a block is noticed', async () => {
+		const { run, model, compiled } = block();
+		expect((await run('bb_export', { check_only: true })).text).toContain('equal to the model');
+		expect((await run('bb_export')).error!.message).toContain('is not a mod project');
+		const top = model.cubes.length - 1;
+		model.cubes[top].to[1] = (compiled.model.elements as any[])[top].to[1] = 30;
+		expect((await run('bb_export', { check_only: true })).text).toMatch(/reaches far out of its own 0\.\.16: y .*30.*kind: "item"/);
+		expect((await run('bb_export', { check_only: true, kind: 'item' })).text).not.toContain('0..16');
+	});
 	test('a plant of flat drawings: no dark corners, and one can walk through it', async () => {
 		forge();
 		const answer = await thin('java_block.1_20_1', 0, true).run('bb_export', { overwrite: true });

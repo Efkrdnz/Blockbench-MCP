@@ -117,6 +117,11 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 		const back = new Map([...links].map(([ref, link]) => [link, ref]));
 		const read = readBlockModel(JSON.parse(text)).map((quad) => ({ ...quad, texture: back.get(quad.texture!) }));
 		compare(bundle, [...quads, ...shining], read);
+		if (kind === 'block') {
+			const ends = [0, 1, 2].map((i) => [Math.min, Math.max].map((most) => most(...quads.flatMap((quad) => quad.corners.map(({ at }) => at[i])))));
+			const out = ends.flatMap(([low, high], i) => (low < -4 || high > 20 ? [`${'xyz'[i]} ${+low.toFixed(1)}..${+high.toFixed(1)}`] : []));
+			if (out.length) bundle.notes.push(`Written as a block, and it reaches far out of its own 0..16: ${out.join(', ')}. If it is held in the hand, pass kind: "item".`);
+		}
 		if (kind === 'item' && !Object.keys(compiled.display).length) bundle.notes.push('No display values yet: the item will sit wrong in the hand and the inventory. Set them with bb_display.');
 		if (companions && kind === 'block') starters(bundle, at, to, { parent: `${to.modId}:block/${to.name}` }, facing);
 		if (kind === 'item') return bundle;

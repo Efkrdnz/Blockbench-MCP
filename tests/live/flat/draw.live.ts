@@ -142,3 +142,24 @@ test('the pictures show the drawing and the model', async () => {
 	expect(images).toHaveLength(2);
 	expect(text).toMatch(/2 parts drawn/);
 });
+
+test.each(['geckolib4.entity', 'vanilla_entity.1_20_1', 'vanilla_entity.1_21_1', 'java_block.1_20_1', 'java_block.1_21_1'])('%s: read back as the game does, the files show the drawings', async (target) => {
+	await start(target);
+	const entity = !target.startsWith('java'), bone = entity ? 'body' : undefined;
+	await rig.tool('bb_build', { label: 'body', ...(entity ? { bones: [{ name: 'body', pivot: [0, 6, 0] }] } : {}), cubes: [{ name: 'body', bone, from: entity ? [-4, 2, -4] : [4, 2, 4], size: [8, 8, 8] }] });
+	await rig.tool('bb_uv', { action: 'pack' });
+	await rig.tool('bb_texture', { action: 'create', name: 'flat', color: '#604838' });
+	await rig.tool('bb_draw', {
+		label: 'all of it', legend, show: false, ...(entity ? {} : { texture: 'flat' }),
+		planes: [
+			{ name: 'left_wing', bone, rows: ['WWWWWWWWWW', '.WWWWWWWW.', '..W.WW.W..'], at: entity ? [-4, 9, 0] : [4, 9, 8], facing: 'up', hold: 'right', tilt: -22.5, mirror: true, joints: [{ at: 5, ...(entity ? { angle: 15 } : {}) }] },
+			{ name: 'crest', bone, rows: F, on: { cube: 'body', side: 'top' }, form: 'cross' },
+			{ name: 'tufts', bone, rows: ['W.W', 'WWW'], at: entity ? [0, 2, -3] : [8, 2, 5], hold: 'top', form: 'row', count: 3, step: [0, 0, 3] },
+		],
+		shells: [{ name: 'moss', over: 'body', north: ['WWWW.WWW', 'W..W..W.'], up: ['WW..WWWW'], hang: 1 }],
+	});
+	const { text } = await rig.tool('bb_export', { check_only: true, ...(target.startsWith('geckolib') ? { minecraft: '1.21.1' } : {}) });
+	expect(text).toMatch(/equal to the model/);
+	const { text: verdict } = await rig.tool('bb_review', { stage: 'texture' });
+	expect(verdict).not.toMatch(/flat\.|geo\.zfight/);
+});

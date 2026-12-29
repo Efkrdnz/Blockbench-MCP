@@ -33,6 +33,10 @@ Files changed by hand since the last export are never replaced without `overwrit
   so that grain does not count, and the answer says when the front is another picture than a side. A starter file that still is ours letter by letter is renewed.
 - **The code** (`blockCode.ts`): noOcclusion, the facing property and a VoxelShape of one to three boxes, turned for each direction. Said once per session.
 
+- **render_type**: a model for Forge or NeoForge with empty pixels gets `minecraft:cutout`, with half transparent ones `minecraft:translucent`. Elsewhere the
+  answer has the line for `BlockRenderLayerMap`. Entities need nothing: vanilla models and GeckoLib 4 draw with `entityCutoutNoCull` unless told otherwise.
+- **ambientocclusion: false** for a model made only of flat drawings without shade, as the plants of the game have it, and a word about `noCollission`.
+
 `causes.ts` names why box UV went wrong, with the `bb_edit` call that repairs it: a size a hair under a whole number, a cube whose `to` lies before its `from`.
 A size that differs from a whole number only by rounding noise (below 1e-7) is written whole: GeckoLib would round it down, Blockbench does not.
 

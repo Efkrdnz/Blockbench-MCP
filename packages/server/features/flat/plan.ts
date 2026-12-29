@@ -5,7 +5,7 @@ import { Draft, type DraftBone, type DraftCube } from '../modeling/draft.ts';
 import { plainName, sided } from '../modeling/names.ts';
 import { checkBounds, cubeAngles, limitsOf, Snaps, type Limits } from '../modeling/snap.ts';
 import { mirrorPlane, SIDE, sizeOf, tidy, turnAround } from '../modeling/space.ts';
-import { keepApart, type Leaf } from './apart.ts';
+import { card, centre, keepApart, type Leaf } from './apart.ts';
 import { blank, critique, cut, draw, filled, flip, trim, type Picture } from './drawing.ts';
 import { add, anglesOf, apply, BEHIND, FRAMES, growth, lean, multiply, OPPOSITE, rectangle, scale, settle, turnAbout, turnVector, cross, type Hold, type Lean } from './place.ts';
 import type { DrawInput, PlaneInput, ShellInput } from './schema.ts';
@@ -98,6 +98,7 @@ class Planner {
 		for (const item of planes) this.#plane(item);
 		for (const item of shells) this.#shell(item);
 		this.#apart();
+		this.#judge();
 		if (this.#thin.length) this.#lines.push(`${this.#thin.slice(0, 6).join(', ')}: one plane each, so from the side only a line is left. Fine flat against something; standing free, use form cross or hash.`);
 		const uuid = texture.uuid;
 		for (const { cube, faces } of this.#skins) {
@@ -205,8 +206,6 @@ class Planner {
 			twin = `${left ? 'right' : 'left'}_${name}`;
 			this.#snaps.note(name, 'name', name, placed.name);
 		}
-		const grows = turnVector(multiply(placed.base, lean(FRAMES[placed.facing], hold, placed.lean)), growth(FRAMES[placed.facing], hold))[0];
-		if (left ? grows > 0.4 : grows < -0.4) this.#lines.push(`${placed.name} grows towards the middle, into its own mirror image. For outwards ${hold === 'left' || hold === 'right' ? `hold it at the ${hold === 'left' ? 'right' : 'left'}` : 'turn it around'}: from the front the creature's left lies on the right.`);
 		this.#form(placed);
 		this.#form({ ...mirrored(placed, middle), name: twin, bone: this.#twinBone(bone) });
 	}
@@ -323,6 +322,18 @@ class Planner {
 		if (!this.#oneSided) faces[OPPOSITE[facing]] = flip(picture, BEHIND[facing]);
 		this.#skins.push({ cube, faces });
 		this.#leaves.push({ cube, facing, picture });
+	}
+
+	/** What the numbers can tell before anyone looks: parts on the wrong side, wings that are a line from the front. */
+	#judge(): void {
+		const middle = mirrorPlane(this.#snapshot), wrong: string[] = [], lines: string[] = [];
+		for (const leaf of this.#leaves) {
+			const own = card(this.#draft, leaf), { at, pixels } = centre(own), side = /^(left|right)_/.exec(leaf.cube.name)?.[1];
+			if (side && (side === 'left' ? at[0] - middle : middle - at[0]) > 1) wrong.push(leaf.cube.name);
+			if (!this.#java && pixels >= 60 && Math.abs(own.out[1]) > 0.5 && Math.abs(own.out[2]) < 0.1) lines.push(leaf.cube.name);
+		}
+		if (wrong.length) this.#lines.push(`${wrong.slice(0, 6).join(', ')}: most of it lies on the other side of the model. Left is -x, which is on the right when you look at the front. Check hold (the edge that touches the body) and root (counted in the drawing as you wrote it, before flip).`);
+		if (lines.length) this.#lines.push(`${lines.slice(0, 6).join(', ')}: only a line when seen from the front. turn: 10 to 15 shows the surface, a thin cube along the front edge gives it a body.`);
 	}
 
 	/** Two drawings through the same line, like the leaves and the stalk of one plant. */

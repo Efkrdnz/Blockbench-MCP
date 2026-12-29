@@ -9,7 +9,7 @@ export const FLAT = [
 	+ '- cross: stands free and is seen from all around: flower, sapling, flame, chain, tail tuft. hash: fills a whole block like wheat or tall grass.\n'
 	+ '- fan by tilt: a tuft or crest that opens. fan by roll: tail feathers. row with a step along the neck: mane, crest, spines, each with its own lean.\n'
 	+ '- a ring of planes around the neck, held at the head and tilted back 25 to 45 degrees (one above, one below, one left with mirror), a short one in front of a long one: lion\'s mane, ruff, collar of leaves. Upright planes facing the front would vanish from the side.\n'
-	+ '- joints: anything that bends or flaps. A wing takes 2 joints, a cape 2 or 3, long hair 1. Move the pieces one after the other, 1 to 2 ticks apart.\n'
+	+ '- joints: anything that bends or flaps. A wing takes 2 joints, a cape 2 or 3, long hair 1. A left wing: facing up, hold right, `at` on the shoulder, tilt -10 to -25 lifts the tip, turn 10 to 15 lets people see it from the front, mirror makes the right one. Move the pieces one after the other, 1 to 2 ticks apart.\n'
 	+ '- shells: moss, snow, hair, cloth and trim on top of a cube. Three quarters open or a torn lower edge; a closed shell only makes the cube fatter.\n'
 	+ '- thick: a blade, key or emblem with an outline no box has. It keeps a real edge from every angle.\n'
 	+ '- A flat 16x16 item needs no model: the game makes one from its picture with parent minecraft:item/generated.',

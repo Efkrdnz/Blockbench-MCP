@@ -11,7 +11,7 @@ export interface Leaf {
 	picture: Picture;
 }
 /** The same in the model: its top left corner, its directions, all at rest. */
-interface Card {
+export interface Card {
 	corner: Vec3;
 	right: Vec3;
 	up: Vec3;
@@ -22,7 +22,7 @@ interface Card {
 /** Closer than this, two surfaces flicker at some distance. */
 const TOUCH = 0.04;
 
-function card(draft: Draft, { cube, facing, picture }: Leaf): Card {
+export function card(draft: Draft, { cube, facing, picture }: Leaf): Card {
 	const order = draft.snapshot.project.eulerOrder, frame = FRAMES[facing];
 	let turn = turnAround(cube.origin, cube.rotation, order);
 	for (let up = cube.parent; up; ) {
@@ -32,6 +32,18 @@ function card(draft: Draft, { cube, facing, picture }: Leaf): Card {
 	}
 	const corner = cube.from.map((_v, i) => (frame.right[i] < 0 || frame.up[i] > 0 ? cube.to[i] : cube.from[i])) as Vec3;
 	return { corner: apply(turn, corner), right: turnVector(turn, frame.right), up: turnVector(turn, frame.up), out: turnVector(turn, frame.out), picture };
+}
+
+/** Where the middle of the painted pixels is, and how many there are. */
+export function centre({ corner, right, up, picture }: Card): { at: Vec3; pixels: number } {
+	let [x, y, pixels] = [0, 0, 0];
+	for (let row = 0; row < picture.h; row++) for (let col = 0; col < picture.w; col++) {
+		if (!filled(picture, col, row)) continue;
+		x += col + 0.5;
+		y += row + 0.5;
+		pixels++;
+	}
+	return { at: add(corner, add(scale(right, x / pixels), scale(up, -y / pixels))), pixels };
 }
 
 /** Pixels of one drawing that lie in the same place as pixels of the other. */

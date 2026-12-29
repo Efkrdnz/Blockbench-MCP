@@ -30,7 +30,7 @@ export const planeInput = z.strictObject({
 	at: vec3.optional().describe('Point in the model where the held edge sits, absolute pixels. Or use `on`'),
 	on: z.strictObject({ cube: z.string(), side: z.enum(SIDES), shift: vec3.optional() }).optional().describe('Instead of `at`: the middle of that side of a cube, then moved by shift. Follows the angle of the cube'),
 	hold: z.enum(HOLDS).optional().describe('Edge of the drawing that sits there; it grows away from it. bottom: stands (default). top: hangs. left, right: sticks out sideways'),
-	root: z.number().optional().describe('Pixel column (row for left and right) of that edge which sits exactly there, e.g. where the stem is. Default: the middle'),
+	root: z.number().optional().describe('Pixel column (row for left and right) of that edge which sits exactly there, e.g. where the stem is; counted in the drawing as you wrote it, before flip. Default: the middle'),
 	facing: z.enum(FACES).optional().describe('Side from which you see the drawing as you wrote it. north = front (default), west = the creature\'s own left, up = from above with its north edge on top. From behind it is mirrored by itself'),
 	turn: z.number().min(-180).max(180).optional().describe('Degrees around the direction it grows in, like a page around its spine'),
 	tilt: z.number().min(-180).max(180).optional().describe('Degrees around the held edge. Positive leans away from the side it faces'),
