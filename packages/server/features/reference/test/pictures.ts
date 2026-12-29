@@ -79,3 +79,24 @@ export function lantern(w = 420, h = 420): Source {
 	}
 	return { w, h, data };
 }
+
+type Point = [number, number];
+/** Filled polygons on white, the later ones on top, with soft edges as a drawing program makes them. */
+export function drawn(w: number, h: number, shapes: { points: Point[]; color: string }[]): Source {
+	const data = new Uint8Array(w * h * 4).fill(255);
+	const inside = (p: Point[], x: number, y: number) => p.reduce((odd, [ax, ay], i) => { const [bx, by] = p[(i + 1) % p.length]; return ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax ? !odd : odd; }, false);
+	for (const { points, color } of shapes) {
+		const n = parseInt(color.slice(1), 16), rgb = [n >> 16, (n >> 8) & 255, n & 255], xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
+		for (let y = Math.max(0, Math.floor(Math.min(...ys))); y < Math.min(h, Math.max(...ys)); y++) for (let x = Math.max(0, Math.floor(Math.min(...xs))); x < Math.min(w, Math.max(...xs)); x++) {
+			let part = 0;
+			for (const [dx, dy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) part += Number(inside(points, x + dx, y + dy)) / 4;
+			if (part) rgb.forEach((v, i) => (data[(y * w + x) * 4 + i] = Math.round(data[(y * w + x) * 4 + i] * (1 - part) + v * part)));
+		}
+	}
+	return { w, h, data };
+}
+/** Points along a ring segment that gets narrower to both or one of its ends. */
+export function sickle([cx, cy]: Point, radius: number, wide: number, from: number, to: number): Point[] {
+	const side = (sign: number) => Array.from({ length: 41 }, (_, i): Point => { const t = i / 40, a = ((from + (to - from) * t) * Math.PI) / 180, r = radius + (sign * wide * (1 - t)) / 2; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; });
+	return [...side(1), ...side(-1).reverse()];
+}

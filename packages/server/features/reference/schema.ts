@@ -37,8 +37,8 @@ export const partInput = z.strictObject({
 	cross: z.enum(['round', 'square']).optional().describe('body: seen along its length. Default round'),
 	sharp: sides.optional().describe('blade: sides with a cutting edge, seen in the grid. Default both long sides. A sword with one edge has a thick back'),
 	bevel: z.number().int().min(1).max(12).optional().describe('blade: pixels from the cutting edge to the full depth, for a real wedge: depth 4, bevel 4 gives 1/2/3/4'),
-	turn: z.union([z.enum(['none', 'auto', 'follow']), z.number().min(-180).max(180)]).optional().describe('How slanted parts avoid stairs, for pictures only. follow: 2 to 4 boxes along the curve of a claw, horn, tail or arm, each thinner than the one before (default for spikes from detail "detailed" on, when they are long enough; if it looks like broken bars, take none). A number or auto: the whole part on its own pixel grid, clockwise in steps of 22.5 degrees, auto along its long side; for slanted things at least 4 px wide. none: pixels of the main grid'),
-	swell: z.number().min(1).max(2).optional().describe('With turn follow: larger than in the picture, from its root. Small models need their claws and horns too large, 1.3 to 1.6, or they end as stubs'),
+	turn: z.union([z.enum(['none', 'auto', 'follow']), z.number().min(-180).max(180)]).optional().describe('style pixel only; smooth turns every box by itself. How slanted parts avoid stairs, for pictures only. follow: 2 to 4 boxes along the curve of a claw, horn, tail or arm, each thinner than the one before (default for spikes from detail "detailed" on, when they are long enough; if it looks like broken bars, take none). A number or auto: the whole part on its own pixel grid, clockwise in steps of 22.5 degrees, auto along its long side; for slanted things at least 4 px wide. none: pixels of the main grid'),
+	swell: z.number().min(1).max(2).optional().describe('Larger than in the picture, from its root. Small models need their claws and horns too large, 1.3 to 1.6, or they end as stubs'),
 	over: z.number().multipleOf(0.5).min(0.5).max(4).optional().describe('Lies on top of what is behind it and stands out by this much on both sides, 0.5 is enough on a weapon: gem in a guard, scale, rivet. The way to relief: a brow, a scale, a ridge of a few pixels'),
 	ramp: z.string().regex(/^[a-z][a-z0-9_]{0,23}$/).optional().describe('Name of its colours. Parts of the same material share one name. A ramp that the palette has is used, else it is made from the picture'),
 	shades: z.number().int().min(2).max(7).optional().describe('Shades of a new ramp, default 5, 4 for small parts'),
@@ -52,10 +52,11 @@ export type PartInput = z.infer<typeof partInput>;
 export const traceInput = {
 	label: stepLabel.default('from the picture').describe('For the undo history'),
 	parts: z.array(partInput).max(40).default([]).describe('New parts, or changes to parts traced before. Order matters where areas overlap'),
+	style: z.enum(['smooth', 'pixel']).optional().describe('smooth (default for pictures): boxes turned along the drawn outline, straight edges without stairs, claws and tips that get narrower to a point, blades with a thin edge and a thick middle. pixel: boxes on the pixel grid with every step, for whoever wants the look of an enlarged vanilla item. Sprites are always pixel'),
 	remove: z.array(z.string()).default([]).describe('Traced parts to take away; their pixels go to "rest" or stay empty'),
 	at: vec3.optional().describe('Where the middle of its lower edge stands. Default: centred in the block or on the ground'),
 	detail: z.enum(['plain', 'standard', 'detailed', 'showpiece']).optional().describe('Only when it should differ from the brief'),
-	pixels: z.union([z.literal(1), z.literal(2)]).optional().describe('Texture pixels per model pixel for the new texture. Left out: from the brief, else 1 as in Minecraft. 2 takes twice as much drawing over from the picture, for a showpiece that is looked at closely. An existing texture keeps its own; then every model of the mod should have it'),
+	pixels: z.union([z.literal(1), z.literal(2)]).optional().describe('Texture pixels per model pixel for the new texture. Left out: from the brief, else 2 for a detailed or showpiece model in style smooth, because turned boxes need finer pixels to carry a drawing, and 1 for all others. 2 takes twice as much drawing over from the picture, for a showpiece that is looked at closely. An existing texture keeps its own; then every model of the mod should have it'),
 };
 export type TraceInput = z.infer<z.ZodObject<typeof traceInput>>;
 

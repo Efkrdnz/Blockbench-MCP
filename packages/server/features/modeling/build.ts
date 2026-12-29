@@ -5,7 +5,7 @@ import { Draft, type DraftBone, type DraftCube, type DraftNode } from './draft.t
 import { apart, findJoint, pickSupport, type Joint, type JointHint, type Part } from './joints.ts';
 import { mirrorPart, sideOf, twinOf } from './mirror.ts';
 import { isCore, plainName, sided } from './names.ts';
-import { boneAngles, checkBounds, cubeAngles, limitsOf, onGrid, Snaps, wholeSize, type Limits } from './snap.ts';
+import { boneAngles, checkBounds, cubeAngles, limitsOf, nearly, onGrid, Snaps, wholeSize, type Limits } from './snap.ts';
 import { spreadChains, spreadCubes, trimNames, trimPiece } from './rows.ts';
 import type { BuildInput } from './schema.ts';
 import { add, centreOf, map3, round, same, SIDE, sizeOf, subtract, tidy, TOUCH } from './space.ts';
@@ -85,7 +85,7 @@ function plan(snapshot: Snapshot, asked: BuildInput): Plan {
 		}
 		const reuse = replace ? candidate(draft, item, listed, exact) : undefined;
 		const parent = parentFor(draft, item.bone, reuse);
-		const placed = placeCube(draft, item, snaps, given), { size } = placed, from = add(placed.from, aside.get(item) ?? [0, 0, 0]);
+		const placed = placeCube(draft, item, snaps, given, !limits.angles), { size } = placed, from = add(placed.from, aside.get(item) ?? [0, 0, 0]);
 		const to = tidy(add(from, size));
 		const cube = reuse ?? draft.insert(draft.newCube({ name: item.name, parent, from, to }));
 		if (reuse) {
@@ -220,8 +220,9 @@ function candidate(draft: Draft, item: CubeInput, listed: Set<string>, exact: bo
 }
 
 /** Size first, then position: a side that had to be rounded keeps the middle of the cube where it was asked for. */
-function placeCube(draft: Draft, item: CubeInput, snaps: Snaps, exact: boolean): { from: Vec3; size: Vec3 } {
+function placeCube(draft: Draft, item: CubeInput, snaps: Snaps, exact: boolean, free: boolean): { from: Vec3; size: Vec3 } {
 	if (!item.from === !item.on) throw new ToolError('BAD_INPUT', `"${item.name}" needs either \`from\` or \`on\`.`);
+	const place = free && item.rotation?.some((a) => a % 90 !== 0) ? nearly : onGrid;
 	const known = draft.taken('cube', item.name);
 	const ref = known ? draft.ref(known) : item.name;
 	if (item.size.some((v) => v < 0)) wholeSize(item.name, item.size);
@@ -234,11 +235,11 @@ function placeCube(draft: Draft, item: CubeInput, snaps: Snaps, exact: boolean):
 		from = map3((i) => (box.min[i] + box.max[i] - size[i]) / 2);
 		from[axis] = sign > 0 ? box.max[axis] : box.min[axis] - size[axis];
 		from = add(from, item.on.shift ?? [0, 0, 0]);
-		return { from: exact ? tidy(from) : onGrid(from), size };
+		return { from: exact ? tidy(from) : place(from), size };
 	}
 	if (exact) return { from: tidy(item.from!), size };
 	const centred = same(size, item.size) ? item.from! : subtract(add(item.from!, map3((i) => item.size[i] / 2)), map3((i) => size[i] / 2));
-	return { from: snaps.vector(ref, 'from', item.from!, onGrid(centred)), size };
+	return { from: snaps.vector(ref, 'from', item.from!, place(centred)), size };
 }
 
 /** One texture pixel per model pixel from the start, wearing what the neighbours wear. */
@@ -376,7 +377,8 @@ export function settleJoints(draft: Draft, wanted: readonly { bone: DraftBone; h
 
 /** The most common mix-up: the creature looks at you, so its left is on your right. */
 function sideMistakes(draft: Draft, limits: Limits, nodes: readonly (DraftBone | DraftCube)[]): string[] {
-	if (!limits.bones) return [];
+	// In a picture of a weapon, left is where the picture has it.
+	if (!limits.bones || /item/.test(draft.snapshot.meta.target ?? '')) return [];
 	const wrong = nodes.filter((node) => {
 		const { side } = sided(node.name), real = sideOf(draft, node);
 		return side && real && side !== real;

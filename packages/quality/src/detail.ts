@@ -1,4 +1,4 @@
-import type { Brief } from './contract.ts';
+import type { Brief, Snapshot } from './contract.ts';
 import type { Facts } from './facts.ts';
 
 /** How much real form the user wants. The brief says it, and every tool that talks about the amount of form asks here. */
@@ -44,7 +44,14 @@ export const LEVELS: Record<Detail, Level> = {
 	},
 };
 
-/** Nothing said means standard. */
-export function detailOf(brief: Brief | undefined): Detail {
-	return DETAIL.find((level) => level === brief?.detail) ?? 'standard';
+/** Nothing said means standard, or what a picture asked for that the model is made from: see `pictureOf`. */
+export function detailOf(brief: Brief | undefined, meta?: Pick<Snapshot['meta'], 'ext'>): Detail {
+	const known = (name: unknown) => DETAIL.find((level) => level === name);
+	return known(brief?.detail) ?? known(pictureOf(meta)?.detail) ?? 'standard';
 }
+/** What bb_reference and bb_trace have written down about the picture. */
+export function pictureOf(meta?: Pick<Snapshot['meta'], 'ext'>): { detail?: string; style?: string; built?: Record<string, string> } | undefined {
+	return meta?.ext?.reference as { detail?: string; style?: string; built?: Record<string, string> } | undefined;
+}
+/** Cubes for something traced along a smooth outline. A curve needs several where a box needed one. */
+export const SMOOTH_MOST: Record<Detail, number> = { plain: 30, standard: 55, detailed: 95, showpiece: 145 };

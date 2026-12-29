@@ -6,7 +6,7 @@ import { align, onPicture } from '../reference/match.ts';
 import { toLab, type Lab } from '../reference/picture.ts';
 import { spanOf } from '../reference/shade.ts';
 import { recall, type Reading } from '../reference/state.ts';
-import { buildScene, scenePoints } from '../vision/scene.ts';
+import { buildScene } from '../vision/scene.ts';
 
 /** Step of bb_paint that takes its pixels from the reference picture. */
 export interface FromPicture {
@@ -47,10 +47,9 @@ export async function fromPicture(ctx: ToolContext, step: FromPicture, texture: 
 	const scene = buildScene(snapshot), solid = new Set(snapshot.cubes.filter((cube) => cube.to.every((v, i) => v - cube.from[i] + 2 * cube.inflate > 0.05)).map((cube) => cube.ref));
 	// Smoke, flames and light around the thing are not in its outline.
 	const body = { ...scene, faces: scene.faces.filter((face) => solid.has(scene.parts[face.part].ref)) };
-	const place = align([...scenePoints(body.faces.length ? body : scene)], reading, step.side ?? 'front');
+	const place = align(body.faces.length ? body : scene, reading, step.side ?? 'front');
 	const { value } = await ctx.call<{ at: number[]; places: number[] }>('texture.places', { on: step.on, texture });
-	const lay = fit(reading, place, body.faces.length ? body : scene);
-	const pixels = sample(reading, place, lay, value.at, value.places, shades);
+	const pixels = sample(reading, place, value.at, value.places, shades);
 	if (!pixels.length) throw new ToolError('BAD_INPUT', `Nothing of ${step.on.join(', ')} lies over the thing in the picture.`, 'Look with bb_match from this side first: the model has to cover the picture.');
 	link(pixels);
 	settle(pixels, (p) => p.ramp, (p, v) => (p.ramp = v), 3);
@@ -77,47 +76,13 @@ export async function fromPicture(ctx: ToolContext, step: FromPicture, texture: 
 	return { pixels: [...out], note: `From the picture: ${share.map(([name, n]) => `${name} ${n} px`).join(', ')}${step.ramp ? `, painted only ${step.ramp}` : ''}.` };
 }
 
-type Lay = (point: Vec3) => [number, number];
-/** The boxes of outline and model rarely meet exactly: one long claw moves everything. A small shift and stretch brings the outlines together. */
-function fit({ cut }: Reading, place: ReturnType<typeof align>, scene: ReturnType<typeof buildScene>): Lay {
-	const raw = (point: Vec3) => onPicture(place, point);
-	if (place.traced) return raw;
-	const { source: { w, h }, solid } = cut, cell = place.grid.cell, spots: [number, number][] = [], seen = new Set<string>();
-	for (const { points: [a, b, , d] } of scene.faces) {
-		if (!d) continue;
-		const long = (p: Vec3, q: Vec3) => Math.max(1, Math.min(160, Math.ceil(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) * 1.5))), [n, m] = [long(a, b), long(a, d)];
-		for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
-			const [x, y] = raw(a.map((v, k) => v + ((b[k] - v) * i) / n + ((d[k] - v) * j) / m) as Vec3), key = `${Math.round(x / cell)},${Math.round(y / cell)}`;
-			if (!seen.has(key)) (seen.add(key), spots.push([x, y]));
-		}
-	}
-	if (!spots.length) return raw;
-	const [mx, my] = [0, 1].map((k) => spots.reduce((sum, p) => sum + p[k], 0) / spots.length);
-	const over = (dx: number, dy: number, by: number) => spots.reduce((sum, [x, y]) => {
-		const [px, py] = [Math.floor(mx + (x - mx) * by + dx), Math.floor(my + (y - my) * by + dy)];
-		return sum + Number(px >= 0 && py >= 0 && px < w && py < h && solid[py * w + px] === 1);
-	}, 0) * Math.sqrt(by);
-	let best = { dx: 0, dy: 0, by: 1, hits: over(0, 0, 1) };
-	for (const step of [2, 1, 0.5, 0.25]) for (let moved = true; moved; ) {
-		moved = false;
-		for (const [x, y, z] of [[step, 0, 0], [-step, 0, 0], [0, step, 0], [0, -step, 0], [0, 0, step * 0.01], [0, 0, step * -0.01]]) {
-			const next = { dx: best.dx + x * cell, dy: best.dy + y * cell, by: best.by + z }, hits = over(next.dx, next.dy, next.by);
-			if (Math.abs(next.by - 1) < 0.12 && hits > best.hits + 0.5) [best, moved] = [{ ...next, hits }, true];
-		}
-	}
-	return (point) => {
-		const [x, y] = raw(point);
-		return [mx + (x - mx) * best.by + best.dx, my + (y - my) * best.by + best.dy];
-	};
-}
-
-function sample({ cut, ink }: Reading, place: ReturnType<typeof align>, lay: Lay, at: readonly number[], places: readonly number[], shades: readonly Lab[][]): Pixel[] {
+function sample({ cut, ink }: Reading, place: ReturnType<typeof align>, at: readonly number[], places: readonly number[], shades: readonly Lab[][]): Pixel[] {
 	const { source: { w, h }, lab, solid } = cut, out: Pixel[] = [];
 	const toward = place.camera.forward, n = 5, rim = nearRim(solid, w, h, Math.max(1, Math.round(place.grid.cell * 0.45)));
 	at.forEach((pixel, i) => {
 		const [x, y, z, ox, oy, oz, density] = places.slice(i * 7, i * 7 + 7), facing = Math.abs(ox * toward[0] + oy * toward[1] + oz * toward[2]);
 		// A narrow side carries on what the front shows beside it.
-		const inward = facing > 0.5 ? 0 : 0.7 / density, [px, py] = lay([x - ox * inward, y - oy * inward, z - oz * inward] as Vec3), half = (place.grid.cell / density) * 0.45;
+		const inward = facing > 0.5 ? 0 : 0.7 / density, [px, py] = onPicture(place, [x - ox * inward, y - oy * inward, z - oz * inward] as Vec3), half = (place.grid.cell / density) * 0.45;
 		let list: Lab[] = [];
 		// The outline somebody drew around the thing is no colour of it: at the border the nearest place inside counts.
 		for (const wide of [1, 2, 3.2]) {

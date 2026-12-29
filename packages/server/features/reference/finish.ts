@@ -43,7 +43,7 @@ export function finish(kind: Exclude<Finish, 'picture'>, surface: Surface, steps
 	const { w, h, on, fine } = surface, top = steps - 1;
 	const step = (v: number) => Math.max(0, Math.min(top, Math.round(v * top)));
 	if (kind === 'soft' || kind === 'planes') {
-		const calm = clusters(surface, Uint8Array.from(painterly(surface, 1), step), fine > 1 ? 7 : kind === 'planes' ? 3 : 2);
+		const calm = clusters(surface, Uint8Array.from(painterly(surface, 1), step), fine > 1 ? 14 : kind === 'planes' ? 3 : 2);
 		return kind === 'soft' ? calm : lines(surface, edges(surface, calm, top), top);
 	}
 	if (kind === 'blade') {
@@ -243,6 +243,6 @@ export function accents({ w, h, on, fine }: Pick<Surface, 'w' | 'h' | 'on' | 'fi
 		return best;
 	});
 	// Specks are noise, a thin line is not.
-	for (const which of new Set(out)) if (which >= 0) for (const list of groups(w, h, (k) => out[k] === which)) if (list.length < (fine > 1 ? 5 : 2)) for (const k of list) out[k] = -1;
+	for (const which of new Set(out)) if (which >= 0) for (const list of groups(w, h, (k) => out[k] === which)) if (list.length < (fine > 1 ? 9 : 2)) for (const k of list) out[k] = -1;
 	return out;
 }

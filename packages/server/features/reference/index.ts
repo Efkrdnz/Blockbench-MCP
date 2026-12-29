@@ -1,8 +1,10 @@
 import { ToolError, type Snapshot, type Vec3 } from '@bbmcp/contract';
 import { DETAIL, detailOf } from '@bbmcp/quality';
+import { richness } from './edges.ts';
 import type { Sketched } from '../../../plugin/features/flat/wire.ts';
 import { defineFeature, defineTool, z, type Attachment, type ToolContext, type ToolOutput } from '../../core/api.ts';
 import { notesOf } from '../effects/plan.ts';
+import { effectParts } from '../target/glow.ts';
 import { asPicture, drawingSheet, inPlace } from '../flat/show.ts';
 import { limitsOf } from '../modeling/snap.ts';
 import { buildScene } from '../vision/scene.ts';
@@ -44,14 +46,18 @@ const reference = defineTool({
 		const snapshot = await ctx.snapshot(), old = snapshot.meta.ext?.reference as Note | undefined;
 		if (!input.picture && !old) throw new ToolError('BAD_INPUT', 'Which picture?', 'Give the path of the file, or "blockbench" for a reference picture in the Blockbench window.');
 		const same = !input.picture || input.picture === old?.picture, before = same ? old : undefined;
-		const picture = input.picture ?? old!.picture, detail = detailOf(snapshot.meta.brief);
+		const picture = input.picture ?? old!.picture, asked = snapshot.meta.brief?.detail as Detail | undefined;
 		const source = await loadPicture(ctx, picture, !!input.picture);
 		const forced = input.kind === 'auto' ? before?.forced : true, kind = input.kind === 'auto' ? before?.kind : input.kind;
-		const reading = read(source, {
-			picture, ...(before ? { size: before.size, angle: before.angle, at: before.at } : {}), ...(forced ? { forced } : {}), ...(kind ? { kind } : {}),
+		const measure = (size: number) => read(source, {
+			picture, ...(before ? { size: before.size, angle: before.angle, at: before.at } : {}), ...(forced ? { forced } : {}), ...(kind ? { kind } : {}), ...(before?.style ? { style: before.style } : {}),
 			...(input.around ?? before?.around ? { around: (input.around ?? before?.around)! } : {}),
 			empty: input.empty ?? before?.empty ?? [], solid: input.solid ?? before?.solid ?? [], parts: before?.parts ?? [], built: before?.built ?? {},
-		}, { size: input.size ?? before?.size ?? usualSize(snapshot, detail), up: input.up });
+		}, { size, up: input.up });
+		// Nobody named a level: then the picture does. Someone who hands over a rich drawing and says "make this" wants that thing, not a plain one.
+		const first = measure(input.size ?? before?.size ?? usualSize(snapshot, asked ?? 'detailed')), detail = asked ?? (first.note.kind === 'sprite' ? 'standard' : (before?.detail as Detail | undefined) ?? levelFor(richness(first)));
+		const wanted = input.size ?? before?.size ?? usualSize(snapshot, detail), reading = first.note.kind === 'sprite' || first.note.size === wanted ? first : measure(wanted);
+		if (!asked && reading.note.kind !== 'sprite') reading.note.detail = detail;
 		const changed = before && (before.size !== reading.note.size || Math.abs(before.angle - reading.note.angle) > 0.1);
 		if (changed) {
 			// Outlines of parts are grid coordinates. A new size only stretches them.
@@ -63,12 +69,13 @@ const reference = defineTool({
 		await save(ctx, reading.note, 'Reference picture');
 		const { frame } = reading, long = Math.max(frame.w, frame.h) > 1.6 * Math.min(frame.w, frame.h);
 		return {
-			text: tell(reading, detail, before && changed ? before.parts.length : 0, limitsOf(snapshot).bounds ? 48 : 160).join('\n'),
+			text: [...tell(reading, detail, before && changed ? before.parts.length : 0, limitsOf(snapshot).bounds ? 48 : 160), ...(asked || reading.note.kind === 'sprite' ? [] : [`The brief names no level of detail. This picture asks for "${detail}"${detail === 'showpiece' || detail === 'detailed' ? ': it has many corners, tips and parts' : ''}, and everything goes by that until bb_brief says otherwise.`])].join('\n'),
 			images: [attach(pictureSheet(reading), 'the picture with its own pixels as ruler, background faded, lines of light green'), attach(gridSheet(reading), 'upright on the model grid: picture, and one colour per model pixel. Areas are given in these numbers')],
-			next: long || reading.note.kind === 'sprite' ? 'Look at the cut first. Then decide for every main part what the picture cannot show: is it flat (blade, axe head) or a body, round or square (club, mace, hammer head, shaft, torch)? Write it into forms of bb_brief before you build. Flat things are traced with bb_trace; a club or another body is better built with bb_build, its thorns around it. A creature or another body is built with bb_build instead, then painted with bb_skin.' : 'Look at the cut first. A flat thing (shield, wing, emblem): trace its parts with bb_trace. A body (creature, block, machine): read its sizes off the grid, build it with bb_build, then bb_skin.',
+			next: long || reading.note.kind === 'sprite' ? 'Look at the cut first. Then decide for every main part what the picture cannot show: is it flat (blade, axe head) or a body, round or square (club, mace, hammer head, shaft, torch)? Write it into forms of bb_brief before you build. Flat things, weapons with a blade above all, are traced with bb_trace: every blade, guard, claw, prong, grip and pommel as a part of its own; it lays turned boxes along the drawn edges, so do not build them from small straight cubes by hand. A club or another body is better built with bb_build, its thorns around it. A creature or another body is built with bb_build instead, then painted with bb_skin.' : 'Look at the cut first. A flat thing (shield, wing, emblem): trace its parts with bb_trace. A body (creature, block, machine): read its sizes off the grid, build it with bb_build, then bb_skin.',
 		};
 	},
 });
+const levelFor = (corners: number): Detail => (corners >= 30 ? 'showpiece' : corners >= 14 ? 'detailed' : 'standard');
 function stretch(part: PartInput, by: number): PartInput {
 	const { area, rows: _rows, depth, ...rest } = part;
 	const points = (list: [number, number][]) => list.map(([x, y]): [number, number] => [x * by, y * by]);
@@ -129,16 +136,16 @@ const trace = defineTool({
 	name: 'bb_trace',
 	title: 'Build parts from the picture',
 	description: [
-		'Turns areas of the picture read by bb_reference into parts of the model: cubes with a thickness that fits what the part is, painted from the picture in clean ramps, right on both sides, in one undo step. Seen from the front the outline is exact; what is too fine for a box is a flat drawing in its middle plane.',
-		'You say what is what, on the grid of bb_reference: an outline around each part, its role and its ramp. Blade, guard, grip, pommel, each claw, gem. One part for everything gives a cookie; 5 to 12 give a thing.',
-		'- role and the length of the thing decide the thickness, as on hand-made models: thin edge, flat blade, guard a little more, claws thin to the tip. Usually leave depth out; it comes in half pixels. sharp names the cutting side.',
+		'Turns areas of the picture read by bb_reference into parts of the model: cubes with a thickness that fits what the part is, painted from the picture in clean ramps, right on both sides, in one undo step.',
+		'style smooth, the default for pictures: long boxes turned like the drawn edges, tips to a point, blades thin at the edge, no crumbs. A good base for every edge: look at each part from close by, then spend your time on paint. pixel keeps the steps of the grid: for sprites, or on request.',
+		'You say what is what, on the grid of bb_reference: an outline around each part, its role and its ramp. Blade, guard, grip, pommel, each claw, gem. One part for everything gives a cookie; 5 to 15 give a thing.',
+		'- role and the length of the thing decide the thickness, as on hand-made models: thin edge, flat blade, guard a little more, claws thin to the tip. Usually leave depth out. sharp names the cutting side.',
 		'- A club, mace, hammer head or staff is role body: as deep as wide, round or square. The picture shows its thorns left and right only; put the others around it with bb_build, chain with repeat around.',
-		'- turn gives slanted claws, spikes and guards their own pixel grid, with straight sides instead of stairs. Not for sprites.',
 		'- over: scales, gems and rivets stand out on both sides.',
-		'- rows: repaint pixels after you have seen them. The picture is the start, not the end: close gaps, sharpen the focal point.',
+		'- rows: repaint pixels after you have seen them.',
 		'Call it again with only the parts that should change; the others stay as they are, with your later paint. A part that is built again loses paint and edits on it.',
 		'What the picture does not show: the back is the mirror image. Build what only the side would show (a second row of spikes, a strap) with bb_build.',
-		'Example: {"parts":[{"name":"blade","area":[[0,0],[14,0],[14,24],[0,26]],"role":"blade","sharp":["left"],"ramp":"amethyst"},{"name":"grip","area":[[5,34],[9,34],[9,42],[5,42]],"role":"grip","ramp":"leather"},{"name":"left_claw","area":[[0,27],[4,27],[4,33],[0,33]],"role":"spike","turn":"auto","ramp":"bone","shades":4},{"name":"guard","area":"rest","role":"mass","ramp":"scales"}]}',
+		'Example: {"parts":[{"name":"blade","area":[[0,0],[14,0],[14,24],[0,26]],"role":"blade","sharp":["left"],"ramp":"amethyst"},{"name":"grip","area":[[5,34],[9,34],[9,42],[5,42]],"role":"grip","ramp":"leather"},{"name":"left_claw","area":[[0,27],[4,27],[4,33],[0,33]],"role":"spike","ramp":"bone"},{"name":"guard","area":"rest","role":"mass","ramp":"scales"}]}',
 	].join('\n'),
 	scope: 'project',
 	effect: 'write',
@@ -146,7 +153,7 @@ const trace = defineTool({
 	async run(input, ctx): Promise<ToolOutput> {
 		for (let attempt = 0; attempt < 4; attempt++) {
 			const reading = await recall(ctx), snapshot = await ctx.snapshot({ pixels: true }), { note } = reading;
-			const detail = input.detail ?? detailOf(snapshot.meta.brief);
+			const detail = input.detail ?? detailOf(snapshot.meta.brief, snapshot.meta);
 			const cubes = snapshot.meta.brief?.limits?.cubes;
 			const missing = input.remove.find((name) => !note.parts.some((part) => part.name === name));
 			if (missing) throw new ToolError('NOT_FOUND', `No traced part is called "${missing}".`, `There are: ${note.parts.map(({ name }) => name).join(', ') || 'none'}.`);
@@ -157,11 +164,14 @@ const trace = defineTool({
 				else parts.push(item);
 			}
 			if (!parts.length) throw new ToolError('BAD_INPUT', 'No parts yet.', 'Say what the thing consists of, see the example.');
-			const plan = planTrace(snapshot, reading, parts, { label: input.label, detail, named: input.parts.map(({ name }) => name), pixels: input.pixels ?? snapshot.meta.brief?.pixels ?? 1, ...(typeof cubes === 'number' ? { cubes } : {}), ...(input.at ? { at: input.at as Vec3 } : {}), ...(input.texture ? { texture: input.texture } : {}) });
+			const style = note.kind === 'sprite' ? 'pixel' : input.style ?? note.style ?? 'smooth';
+			// Another style changes every part.
+			const plan = planTrace(snapshot, style === (note.style ?? style) ? reading : { ...reading, note: { ...note, built: Object.fromEntries(Object.keys(note.built).map((name) => [name, ''])) } }, parts, { label: input.label, detail, style, named: input.parts.map(({ name }) => name), pixels: input.pixels ?? snapshot.meta.brief?.pixels ?? (style === 'smooth' && (detail === 'detailed' || detail === 'showpiece') ? 2 : 1), ...(typeof cubes === 'number' ? { cubes } : {}), ...(input.at ? { at: input.at as Vec3 } : {}), ...(input.texture ? { texture: input.texture } : {}) });
 			const asText = (drawings: typeof plan.drawings) => drawings.flatMap(({ name, rows, x, y, angle, piece }) => [piece ? `${name}_${piece}, box along its curve (repaint it with bb_paint):` : `${name}, rows_at [${x},${y}]${angle ? ` on its own grid, turned by ${angle}` : ''}:`, ...rows.map((row) => `  ${row}`)]);
 			if (!plan.uuids.length && !plan.sketch.remove.length) return { text: ['Nothing changed: the parts already look like this.', ...plan.lines, ...(input.grid ? ['Pixels as traced, without what was painted later:', ...asText(plan.drawings.filter(({ name }) => !input.parts.length || input.parts.some((part) => part.name === name)))] : [])].join('\n') };
 			const { value } = await ctx.call<Sketched>('flat.apply', plan.sketch);
 			if (value.stale) continue;
+			plan.note.style = style;
 			reading.note = plan.note;
 			keep(ctx, reading);
 			await save(ctx, plan.note, 'Traced parts', plan.palette.ramps.length ? { palette: plan.palette } : {});
@@ -176,7 +186,7 @@ const trace = defineTool({
 			const own = tracedOnly(seen.snapshot, plan.note);
 			const images: Attachment[] = [attach(compared.image, 'the picture, the model from the front without light, and where they differ: red missing, blue too much, amber other colour'), attach(sides(buildScene(seen.snapshot, { meshes: seen.meshes, keep: own })), 'in the light of the game: front, two corners, edge')];
 			if (note.kind === 'picture' && fresh.length <= 8) images.push(asPicture(drawingSheet(fresh.map(({ name, picture, piece }) => ({ name: piece ? `${name}_${piece}` : name, picture }))), 'the changed parts as painted'));
-			return { text: lines.join('\n'), images, next: 'Judge it from the corner and from the edge: is it as flat as a real one? The edge view is the test: blade, claws and guard in one slim line. Then look at every part as painted and repaint what does not read, with rows or bb_paint.' };
+			return { text: lines.join('\n'), images, next: compared.stairs.length > 3 ? 'The outline still goes in stairs, see above. Trace those parts again with style smooth before you paint anything.' : 'Judge it from the corner and from the edge: is it as flat as a real one? The edge view is the test: blade, claws and guard in one slim line. Then look at every part as painted and repaint what does not read, with rows or bb_paint.' };
 		}
 		throw new ToolError('USER_BUSY', 'The model kept changing while this was being prepared. Nothing was changed.', 'Wait a few seconds and call again.');
 	},
@@ -184,12 +194,15 @@ const trace = defineTool({
 /** Lightning around a sword is no part of its outline. */
 function withoutEffects(snapshot: Snapshot) {
 	const effects = new Set(snapshot.bones.filter(({ name }) => name in notesOf(snapshot)).map(({ ref }) => ref));
-	return (part: { bones: string[] }) => !part.bones.some((ref) => effects.has(ref));
+	// An effect may also hang in the bone of the part it surrounds. Its planes have its name.
+	const plane = effectParts(snapshot);
+	return (part: { name: string; bones: string[] }) => !plane(part.name) && !part.bones.some((ref) => effects.has(ref));
 }
 /** Without what was added in front of the traced parts, such as effects. */
 function tracedOnly(snapshot: Snapshot, note: Note) {
 	const own = new Set(snapshot.bones.filter(({ name }) => name in note.built).map(({ ref }) => ref));
-	return (part: { bones: string[] }) => part.bones.some((ref) => own.has(ref));
+	const solid = withoutEffects(snapshot);
+	return (part: { name: string; bones: string[] }) => solid(part) && part.bones.some((ref) => own.has(ref));
 }
 
 const skin = defineTool({
@@ -233,7 +246,7 @@ const compare = defineTool({
 		// After an undo, or once a traced model was rebuilt by hand, the place it was traced to says nothing any more.
 		const built = Object.keys(reading.note.built), there = new Set(take.snapshot.bones.map(({ name }) => name)), traced = built.length > 0 && built.every((name) => there.has(name));
 		const seen = traced ? reading : { ...reading, note: { ...reading.note, at: undefined } };
-		const result = match(take.snapshot, take.meshes, seen, view, wanted ? (part) => wanted.some(({ covers }) => covers(part)) : withoutEffects(take.snapshot));
+		const solid = withoutEffects(take.snapshot), result = match(take.snapshot, take.meshes, seen, view, (part) => solid(part) && (!wanted || wanted.some(({ covers }) => covers(part))));
 		remember(ctx, take, 'compare', [view]);
 		return { text: describe(result).join('\n'), images: [attach(result.image, 'picture, model, difference')], next: 'Numbers do not say whether it looks right. Is it the same thing at a glance? What would a friend miss first?' };
 	},
