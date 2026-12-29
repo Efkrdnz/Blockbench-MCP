@@ -6,6 +6,7 @@
 //
 // Blockbench, Claude Code and Codex must be there. Neither AI program is signed in: both can start a server and list its
 // tools without an account. The one thing changed in the commands is the address, so that nothing has to be published.
+// With --public nothing is changed: the files come from the release on GitHub, and must be the ones in the folder.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -30,8 +31,9 @@ const server = createServer((request, response) => {
 	response.writeHead(200, { 'content-type': 'application/octet-stream' }).end(readFileSync(file));
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
-const local = `http://127.0.0.1:${server.address().port}`;
-const env = { ...process.env, BBMCP_FROM: local };
+const isPublic = process.argv.includes('--public');
+const local = isPublic ? RELEASE : `http://127.0.0.1:${server.address().port}`;
+const env = { ...process.env, ...(isPublic ? {} : { BBMCP_FROM: local }) };
 
 let problems = 0;
 const check = (what, fine, detail = '') => {
@@ -206,7 +208,16 @@ if (windows) {
 part('Pages and files the README points to');
 for (const [, name] of readme.matchAll(/releases\/latest\/download\/([\w.-]+)/g)) if (!existsSync(join(dist, name))) check(`${name} is in the release`, false);
 for (const [, path] of readme.matchAll(/\]\((?!https?:)([^)]+)\)/g)) if (!existsSync(new URL(`../../../${path}`, import.meta.url))) check(`${path} exists`, false);
-check('fetched only release files', asked.every((url) => ['/install.ps1', '/install.sh', '/Install-Blockbench-MCP.cmd', '/blockbench-mcp.mjs'].includes(url)), asked.join(' '));
+if (isPublic) {
+	for (const name of ['Install-Blockbench-MCP.cmd', 'blockbench-mcp.mjs', 'install.ps1', 'install.sh', 'Blockbench-MCP.mcpb', 'SHA256SUMS.txt']) {
+		const answer = await fetch(`${RELEASE}/${name}`);
+		check(`${name} on GitHub is the tested one`, answer.ok && Buffer.from(await answer.arrayBuffer()).equals(readFileSync(join(dist, name))), `status ${answer.status}`);
+	}
+	for (const address of new Set([...readme.matchAll(/\]\((https:[^)]+)\)/g)].map((match) => match[1]))) {
+		const answer = await fetch(address).catch((error) => ({ ok: false, status: error.message }));
+		check(`${address} opens`, answer.ok, `status ${answer.status}`);
+	}
+} else check('fetched only release files', asked.every((url) => ['/install.ps1', '/install.sh', '/Install-Blockbench-MCP.cmd', '/blockbench-mcp.mjs'].includes(url)), asked.join(' '));
 
 await closeBlockbench();
 server.close();

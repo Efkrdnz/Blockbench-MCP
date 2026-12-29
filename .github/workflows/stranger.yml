@@ -1,0 +1,57 @@
+name: stranger
+# Follows README.md on clean machines, with the files of this build or, with `public`, with what everyone gets from GitHub.
+on:
+  workflow_call:
+    inputs:
+      public:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  stranger:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      BLOCKBENCH: https://github.com/JannisX11/blockbench/releases/download/v5.2.4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: release-files
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # What the README asks for. The checksums are those of Blockbench's own release.
+      - run: npm install --global @anthropic-ai/claude-code @openai/codex
+      - name: Blockbench for Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          curl -fsSL -o blockbench.exe "$BLOCKBENCH/Blockbench_x64_5.2.4.exe"
+          test "$(openssl dgst -sha512 -binary blockbench.exe | openssl base64 -A)" = "4kFrVFeCzK7n4SNV1L7/5+tjOjh8t8hwMKNj2FtDZCoZXB1EHR478BjqnmqTlV18SqEyyLaNh2AOdcqI61uBpw=="
+          ./blockbench.exe //S
+      - name: Blockbench for macOS
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSL -o blockbench.zip "$BLOCKBENCH/Blockbench_arm64_5.2.4.zip"
+          test "$(openssl dgst -sha512 -binary blockbench.zip | openssl base64 -A)" = "kTUFDG1eddYtJMgHUJpUDRsiledrXX6XWG/AwW1B2uaI6qOHGbA8lhOG2UwAB+jKNqbfaNDkjlMhRzLyvWFyaQ=="
+          ditto -xk blockbench.zip /Applications
+      - name: Blockbench for Linux
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL -o blockbench.deb "$BLOCKBENCH/Blockbench_5.2.4.deb"
+          test "$(openssl dgst -sha512 -binary blockbench.deb | openssl base64 -A)" = "TA5c97DKdd9xAvVcSzPD1QC5mmI/MdrUIhuFgdrTVlt1eR3CBEEp4HsEo0aLhU3W4sxjWYHBb6elvuD4g03jcg=="
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ./blockbench.deb xvfb
+      - name: Follow the README
+        if: runner.os != 'Linux'
+        run: node packages/installer/test/stranger.mjs release-files ${{ inputs.public && '--public' || '' }}
+      - name: Follow the README on an invisible screen
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" node packages/installer/test/stranger.mjs release-files ${{ inputs.public && '--public' || '' }}

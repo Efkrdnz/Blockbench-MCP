@@ -4,9 +4,9 @@ name: release
 on:
   push:
     branches: [main, '*install*']
-    tags: ['v*']
+    tags: ['v*', '[0-9]*']
     # Everything that ends up in the release files, and the README they are tried with.
-    paths: [README.md, 'packages/**', 'skills/**', 'scripts/**', package.json, package-lock.json, .github/workflows/release.yml]
+    paths: [README.md, 'packages/**', 'skills/**', 'scripts/**', package.json, package-lock.json, .github/workflows/release.yml, .github/workflows/stranger.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
           cache: npm
       - name: The tag is the version in package.json
         if: github.ref_type == 'tag'
-        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")" && test -s "docs/releases/$GITHUB_REF_NAME.md"
+        run: test "${GITHUB_REF_NAME#v}" = "$(node -p "require('./package.json').version")" && test -s "docs/releases/v${GITHUB_REF_NAME#v}.md"
       - run: npm ci
       - run: npm run check
       - run: npm test
@@ -37,73 +37,53 @@ jobs:
           if-no-files-found: error
   stranger:
     needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    env:
-      BLOCKBENCH: https://github.com/JannisX11/blockbench/releases/download/v5.2.4
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-files
-          path: release-files
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      # What the README asks for. The checksums are those of Blockbench's own release.
-      - run: npm install --global @anthropic-ai/claude-code @openai/codex
-      - name: Blockbench for Windows
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          curl -fsSL -o blockbench.exe "$BLOCKBENCH/Blockbench_x64_5.2.4.exe"
-          test "$(openssl dgst -sha512 -binary blockbench.exe | openssl base64 -A)" = "4kFrVFeCzK7n4SNV1L7/5+tjOjh8t8hwMKNj2FtDZCoZXB1EHR478BjqnmqTlV18SqEyyLaNh2AOdcqI61uBpw=="
-          ./blockbench.exe //S
-      - name: Blockbench for macOS
-        if: runner.os == 'macOS'
-        run: |
-          curl -fsSL -o blockbench.zip "$BLOCKBENCH/Blockbench_arm64_5.2.4.zip"
-          test "$(openssl dgst -sha512 -binary blockbench.zip | openssl base64 -A)" = "kTUFDG1eddYtJMgHUJpUDRsiledrXX6XWG/AwW1B2uaI6qOHGbA8lhOG2UwAB+jKNqbfaNDkjlMhRzLyvWFyaQ=="
-          ditto -xk blockbench.zip /Applications
-      - name: Blockbench for Linux
-        if: runner.os == 'Linux'
-        run: |
-          curl -fsSL -o blockbench.deb "$BLOCKBENCH/Blockbench_5.2.4.deb"
-          test "$(openssl dgst -sha512 -binary blockbench.deb | openssl base64 -A)" = "TA5c97DKdd9xAvVcSzPD1QC5mmI/MdrUIhuFgdrTVlt1eR3CBEEp4HsEo0aLhU3W4sxjWYHBb6elvuD4g03jcg=="
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ./blockbench.deb xvfb
-      - name: Follow the README
-        if: runner.os != 'Linux'
-        run: node packages/installer/test/stranger.mjs release-files
-      - name: Follow the README on an invisible screen
-        if: runner.os == 'Linux'
-        run: xvfb-run -a -s "-screen 0 1600x1000x24" node packages/installer/test/stranger.mjs release-files
+    uses: ./.github/workflows/stranger.yml
   files:
-    if: github.ref_type == 'tag'
     needs: stranger
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
+    outputs:
+      added: ${{ steps.release.outputs.added }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           name: release-files
           path: release-files
-      # A tag alone leads to a draft. A release a person made on GitHub gets its text and files here.
-      - run: |
-          notes="docs/releases/$GITHUB_REF_NAME.md"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" release-files/* --clobber
-            gh release edit "$GITHUB_REF_NAME" --notes-file "$notes"
+      # A tag alone leads to a draft. A release a person made on GitHub gets its files here, and its text if it has none.
+      # On a branch this only catches up: a release of this version that is still empty, made from the same sources.
+      - id: release
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          notes="docs/releases/v$version.md"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
           else
-            gh release create "$GITHUB_REF_NAME" release-files/* --draft --verify-tag --title "Blockbench MCP ${GITHUB_REF_NAME#v}" --notes-file "$notes"
+            tag=""
+            for name in "v$version" "$version"; do
+              if [ "$(gh release view "$name" --json assets --jq '.assets | length' 2>/dev/null)" = 0 ]; then tag="$name"; fi
+            done
+            if [ -z "$tag" ]; then echo "No release waits for files."; exit 0; fi
+            git diff --exit-code --stat "refs/tags/$tag" HEAD -- packages skills scripts package.json package-lock.json ':!packages/*/test' ':!packages/**/*.md'
           fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release-files/* --clobber
+            if [ -z "$(gh release view "$tag" --json body --jq .body)" ]; then gh release edit "$tag" --notes-file "$notes"; fi
+          else
+            gh release create "$tag" release-files/* --draft --verify-tag --title "Blockbench MCP $version" --notes-file "$notes"
+          fi
+          if [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" = false ]; then echo "added=true" >> "$GITHUB_OUTPUT"; fi
+  public:
+    # Once more from outside, with the addresses everyone uses.
+    needs: files
+    if: needs.files.outputs.added == 'true'
+    uses: ./.github/workflows/stranger.yml
+    with:
+      public: true
