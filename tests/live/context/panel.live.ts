@@ -76,6 +76,8 @@ test('lock the selection, the AI is refused and told; unlock from the list', asy
 	// The lock itself is news, and it is the user's.
 	expect(seen.envelope.userEdits!.changed[0].fields.locks[0]).toBeNull();
 	expect((await rig.attempt('bb_build', horn())).envelope.error!.code).toBe('LOCKED');
+	// The line about the refusal pushes the list down. Click where the button ends up.
+	await expect.poll(panel).toContain('Last call was refused');
 	await user.clickOn(`${PANEL} .bbmcp_unlock`);
 	await expect.poll(panel).not.toContain('Locked for the AI');
 	expect((await rig.tool('bb_build', horn())).isError).toBe(false);
