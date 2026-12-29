@@ -7,10 +7,10 @@ import { asPicture, drawingSheet, inPlace } from './show.ts';
 
 async function run(input: DrawInput, ctx: ToolContext): Promise<ToolOutput> {
 	for (let attempt = 0; attempt < 5; attempt++) {
-		const { sketch, snaps, lines, drawings, uuids, yaw } = planDraw(await ctx.snapshot({ pixels: true }), input);
+		const { sketch, snaps, lines, drawings, uuids, yaw, example } = planDraw(await ctx.snapshot({ pixels: true }), input);
 		const { value } = await ctx.call<Sketched>('flat.apply', sketch);
 		if (value.stale) continue;
-		const text = [`${uuids.length} part${uuids.length === 1 ? '' : 's'} drawn on ${value.texture}. Change pixels with bb_paint (e.g. ${input.planes[0]?.name ?? input.shells[0].name}.${input.planes[0]?.facing ?? 'north'}), the outline by drawing again with replace.`, ...lines];
+		const text = [`${uuids.length} part${uuids.length === 1 ? '' : 's'} drawn on ${value.texture}. Change pixels with bb_paint (e.g. ${example}), the outline by drawing again with replace.`, ...lines];
 		if (!input.show) return { text: text.join('\n'), snapped: snaps.list };
 		const { image } = await inPlace(ctx, uuids, yaw);
 		return {

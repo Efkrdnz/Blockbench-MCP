@@ -163,6 +163,13 @@ describe('mirror', () => {
 			expect(after.pixels![after.textures[0].ref].filter((v, i) => i % 4 === 3 && v)).toHaveLength(13);
 		}
 	});
+	test('a twin that grows into the other one is named, one that grows outwards is not', () => {
+		const text = (hold: Hold) => drawn(gecko(), { legend, planes: [{ name: 'left_fin', rows: F, at: [-3, 5, 1], hold, mirror: true }] }).text;
+		// Seen from the front, the creature's left is on the right.
+		expect(text('right')).toMatch(/left_fin grows towards the middle.*hold it at the left/);
+		expect(text('left')).not.toMatch(/towards the middle/);
+		expect(text('bottom')).not.toMatch(/towards the middle/);
+	});
 	test('with joints and bones', () => {
 		const { after } = drawn(gecko(), { legend, planes: [{ name: 'left_wing', rows: ['aabbccdd', '..bbccd.'], at: [-4, 12, 0], hold: 'left', joints: [{ at: 4, angle: 15 }], mirror: true }] });
 		const spots = (side: string) => after.cubes.filter((c) => c.name.startsWith(side)).flatMap((c) => painted(after, c, 'north'));

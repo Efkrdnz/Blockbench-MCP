@@ -20,6 +20,8 @@ export interface DrawPlan {
 	drawings: { name: string; picture: Picture }[];
 	/** Everything this call made or changed. */
 	uuids: string[];
+	/** A painted face, to show how it is named. */
+	example: string;
 	/** The side the first drawing is seen from, as a yaw, or null when it lies flat. */
 	yaw: number | null;
 }
@@ -114,6 +116,7 @@ class Planner {
 				texture: { uuid, ...(texture.known ? {} : { create: { name: texture.name, width: layout.size[0], height: layout.size[1] } }) },
 				...(grown ? { size: layout.size } : {}),
 			},
+			example: `${this.#skins[0].cube.name}.${FACES.find((face) => this.#skins[0].faces[face])}`,
 			snaps: this.#snaps, lines: this.#lines, uuids: [...this.#own], yaw: this.#yaw ?? null,
 			drawings: [...this.#drawings].map(([name, picture]) => ({ name, picture })),
 		};
@@ -193,6 +196,8 @@ class Planner {
 			twin = `${left ? 'right' : 'left'}_${name}`;
 			this.#snaps.note(name, 'name', name, placed.name);
 		}
+		const grows = turnVector(multiply(placed.base, lean(FRAMES[placed.facing], hold, placed.lean)), growth(FRAMES[placed.facing], hold))[0];
+		if (left ? grows > 0.4 : grows < -0.4) this.#lines.push(`${placed.name} grows towards the middle, into its own mirror image. For outwards ${hold === 'left' || hold === 'right' ? `hold it at the ${hold === 'left' ? 'right' : 'left'}` : 'turn it around'}: from the front the creature's left lies on the right.`);
 		this.#form(placed);
 		this.#form({ ...mirrored(placed, middle), name: twin, bone: this.#twinBone(bone) });
 	}
