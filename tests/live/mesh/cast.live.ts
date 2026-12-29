@@ -77,7 +77,10 @@ test('a file becomes named bones and few cubes, one undo step for each call', as
 	const { text, images } = await rig.tool('bb_cast', { what: 'shape' });
 	expect(await steps()).toBe(before + 1);
 	expect(images).toHaveLength(1);
-	expect(text).toMatch(/Outlines that match: front_left 9\d%|front 9\d%|front 100%/);
+	// From the front a little less than all: the legs stand half a pixel out of the body on purpose.
+	const [front, left, top] = [...text.matchAll(/(front|left|top) (\d+)%/g)].map(([, , share]) => Number(share));
+	expect(front).toBeGreaterThanOrEqual(80);
+	expect(Math.min(left, top)).toBeGreaterThanOrEqual(90);
 	const shaped = await snapshot();
 	expect(shaped.bones.map(({ name }) => name)).toEqual(expect.arrayContaining(['left_foreleg', 'right_foreleg', 'left_hind_leg', 'right_hind_leg']));
 	expect(boxes(shaped)).toContain('6x6x16');

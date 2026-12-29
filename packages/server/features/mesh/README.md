@@ -13,6 +13,9 @@ are: the server reads the path the user gave. The plugin half only decodes pictu
 | `group.ts` | which pieces are one part, what hangs on what, names |
 | `parts.ts` | what the AI changes: cut, split, join, rename, parent, set |
 | `fit.ts`, `frame.ts`, `bent.ts`, `cast.ts` | few boxes per part: whole pixels, turned as the part leans, a row where it bends, planes where it is thin |
+| `forms.ts` | what a part is decides how it is built: blade, horn, tail, limb, grip, pommel, and the blocks of a trunk |
+| `head.ts` | a head becomes skull, snout, jaw and ears or horns |
+| `guess.ts` | names for a creature without a skeleton, from where its parts are |
 | `axes.ts` | foot, post and cap share an axis, nearly square is square, blocks stay in their room |
 | `space.ts` | boxes that must touch, must not flicker |
 | `shape.ts`, `plan.ts` | through the ordinary `bb_build` plan, so undo, checks and the user's own edits work as always |
@@ -28,7 +31,12 @@ are: the server reads the path the user gave. The plugin half only decodes pictu
 - **The AI is the one who knows.** Without a skeleton or names a file only gives `part1`, `part2`. The tool says so and shows rulers; `parts` is meant to be used.
 - **A pair stays a pair.** What is alike left and right is cut and built alike, down to the pixel.
 - **Limbs, sails and other objects of the file are not swallowed** by the body, even where one box would hold both.
-- **Legs bend once.** More turned boxes follow the muscles better and look worse.
+- **Legs are straight boxes on top of each other**: thigh, shank, foot, cut where the leg gets thinner (`leg` in `forms.ts`). Turned pieces followed the
+  muscles better, looked worse and came apart. They stand half a pixel out of the body, or they would vanish in its side.
+- **A blade is two rows**, a thick back and a thin edge, each along its own side of the outline. So a straight edge with a round belly works.
+- **Nothing floats.** What does not reach its holder grows, or moves there with all that hangs on it.
+- **Surfaces are drawn, not sampled**: `finish` of the reference feature cleans the shades of each part. Points that no cube of their part covers do not
+  colour its neighbours, so iron on wood stays iron.
 - **Planes have their holes at once**, so `shape` paints them, and nothing else.
 - **A renamed part is the same bone.** Calling `shape` again keeps its animations.
 - **Movements only turn the bones** below the first. The file bends a skin over joints that the model does not have; copied positions tear stiff cubes apart.
@@ -36,17 +44,21 @@ are: the server reads the path the user gave. The plugin half only decodes pictu
 - **A blade ends in a point**: its last piece stops earlier and one or two narrower ones go on (`point` in `bent.ts`).
 - The numbers in `cast.ts` (`STEPS`), `open.ts` (`GROUPING`) and `group.ts` were set by eye on a fox, a dragon, a sabre and a street lantern.
 
-## What two fresh AIs did with it
+## What fresh AIs did with it
 
-Two AIs that saw only the tools turned the dragon (69 cubes) and the lantern (26 cubes) into good models. Both used `bb_mesh` to measure, to name parts and to
-compare, and took the palette, but rebuilt most cubes by hand: the boxes of `shape` were off by a pixel here and there and too plain. The fixes that followed
-(shared axes, part edits in one call, clearer texts) have not been tried by a fresh AI again. So `shape` is a start, and the measuring is worth as much as it.
+Twelve runs with AIs that saw only the tools: a dragon, a lantern, and ten times the sabre or the fox, the last six on improved drafts. All ended in good models
+(sabre 31 to 58 cubes, fox 37 to 85). **Of the ten, none kept a single cube of the draft where it was**, not even of the last one, which follows the outline of the file closely.
+They say why: a model that somebody can call made needs a head, fur, claws and proportions that are decided, not measured.
+
+What they did keep: the size, the division into parts with names and bones, most pivots, the materials and their places, the measurements on the rulers, and in
+the last run the walk of the file. So `shape` is a proportioned skeleton with a stand-in for each part, and the texts say so. Do not tune it further in the hope
+that it will be kept; tune the measuring, the joints and the movements.
 
 ## Weak spots
 
 - Sizes come from the file. What a modder would exaggerate, a lamp, a head, a horn, stays as small and plain as it is there.
-- Dark things of one material, like the iron bands on a wooden post, can end up as the darkest shade of the wood.
-
+- The division into parts still depends on the size a file is opened at: at some sizes a paw or a shin is a part of its own, at others not.
+- The front of a leg that leans in the file stands straight.
 - Faces: eyes and mouths are smaller than a pixel in most files. They come out as a patch or not at all and have to be painted by hand.
 - Noise in the source (dirt, painted light) becomes patches. Fewer ramps help, material steps of `bb_paint` over them help more.
 - What lies behind a frame, such as glass, takes the colour of the frame.
