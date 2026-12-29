@@ -3,6 +3,7 @@ import { cube, fixture, FIXTURES } from '@bbmcp/contract/fixtures';
 import { describe, expect, test } from 'vitest';
 import { sharedIslands, uvProblems } from './check.ts';
 import { CLEAR, Colors, toHex, type Rgba } from './color.ts';
+import type { Form, Plot } from './form.ts';
 import { applyOps, linePixels, readPixel, type Bitmap, type PaintOp } from './ops.ts';
 import { mirrorPairs, pack, place, projectedUv } from './pack.ts';
 import { faceSurface, ringSurface, sheetOf, sheetSurface, type Sheet, type Surface } from './surface.ts';
@@ -98,7 +99,7 @@ describe('ops', () => {
 		if (options.start) for (let i = 0; i < w * h; i++) bitmap.data.set(options.start, i * 4);
 		const colors = new Colors(PALETTE), touched = new Set<number>(), notes: string[] = [];
 		const surface: Surface = sheetSurface('s', sheet(w, h));
-		applyOps(steps.map((step) => ({ on: ['s'], ...step }) as PaintOp), { bitmap, colors, touched, notes, surfaces: () => [surface], facing: () => 'up' });
+		applyOps(steps.map((step) => ({ on: ['s'], ...step }) as PaintOp), { bitmap, colors, touched, notes, surfaces: () => [surface], plot: () => ({}) as Plot, form: () => ({ turn: () => 1 }) as unknown as Form });
 		const writer = colors.writer();
 		return { notes, touched, rows: Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => writer.char(readPixel(bitmap, y * w + x))).join('')) };
 	};

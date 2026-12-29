@@ -104,7 +104,7 @@ const colours: Rule = {
 	check: (facts) =>
 		facts.used.flatMap((used) => {
 			const limit = Number(facts.limit('colors') ?? colourLimit(used.pixels)), count = used.colours.size;
-			return count > limit ? [find('tex.colors', 'tell', [used.texture.ref], `${used.texture.name} shows ${count} colours on ${used.pixels} visible pixels.`, { measured: `${count} colours`, limit: String(limit), fix: 'Choose 3 to 5 shades per material and map every pixel to the nearest one.' })] : [];
+			return count > limit ? [find('tex.colors', 'tell', [used.texture.ref], `${used.texture.name} shows ${count} colours on ${used.pixels} visible pixels.`, { measured: `${count} colours`, limit: String(limit), fix: 'Choose 5 or 6 shades per large material, 2 to 4 for accents, and map every pixel to the nearest one.' })] : [];
 		}),
 };
 const twins: Rule = {
