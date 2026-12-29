@@ -1,6 +1,7 @@
-import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { run, which } from './run.ts';
 import type { Env, Setup } from './setup.ts';
 
@@ -84,11 +85,28 @@ export function addToCodex(setup: Setup, env: Env): ClientState | null {
 	const before = checkCodex(setup, env);
 	if (!before || before.state !== 'missing') return before;
 	const program = codexProgram(env);
-	const command = ['mcp', 'add', NAME, ...Object.entries(extra(env)).flatMap(([name, value]) => ['--env', `${name}=${value}`]), '--', setup.node, setup.server];
-	if (!program) return { ...before, state: 'failed', note: `The codex command was not found. To add it by hand: codex ${command.map((part) => (/\s/.test(part) ? `"${part}"` : part)).join(' ')}` };
-	const { text } = run(program, command, env);
-	const after = checkCodex(setup, env);
-	return after?.state === 'already there' ? { ...before, state: 'added' } : { ...before, state: 'failed', note: text || 'codex mcp add changed nothing.' };
+	if (program) {
+		const settings = Object.entries(extra(env)).flatMap(([name, value]) => ['--env', `${name}=${value}`]);
+		run(program, ['mcp', 'add', NAME, ...settings, '--', setup.node, setup.server], env);
+		if (checkCodex(setup, env)?.state === 'already there') return { ...before, state: 'added' };
+	}
+	// The Codex app and the editor extension come without the command. All of them read this file.
+	const file = codexFile(env);
+	const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
+	const settings = Object.entries(extra(env)).map(([name, value]) => `${name} = ${JSON.stringify(value)}`);
+	const block = [`[mcp_servers.${NAME}]`, `command = ${JSON.stringify(setup.node)}`, `args = [${JSON.stringify(setup.server)}]`, ...(settings.length ? ['', `[mcp_servers.${NAME}.env]`, ...settings] : [])];
+	mkdirSync(dirname(file), { recursive: true });
+	save(file, `${[withoutUs(text).trimEnd(), block.join('\n')].filter(Boolean).join('\n\n')}\n`);
+	return { ...before, state: 'added' };
+}
+/** The Codex settings without our tables. Everything else stays letter for letter. */
+function withoutUs(text: string): string {
+	let ours = false;
+	return text.split('\n').filter((line) => {
+		const table = /^\s*\[+\s*([^\]]+?)\s*\]/.exec(line)?.[1].replaceAll('"', '');
+		if (table !== undefined) ours = table === `mcp_servers.${NAME}` || table.startsWith(`mcp_servers.${NAME}.`);
+		return !ours;
+	}).join('\n');
 }
 
 export function removeFromClients(setup: Setup, env: Env): ClientState[] {
@@ -103,17 +121,66 @@ export function removeFromClients(setup: Setup, env: Env): ClientState[] {
 		}
 		out.push({ client: 'Claude Code', state: 'removed' });
 	}
-	const program = codexProgram(env);
-	if (checkCodex(setup, env)?.state === 'already there') {
-		const done = program && run(program, ['mcp', 'remove', NAME], env).ok;
-		out.push({ client: 'Codex', state: done ? 'removed' : 'failed', note: done ? undefined : `To remove it by hand: codex mcp remove ${NAME}` });
+	if (existsSync(codexFile(env)) && new RegExp(`^\\s*\\[mcp_servers\\."?${NAME}"?\\]`, 'm').test(readFileSync(codexFile(env), 'utf8'))) {
+		const program = codexProgram(env);
+		if (program) run(program, ['mcp', 'remove', NAME], env);
+		const text = readFileSync(codexFile(env), 'utf8');
+		if (withoutUs(text) !== text) save(codexFile(env), withoutUs(text));
+		out.push({ client: 'Codex', state: 'removed' });
 	}
 	return out;
 }
 
+const SKILL = 'blockbench-modeling';
+/** Where each program looks for the user's own skills. Only for programs that are there. */
+const skillFolders = (env: Env) => [
+	...(claudeProgram(env) || existsSync(claudeFile(env)) ? [join(env.CLAUDE_CONFIG_DIR || join(homeOf(env), '.claude'), 'skills', SKILL)] : []),
+	...(codexProgram(env) || existsSync(codexFile(env)) ? [join(dirname(codexFile(env)), 'skills', SKILL)] : []),
+];
+const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+const skillMark = (setup: Setup) => join(setup.app, 'skill.sha256');
+const known = (setup: Setup) => (existsSync(skillMark(setup)) ? readFileSync(skillMark(setup), 'utf8') : '');
+
+/** The working method for the AI. A copy the user rewrote is kept beside the new one. */
+export function writeSkill(setup: Setup, env: Env, skill: string): { kept: string[] } {
+	const kept: string[] = [];
+	for (const folder of skillFolders(env)) {
+		const file = join(folder, 'SKILL.md');
+		const old = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+		if (old === skill) continue;
+		if (old !== undefined && digest(old) !== known(setup)) {
+			copyFileSync(file, join(folder, 'SKILL.mine.md'));
+			kept.push(join(folder, 'SKILL.mine.md'));
+		}
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(file, skill);
+	}
+	writeFileSync(skillMark(setup), digest(skill));
+	return { kept };
+}
+export const skillMissing = (env: Env, skill: string) => skillFolders(env).filter((folder) => !existsSync(join(folder, 'SKILL.md')) || readFileSync(join(folder, 'SKILL.md'), 'utf8') !== skill);
+
+/** Only copies we wrote. */
+export function removeSkill(setup: Setup, env: Env): void {
+	for (const folder of skillFolders(env)) {
+		const file = join(folder, 'SKILL.md');
+		if (!existsSync(file) || digest(readFileSync(file, 'utf8')) !== known(setup)) continue;
+		rmSync(file);
+		if (!readdirSync(folder).length) rmdirSync(folder);
+	}
+}
+
+/** Claude Desktop takes extensions only through its own window. */
+export function hasClaudeDesktop(env: Env): boolean {
+	if (process.platform === 'darwin') return existsSync('/Applications/Claude.app') || existsSync(join(homeOf(env), 'Applications', 'Claude.app'));
+	if (process.platform !== 'win32') return false;
+	const packages = env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Packages');
+	return !!(env.APPDATA && existsSync(join(env.APPDATA, 'Claude'))) || !!(packages && existsSync(packages) && readdirSync(packages).some((name) => name.startsWith('Claude_')));
+}
+
 /** The old file stays beside it, and a crash in the middle leaves one of the two whole. */
 function save(file: string, text: string): void {
-	copyFileSync(file, `${file}.before-blockbench-mcp`);
+	if (existsSync(file)) copyFileSync(file, `${file}.before-blockbench-mcp`);
 	const partial = `${file}.${process.pid}.partial`;
 	writeFileSync(partial, text, { mode: 0o600 });
 	renameSync(partial, file);

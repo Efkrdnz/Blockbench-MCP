@@ -118,7 +118,7 @@ test('an open Blockbench without the plugin is not closed under the user', async
 	const child = spawn(env.BBMCP_BLOCKBENCH, JSON.parse(env.BBMCP_BLOCKBENCH_ARGS), { env, stdio: 'ignore', detached: true });
 	await wait(4000);
 	const answer = cli(program, '--yes');
-	expect(answer.text).toContain('Save your work and close it');
+	expect(answer.text).toContain('Save your work, close Blockbench and run this again');
 	expect(answer.code).toBe(1);
 	expect(child.exitCode).toBe(null);
 	await stopBlockbench();

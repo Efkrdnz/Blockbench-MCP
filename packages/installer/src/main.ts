@@ -1,24 +1,31 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_PORT } from '@bbmcp/contract';
 import * as payload from 'virtual:payload';
 import { loadToken } from '../../server/core/config.ts';
 import { findBlockbench, installPlugin, isRunning, start } from './blockbench.ts';
-import { addToClaude, addToCodex, checkClaude, checkCodex, NAME, removeFromClients, type ClientState } from './clients.ts';
+import { addToClaude, addToCodex, checkClaude, checkCodex, hasClaudeDesktop, NAME, removeFromClients, removeSkill, skillMissing, writeSkill, type ClientState } from './clients.ts';
 import { probe } from './probe.ts';
 import { sleep } from './run.ts';
 import { bake, removeProgram, setupOf, writeProgram } from './setup.ts';
 
 const HELP = `Blockbench MCP ${__VERSION__}
 
-  install      put the server and the Blockbench plugin on this computer (also updates and repairs)
+  install      put the server and the Blockbench plugin on this computer (also repairs)
+  update       fetch the newest version from GitHub and install it
   doctor       check an installation and say what to do
   uninstall    take everything out again
 
   --yes            do not ask before starting
   --no-geckolib    leave the GeckoLib plugin alone
   --no-start       do not open Blockbench at the end`;
+
+/** Where the files of the newest release are. */
+const RELEASE = process.env.BBMCP_FROM || 'https://github.com/Efkrdnz/Blockbench-MCP/releases/latest/download';
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(`--${name}`);
@@ -46,22 +53,22 @@ async function install(): Promise<void> {
 	say(`This will
   - copy the program to ${setup.app}
   - add its plugin${flag('no-geckolib') ? '' : ', and the GeckoLib plugin if it is missing,'} to Blockbench, which opens and closes once for that
-  - add "${NAME}" to Claude Code and Codex, whichever you have
+  - add "${NAME}" and a skill for modelling to Claude Code and Codex, whichever you have
 It runs on this computer only and opens nothing to the network.\n`);
 	await ask('Press Enter to start, or close this window. ');
 
 	let binary = findBlockbench(env);
 	while (!binary && process.stdin.isTTY && !flag('yes')) {
-		const path = (await ask('\nBlockbench was not found. Drag Blockbench.exe into this window and press Enter: ')).replace(/^"|"$/g, '');
+		const path = (await ask('\nBlockbench was not found. Drag the program (on Windows Blockbench.exe) into this window and press Enter: ')).replace(/^"|"$/g, '');
 		if (!path) break;
 		if (existsSync(path)) binary = path;
 	}
-	if (!binary) return bad('Blockbench was not found.', 'Install it from https://www.blockbench.net/downloads and run this again.');
+	if (!binary) return bad('Blockbench was not found.', 'Install it from https://www.blockbench.net/downloads and run this again. If it is in a folder of your own, put its path into the environment variable BBMCP_BLOCKBENCH.');
 
 	const open = isRunning(binary, env);
 	const fresh = !existsSync(setup.plugin);
 	const same = !fresh && readFileSync(setup.plugin, 'utf8') === bake(payload.plugin, loadToken(setup.home), setup.port);
-	writeProgram(setup, payload, fileURLToPath(import.meta.url));
+	writeProgram(setup, payload, fileURLToPath(import.meta.url), __VERSION__);
 	good(`Program copied to ${setup.app}`);
 
 	// An open Blockbench that already answers has the plugin. No need to disturb the user's work.
@@ -70,10 +77,13 @@ It runs on this computer only and opens nothing to the network.\n`);
 		if (!same) note('The plugin was updated: Blockbench uses it from its next start.');
 	} else {
 		if (open) {
+			// Without a person at the window, such as an AI running this, waiting would look like a hang.
+			const watched = process.stdout.isTTY && !flag('yes');
+			if (!watched) return bad('Blockbench is open, and it has to be closed once to add the plugin.', 'Save your work, close Blockbench and run this again.');
 			say('\n  Blockbench is open. Save your work and close it: this goes on by itself.\n');
 			const end = Date.now() + 30 * 60_000;
 			while (isRunning(binary, env)) {
-				if (Date.now() > end || flag('yes')) return bad('Blockbench is still open.', 'Close it and run this again.');
+				if (Date.now() > end) return bad('Blockbench is still open.', 'Close it and run this again.');
 				await sleep(1000);
 			}
 		}
@@ -87,6 +97,10 @@ It runs on this computer only and opens nothing to the network.\n`);
 
 	const clients = [addToClaude(setup, env), addToCodex(setup, env)].filter((state): state is ClientState => !!state);
 	report(clients);
+	const { kept } = writeSkill(setup, env, payload.skill);
+	for (const file of kept) note(`You had changed the skill. Your version is now ${file}`);
+	if (clients.length) good('Modelling skill added');
+	if (hasClaudeDesktop(env)) note(`For the Claude Desktop chat, double-click this file and choose the folder of your mod:\n        ${setup.desktop}`);
 
 	if (flag('no-start')) return finish(clients);
 	if (!isRunning(binary, env)) start(binary, env);
@@ -136,17 +150,38 @@ async function doctor(): Promise<void> {
 	if (readFileSync(setup.plugin, 'utf8') !== bake(payload.plugin, loadToken(setup.home), setup.port)) bad('The plugin does not belong to this server.', 'Run the installer again.');
 	else good('Server and plugin belong together');
 	report([checkClaude(setup, env), checkCodex(setup, env)].filter((state): state is ClientState => !!state));
+	const old = skillMissing(env, payload.skill);
+	if (old.length) note(`The modelling skill is missing or changed: ${old.join(', ')}`);
 	await checkConnection(4000);
 	say(failed ? '\nSee the lines marked X.' : '\nEverything works.');
 }
 
+async function update(): Promise<void> {
+	const url = `${RELEASE}/blockbench-mcp.mjs`;
+	const answer = await fetch(url).catch((error: Error) => ({ ok: false as const, status: `${error.cause ?? error.message}` }));
+	if (!answer.ok) return bad(`The newest version could not be fetched: ${answer.status}`, `Check the internet connection, or download it by hand from ${RELEASE.replace('/latest/download', '')}`);
+	const program = await answer.text();
+	const newest = /^\/\/ Blockbench MCP (\S+)$/m.exec(program)?.[1];
+	if (!newest) return bad(`${url} is not the installer.`, 'Try again later.');
+	say(newest === __VERSION__ ? `Version ${__VERSION__} is the newest. Installing it again.\n` : `Updating from ${__VERSION__} to ${newest}.\n`);
+	const folder = mkdtempSync(join(tmpdir(), 'blockbench-mcp-'));
+	const file = join(folder, 'install.mjs');
+	writeFileSync(file, program);
+	const { status } = spawnSync(process.execPath, [file, 'install', ...args.filter((arg) => arg.startsWith('--'))], { stdio: 'inherit' });
+	rmSync(folder, { recursive: true, force: true });
+	failed = status !== 0;
+}
+
 async function uninstall(): Promise<void> {
-	say(`This removes ${setup.app}, the plugin and "${NAME}" from Claude Code and Codex. Your models stay.`);
+	say(`This removes ${setup.app}, the plugin, and "${NAME}" with its skill from Claude Code and Codex. Your models stay.`);
 	await ask('Press Enter to remove it, or close this window. ');
+	removeSkill(setup, env);
 	removed(removeFromClients(setup, env));
 	const left = removeProgram(setup);
 	good('Program and plugin removed. Blockbench drops the plugin from its list at its next start.');
-	if (left.length) note(`In use right now, delete it later: ${left.join(', ')}`);
+	// The Windows file that started this removes our own copy of Node a moment later.
+	const more = left.filter((path) => path !== join(setup.home, 'node'));
+	if (more.length) note(`In use right now, delete it later: ${more.join(', ')}`);
 }
 function removed(clients: ClientState[]): void {
 	for (const { client, state, note: more } of clients) {
@@ -159,6 +194,7 @@ try {
 	const command = args.find((arg) => !arg.startsWith('--')) ?? 'install';
 	if (flag('help')) say(HELP);
 	else if (command === 'install') await install();
+	else if (command === 'update') await update();
 	else if (command === 'doctor') await doctor();
 	else if (command === 'uninstall') await uninstall();
 	else {

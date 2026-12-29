@@ -1,0 +1,98 @@
+name: release
+# Builds the files of a release and follows the README with them on clean machines. Only a tag like v0.2.0 goes further,
+# and only to a draft: a release is public once a person presses Publish on GitHub.
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    paths: [README.md, 'packages/installer/**', .github/workflows/release.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: The tag is the version in package.json
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: packages/installer/dist/
+          if-no-files-found: error
+  stranger:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      BLOCKBENCH: https://github.com/JannisX11/blockbench/releases/download/v5.2.4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: release-files
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # What the README asks for. The checksums are those of Blockbench's own release.
+      - run: npm install --global @anthropic-ai/claude-code @openai/codex
+      - name: Blockbench for Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          curl -fsSL -o blockbench.exe "$BLOCKBENCH/Blockbench_x64_5.2.4.exe"
+          test "$(openssl dgst -sha512 -binary blockbench.exe | openssl base64 -A)" = "4kFrVFeCzK7n4SNV1L7/5+tjOjh8t8hwMKNj2FtDZCoZXB1EHR478BjqnmqTlV18SqEyyLaNh2AOdcqI61uBpw=="
+          ./blockbench.exe //S
+      - name: Blockbench for macOS
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSL -o blockbench.zip "$BLOCKBENCH/Blockbench_arm64_5.2.4.zip"
+          test "$(openssl dgst -sha512 -binary blockbench.zip | openssl base64 -A)" = "kTUFDG1eddYtJMgHUJpUDRsiledrXX6XWG/AwW1B2uaI6qOHGbA8lhOG2UwAB+jKNqbfaNDkjlMhRzLyvWFyaQ=="
+          ditto -xk blockbench.zip /Applications
+      - name: Blockbench for Linux
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL -o blockbench.deb "$BLOCKBENCH/Blockbench_5.2.4.deb"
+          test "$(openssl dgst -sha512 -binary blockbench.deb | openssl base64 -A)" = "TA5c97DKdd9xAvVcSzPD1QC5mmI/MdrUIhuFgdrTVlt1eR3CBEEp4HsEo0aLhU3W4sxjWYHBb6elvuD4g03jcg=="
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ./blockbench.deb xvfb
+      - name: Follow the README
+        if: runner.os != 'Linux'
+        run: node packages/installer/test/stranger.mjs release-files
+      - name: Follow the README on an invisible screen
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" node packages/installer/test/stranger.mjs release-files
+  draft:
+    if: github.ref_type == 'tag'
+    needs: stranger
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: release-files
+      - run: gh release create "$GITHUB_REF_NAME" release-files/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Blockbench MCP ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

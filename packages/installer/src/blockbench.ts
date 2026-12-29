@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
@@ -18,8 +18,17 @@ export function findBlockbench(env: Env): string | undefined {
 		const usual = [env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs'), env.ProgramFiles, env['ProgramFiles(x86)']].flatMap((folder) => (folder ? [join(folder, 'Blockbench', 'Blockbench.exe')] : []));
 		return usual.find((file) => existsSync(file)) ?? registered(env);
 	}
-	if (process.platform === 'darwin') return ['/Applications/Blockbench.app/Contents/MacOS/Blockbench'].find((file) => existsSync(file));
-	return which('blockbench', env);
+	const home = env.HOME ?? '';
+	if (process.platform === 'darwin') return ['/Applications', join(home, 'Applications')].map((folder) => join(folder, 'Blockbench.app/Contents/MacOS/Blockbench')).find((file) => existsSync(file));
+	const installed = which('blockbench', env, ['/opt/Blockbench']);
+	// The menu starts the real file, a terminal the link to it.
+	if (installed) return realpathSync(installed);
+	return ['Applications', 'Downloads', 'Desktop', '.local/bin', ''].flatMap((folder) => images(join(home, folder)))[0];
+}
+/** The newest AppImage in a folder. */
+function images(folder: string): string[] {
+	if (!existsSync(folder)) return [];
+	return readdirSync(folder).filter((name) => /^blockbench.*\.appimage$/i.test(name)).sort().reverse().map((name) => join(folder, name));
 }
 /** Where its own installer says it is, for another drive or folder. */
 function registered(env: Env): string | undefined {
@@ -36,8 +45,10 @@ export function isRunning(binary: string, env: Env): boolean {
 	// One Blockbench per data folder can run.
 	const data = startArgs(env)[startArgs(env).indexOf('--userData') + 1];
 	// Without a UTF-8 locale ps writes ? for letters like é.
-	const { stdout } = spawnSync('ps', ['-Ao', 'args'], { encoding: 'utf8', env: { ...env, LC_ALL: 'C.UTF-8' } as NodeJS.ProcessEnv });
-	return stdout.split('\n').some((line) => line.startsWith(binary) && !line.includes('--type=') && (!data || line.includes(data)));
+	const { stdout } = spawnSync('ps', ['-Ao', 'args'], { encoding: 'utf8', env: { ...env, LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' } as NodeJS.ProcessEnv });
+	// An AppImage runs from a folder it mounts for itself.
+	const runs = (line: string) => line.startsWith(binary) || (/\.appimage$/i.test(binary) && /^\/tmp\/\.mount_\S+\/blockbench( |$)/i.test(line));
+	return stdout.split('\n').some((line) => runs(line) && !line.includes('--type=') && (!data || line.includes(data)));
 }
 
 export function start(binary: string, env: Env, args: string[] = []): ChildProcess {
