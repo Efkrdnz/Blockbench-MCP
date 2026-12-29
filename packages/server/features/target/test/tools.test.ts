@@ -325,6 +325,48 @@ describe('glow masks', () => {
 	});
 });
 
+describe('see-through pixels', () => {
+	/** Clears or thins the paint of the first face, and turns every part into a sheet where asked. */
+	function thin(target: Parameters<typeof block>[0], alpha: number, sheets = false) {
+		const { model, compiled } = block(target);
+		const pixels = model.pixels![model.textures[0].ref];
+		for (let at = 3; at < pixels.length; at += 4) pixels[at] = (at >> 2) % 5 ? pixels[at] : alpha;
+		if (sheets) for (const [i, cube] of model.cubes.entries()) {
+			const element = (compiled.model.elements as any[])[i];
+			cube.to[2] = element.to[2] = cube.from[2];
+			element.shade = cube.shade = false;
+		}
+		return session(model, { 'target.compile': () => compiled });
+	}
+	const json = () => JSON.parse(read(`${ASSETS}/models/block/magma_lantern.json`));
+
+	test.each([[forge, 'java_block.1_20_1'], [neoforge, 'java_block.1_21_1']] as const)('Forge and NeoForge: the model says how it is drawn', async (mod, target) => {
+		mod();
+		const holes = await thin(target, 0).run('bb_export', { overwrite: true });
+		expect(json().render_type).toBe('minecraft:cutout');
+		expect(holes.text).toContain('"render_type": "minecraft:cutout" is in the model');
+		expect(holes.text).not.toContain('BlockRenderLayerMap');
+		await thin(target, 128).run('bb_export', { overwrite: true });
+		expect(json().render_type).toBe('minecraft:translucent');
+		await block(target).run('bb_export', { overwrite: true });
+		expect(json().render_type).toBeUndefined();
+	});
+	test('Fabric: the line for the client, and nothing in the file that the game would not know', async () => {
+		fabric();
+		const answer = await thin('java_block.1_21_1', 0).run('bb_export', { overwrite: true });
+		expect(json().render_type).toBeUndefined();
+		expect(answer.text).toMatch(/BlockRenderLayerMap\.INSTANCE\.putBlock\(<the block>, Render(Layer\.getCutout|Type\.cutout)\(\)\);/);
+	});
+	test('a plant of flat drawings: no dark corners, and one can walk through it', async () => {
+		forge();
+		const answer = await thin('java_block.1_20_1', 0, true).run('bb_export', { overwrite: true });
+		expect(json().ambientocclusion).toBe(false);
+		expect(answer.text).toContain('.noCollission()');
+		await thin('java_block.1_20_1', 0).run('bb_export', { overwrite: true });
+		expect(json().ambientocclusion).toBeUndefined();
+	});
+});
+
 test('breaking particles: chosen, remembered, and a warning when much of the texture is empty', async () => {
 	forge();
 	const { run, model } = block();

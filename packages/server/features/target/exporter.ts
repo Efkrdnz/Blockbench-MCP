@@ -99,12 +99,18 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 			const ids = new Map(textures.map((t) => [t.ref, t.id]));
 			const key = to.loader === 'neoforge' && to.minecraft !== '1.20.1' ? 'neoforge_data' : 'forge_data';
 			rest.elements = [...rest.elements!, ...glows.flatMap((glow) => overlay(snapshot, glow, rest.elements!, ids, key))];
-			// The mask is mostly empty: a solid model would draw that black.
-			rest.render_type ??= 'minecraft:cutout';
 			bundle.notes.push(`The glow mask lies over the model once more at full light (${key}), on ${shining.length} face${shining.length === 1 ? '' : 's'}.${kind === 'block' ? ' It lights nothing around it: for that add .lightLevel(state -> 7) to the block\'s properties.' : ''}`);
 		} else if (glows.length) {
 			bundle.notes.push(`The game's block and item models know no glow mask, so nothing shines yet. ${lights ? 'No face shows a pixel of it.' : `In a Forge or NeoForge mod the export lights these faces; elsewhere give the whole block light with ${to.mappings === 'yarn' ? '.luminance' : '.lightLevel'}(state -> 7).`}`);
 		}
+		const clear = clearest([...used].map((ref) => seeThrough(snapshot, ref)));
+		const own = rest.render_type;
+		// The mask is mostly empty: a solid model would draw that black. Item models know their render type themselves.
+		if (lights && (shining.length || (kind === 'block' && clear !== 'solid'))) rest.render_type ??= clear === 'soft' ? 'minecraft:translucent' : 'minecraft:cutout';
+		if (!own && rest.render_type && !shining.length) bundle.notes.push(`"render_type": "${rest.render_type}" is in the model, because it has ${clear === 'soft' ? 'half transparent' : 'empty'} pixels. Nothing to register in code.`);
+		// As the plants of the game: corners of a sheet have nothing to be darkened by.
+		const sheets = !!rest.elements?.length && rest.elements.every((element) => element.from.some((v, i) => v === element.to[i]) && element.shade === false);
+		if (sheets) rest.ambientocclusion ??= false;
 		const text = toJson({ ...out, ...rest });
 		bundle.files.unshift({ path: at.blockModel, data: text, what: `${kind} model` });
 
@@ -114,18 +120,21 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 		if (kind === 'item' && !Object.keys(compiled.display).length) bundle.notes.push('No display values yet: the item will sit wrong in the hand and the inventory. Set them with bb_display.');
 		if (companions && kind === 'block') starters(bundle, at, to, { parent: `${to.modId}:block/${to.name}` }, facing);
 		if (kind === 'item') return bundle;
-		const holes = [...used].some((ref) => hasHoles(snapshot, ref));
-		bundle.usage.push(...blockCode({ to, facing: !!facing, full: !holes && fillsBlock(snapshot), boxes: outline(snapshot) }));
+		bundle.usage.push(...blockCode({ to, facing: !!facing, full: clear === 'solid' && fillsBlock(snapshot), sheets, boxes: outline(snapshot) }));
 		const other = facing === undefined && otherSide(snapshot);
 		if (other) bundle.notes.push(`The ${other} looks clearly different from the front, but the blockstate has one variant, so the front always points north. Pass facing: true for a block that turns towards the player, facing: false if it should not.`);
-		if (!rest.render_type && holes) {
-			bundle.notes.push(`The texture has transparent pixels. ${to.mappings === 'yarn' || to.loader === 'fabric' ? 'Register the block with BlockRenderLayerMap as cutout' : 'Add "render_type": "minecraft:cutout" to the model or set the cutout render type in code'}, otherwise they show up black.`);
+		if (!rest.render_type && clear !== 'solid') {
+			const type = clear === 'soft' ? 'translucent' : 'cutout';
+			bundle.usage.push(to.mappings === 'yarn' || to.loader === 'fabric'
+				? `In the client initializer: BlockRenderLayerMap.INSTANCE.putBlock(<the block>, ${to.mappings === 'yarn' ? `RenderLayer.get${type[0].toUpperCase()}${type.slice(1)}()` : `RenderType.${type}()`}); Without it the empty pixels are black.`
+				: `Forge and NeoForge: add "render_type": "minecraft:${type}" to the model. Fabric: BlockRenderLayerMap. Without it the empty pixels are black.`);
 		}
 		return bundle;
 	}
 
 	const texture = mainTexture(snapshot);
 	pushTexture(bundle, snapshot, texture.ref, at.texture(to.name));
+	const soft = seeThrough(snapshot, texture.ref) === 'soft';
 	const [glow] = glowMasks(snapshot);
 	if (glow) {
 		// GeckoLib looks for exactly this name beside the texture. The game itself has no rule, its own mobs use _eyes.
@@ -170,6 +179,9 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 		if (at.group === 'armor') bundle.usage.push(`Files lie under geo/armor, animations/armor and textures/armor. Point your GeoModel at ${to.modId}:geo/armor/${to.name}.geo.json.`);
 		else bundle.usage.push(`new Defaulted${at.group[0].toUpperCase()}${at.group.slice(1)}GeoModel<>(${identifier(to.name)}) finds all of them.`);
 		if (target === 'geckolib4.block') bundle.usage.push(...blockCode({ to, facing: !!facing, full: false, boxes: outline(snapshot, true) }));
+		if (soft) bundle.usage.push(to.mappings === 'yarn'
+			? 'Half transparent pixels, in the GeoModel: @Override public RenderLayer getRenderType(T animatable, Identifier texture) { return RenderLayer.getEntityTranslucent(texture); }'
+			: 'Half transparent pixels, in the GeoModel: @Override public RenderType getRenderType(T animatable, ResourceLocation texture) { return RenderType.entityTranslucent(texture); }');
 		if (glow) bundle.usage.push('Glow: addRenderLayer(new AutoGlowingGeoLayer<>(this)); in the constructor of the renderer.');
 		if (snapshot.animations.length) bundle.usage.push(`Animation names: ${snapshot.animations.map((a) => a.name).join(', ')}`);
 		return bundle;
@@ -190,6 +202,7 @@ function build(snapshot: Snapshot, compiled: Compiled, { target, kind, to, compa
 		if (snapshot.animations.some((animation) => animation.loop === 'once')) bundle.notes.push('The game holds the last frame of an animation that does not loop until its AnimationState is stopped.');
 	}
 	bundle.usage.unshift(`Register ${classes.model}.LAYER with ${classes.model}::${to.mappings === 'yarn' ? 'getTexturedModelData' : 'createBodyLayer'}, then build the model from context.${to.mappings === 'yarn' ? 'getPart' : 'bakeLayer'}(${classes.model}.LAYER) in the renderer.`);
+	if (soft) bundle.usage.push(`Half transparent pixels: call super(${to.mappings === 'yarn' ? 'RenderLayer::getEntityTranslucent' : 'RenderType::entityTranslucent'}); first in the constructor of ${classes.model}.`);
 	if (glow) {
 		const link = identifier(at.textureFile(`${to.name}_eyes`));
 		bundle.usage.push(to.mappings === 'yarn'
@@ -336,17 +349,25 @@ function starters(bundle: Bundle, at: ReturnType<typeof paths>, to: Destination,
 	bundle.files.push({ path: at.itemModel, data: toJson(item), what: 'item model', starter: true });
 }
 
-/** Any see-through pixel on a face that is drawn. */
-function hasHoles(snapshot: Snapshot, ref: string | undefined): boolean {
+type Clear = 'solid' | 'holes' | 'soft';
+const clearest = (all: Clear[]): Clear => (['soft', 'holes'] as const).find((one) => all.includes(one)) ?? 'solid';
+/** What the pixels on faces that are drawn ask of the game: nothing, holes, or half transparent colours. */
+function seeThrough(snapshot: Snapshot, ref: string | undefined): Clear {
 	const texture = snapshot.textures.find((t) => t.ref === ref);
 	const pixels = texture && snapshot.pixels?.[texture.ref];
-	if (!texture || !pixels) return false;
-	const scale = [texture.width / texture.uvWidth, texture.width / texture.uvWidth];
-	return snapshot.cubes.some((cube) => Object.values(cube.faces).some((face) => {
-		if (!face.enabled || face.texture !== ref) return false;
-		const [x1, x2] = [face.uv[0], face.uv[2]].map((v) => Math.round(v * scale[0])).sort((a, b) => a - b);
-		const [y1, y2] = [face.uv[1], face.uv[3]].map((v) => Math.round(v * scale[1])).sort((a, b) => a - b);
-		for (let y = y1; y < y2; y++) for (let x = x1; x < x2; x++) if ((pixels[(y * texture.width + x) * 4 + 3] ?? 255) < 255) return true;
-		return false;
-	}));
+	if (!texture || !pixels) return 'solid';
+	const scale = texture.width / texture.uvWidth;
+	const count = { solid: 0, holes: 0, soft: 0 };
+	for (const cube of snapshot.cubes) for (const face of Object.values(cube.faces)) {
+		if (!face.enabled || face.texture !== ref) continue;
+		const [x1, x2] = [face.uv[0], face.uv[2]].map((v) => Math.round(v * scale)).sort((a, b) => a - b);
+		const [y1, y2] = [face.uv[1], face.uv[3]].map((v) => Math.round(v * scale)).sort((a, b) => a - b);
+		for (let y = y1; y < y2; y++) for (let x = x1; x < x2; x++) {
+			// Cutout shows everything above a tenth, and shows it solid.
+			const alpha = pixels[(y * texture.width + x) * 4 + 3] ?? 255;
+			count[alpha === 255 ? 'solid' : alpha > 25 && alpha < 230 ? 'soft' : 'holes']++;
+		}
+	}
+	// A few half transparent pixels are a slip, not glass, and must not cost the whole block its sharp edges.
+	return count.soft > Math.max(3, (count.soft + count.solid) * 0.02) ? 'soft' : count.holes || count.soft ? 'holes' : 'solid';
 }

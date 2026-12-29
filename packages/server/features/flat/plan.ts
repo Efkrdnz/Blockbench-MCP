@@ -5,6 +5,7 @@ import { Draft, type DraftBone, type DraftCube } from '../modeling/draft.ts';
 import { plainName, sided } from '../modeling/names.ts';
 import { checkBounds, cubeAngles, limitsOf, Snaps, type Limits } from '../modeling/snap.ts';
 import { mirrorPlane, SIDE, sizeOf, tidy, turnAround } from '../modeling/space.ts';
+import { keepApart, type Leaf } from './apart.ts';
 import { blank, critique, cut, draw, filled, flip, trim, type Picture } from './drawing.ts';
 import { add, anglesOf, apply, BEHIND, FRAMES, growth, lean, multiply, OPPOSITE, rectangle, scale, settle, turnAbout, turnVector, cross, type Hold, type Lean } from './place.ts';
 import type { DrawInput, PlaneInput, ShellInput } from './schema.ts';
@@ -70,6 +71,8 @@ class Planner {
 	readonly #drawings = new Map<string, Picture>();
 	readonly #own = new Set<string>();
 	readonly #freed = new Set<string>();
+	/** Flat parts of this call. */
+	readonly #leaves: Leaf[] = [];
 	readonly #java: boolean;
 	/** Entities of the game itself draw both sides of every face, so two painted sides of one plane fight for the same place. */
 	readonly #oneSided: boolean;
@@ -90,6 +93,7 @@ class Planner {
 		const texture = this.#texture();
 		for (const item of planes) this.#plane(item);
 		for (const item of shells) this.#shell(item);
+		this.#apart();
 		const uuid = texture.uuid;
 		for (const { cube, faces } of this.#skins) {
 			for (const face of FACES) {
@@ -143,7 +147,7 @@ class Planner {
 	#picture(item: PlaneInput): Picture {
 		const given = [item.rows ?? item.strokes, item.like].filter(Boolean).length;
 		if (given !== 1) throw new ToolError('BAD_INPUT', given ? `"${item.name}" has a drawing and \`like\`. Give one of them.` : `"${item.name}" has no drawing.`, 'Give rows, strokes or both, or like with the name of a plane that has one.');
-		const picture = item.like ? this.#seen(item.like) : draw(item.rows, item.strokes, item.size, this.#colors, this.#input.legend, item.name);
+		const picture = item.like ? this.#seen(item.like) : draw(item.rows, item.strokes, item.size, this.#colors, { ...this.#input.legend, ...item.legend }, item.name);
 		return item.flip ? flip(picture, 'x') : picture;
 	}
 	/** The drawing on another plane, from this call or from the model. */
@@ -304,6 +308,20 @@ class Planner {
 		const faces: Skin['faces'] = { [facing]: picture };
 		if (!this.#oneSided) faces[OPPOSITE[facing]] = flip(picture, BEHIND[facing]);
 		this.#skins.push({ cube, faces });
+		this.#leaves.push({ cube, facing, picture });
+	}
+
+	/** Two drawings through the same line, like the leaves and the stalk of one plant. */
+	#apart(): void {
+		const there = this.#snapshot.cubes.flatMap((cube): Leaf[] => {
+			const node = this.#draft.nodes.get(cube.uuid);
+			const axis = sizeOf(cube).findIndex((v) => v === 0);
+			if (node?.kind !== 'cube' || axis < 0 || cube.inflate || this.#own.has(cube.uuid)) return [];
+			const drawn = ([['west', 'east'], ['up', 'down'], ['north', 'south']] as const)[axis].map((facing) => ({ cube: node, facing, picture: readFace(this.#snapshot, cube, facing) }));
+			return drawn.filter((leaf): leaf is Leaf => !!leaf.picture?.data.some((v, i) => i % 4 === 3 && v)).slice(0, 1);
+		});
+		const moved = keepApart(this.#draft, this.#leaves, there, LEAF);
+		if (moved.length) this.#lines.push(`${moved.map(({ leaf, other, by }) => `${leaf.cube.name} ${Math.abs(by)} px ${by > 0 ? 'in front of' : 'behind'} ${other}`).join(', ')}: in the same plane they would flicker.`);
 	}
 
 	/** A drawing that lies exactly on the side of a cube would flicker with it. */
@@ -375,7 +393,7 @@ class Planner {
 		const extent: Record<FaceName, Vec2> = { north: [w, h], south: [w, h], east: [d, h], west: [d, h], up: [w, d], down: [w, d] };
 		const faces: Skin['faces'] = {};
 		const paint = (rows: string[], width: number, height: number, what: string): Picture => {
-			const picture = draw(rows, undefined, undefined, this.#colors, this.#input.legend, `${item.name} ${what}`);
+			const picture = draw(rows, undefined, undefined, this.#colors, { ...this.#input.legend, ...item.legend }, `${item.name} ${what}`);
 			if (picture.w > width || picture.h > height) throw new ToolError('BAD_INPUT', `"${item.name}" ${what} is ${picture.w}x${picture.h} px, but there are ${width}x${height}.`, hang ? undefined : 'If it should reach further down than the cube, pass hang.');
 			const out = blank(width, height);
 			for (let y = 0; y < picture.h; y++) out.data.set(picture.data.subarray(y * picture.w * 4, (y + 1) * picture.w * 4), y * width * 4);

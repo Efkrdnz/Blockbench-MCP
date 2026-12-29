@@ -75,12 +75,14 @@ interface Code {
 	/** Full and without holes: the game may leave out what lies behind it. */
 	full: boolean;
 	boxes: Box[];
+	/** Only flat drawings, like grass or a flower. */
+	sheets?: boolean;
 }
 /** What a mod has to say in Java about the block, the same for 1.20.1 and 1.21.1. */
-export function blockCode({ to, facing, full, boxes }: Code): string[] {
+export function blockCode({ to, facing, full, boxes, sheets }: Code): string[] {
 	const n = to.mappings === 'yarn' ? YARN : MOJMAP;
 	const out: string[] = [];
-	if (!full) out.push(`Block properties: ${n.see}, because the model is no full cube.`);
+	if (!full) out.push(`Block properties: ${n.see}, because the model is no full cube.${sheets ? ` For a plant that one walks through also ${n.walk}.` : ''}`);
 	if (facing) out.push(...n.facing);
 	const whole = boxes.length === 1 && boxes[0].join() === '0,0,0,16,16,16';
 	if (!boxes.length || whole) return out;
@@ -106,7 +108,7 @@ export function blockCode({ to, facing, full, boxes }: Code): string[] {
 	return out;
 }
 const MOJMAP = {
-	see: '.noOcclusion()', box: 'Block.box', join: 'Shapes.or', get: 'getValue',
+	see: '.noOcclusion()', walk: '.noCollission()', box: 'Block.box', join: 'Shapes.or', get: 'getValue',
 	outline: 'getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context)',
 	facing: [
 		'public static final DirectionProperty FACING = BlockStateProperties.HORIZONTAL_FACING;',
@@ -116,7 +118,7 @@ const MOJMAP = {
 	],
 };
 const YARN: typeof MOJMAP = {
-	see: '.nonOpaque()', box: 'Block.createCuboidShape', join: 'VoxelShapes.union', get: 'get',
+	see: '.nonOpaque()', walk: '.noCollision()', box: 'Block.createCuboidShape', join: 'VoxelShapes.union', get: 'get',
 	outline: 'getOutlineShape(BlockState state, BlockView world, BlockPos pos, ShapeContext context)',
 	facing: [
 		'public static final DirectionProperty FACING = Properties.HORIZONTAL_FACING;',

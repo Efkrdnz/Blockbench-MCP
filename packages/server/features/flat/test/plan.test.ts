@@ -1,4 +1,5 @@
-import { FACES, type FaceName, type Vec3 } from '@bbmcp/contract';
+import { FACES, type FaceName, type Snapshot, type Vec3 } from '@bbmcp/contract';
+import { review } from '@bbmcp/quality';
 import { describe, expect, test } from 'vitest';
 import { add, FRAMES, HOLDS, lean, scale, turnVector, type Hold } from '../place.ts';
 import { block, bone, cube, drawn, everything, gecko, painted, vanilla } from './help.ts';
@@ -154,7 +155,7 @@ describe('joints', () => {
 describe('mirror', () => {
 	test.each([['per-face UV', gecko], ['box UV', vanilla]] as const)('%s: the twin is the exact mirror image, on the same pixels', (_name, make) => {
 		for (const facing of ['north', 'west', 'up'] as const) for (const hold of ['bottom', 'left', 'top'] as const) {
-			const { after } = drawn(make({ bones: [bone(1, 'left_arm'), bone(2, 'right_arm')] }), { legend, planes: [{ name: 'left_fin', bone: 'left_arm', rows: F, at: [-3, 5, 1], facing, hold, turn: 20, mirror: true, root: 1 }] });
+			const { after } = drawn(make({ bones: [bone(1, 'left_arm'), bone(2, 'right_arm')] }), { legend, planes: [{ name: 'left_fin', bone: 'left_arm', rows: F, at: [-9, 5, 1], facing, hold, turn: 20, mirror: true, root: 1 }] });
 			const [left, right] = ['left_fin', 'right_fin'].map((name) => after.cubes.find((c) => c.name === name)!);
 			const of = (c: typeof left) => FACES.map((f) => painted(after, c, f)).find((p) => p.length)!;
 			expect(same(of(right), of(left).map((p) => ({ ...p, at: [-p.at[0], p.at[1], p.at[2]] as Vec3 }))), `${facing} ${hold}`).toBe(true);
@@ -262,4 +263,24 @@ describe('refusals', () => {
 		[{ planes: [{ ...plane, mirror: true }] }, /in the middle/],
 		[{ planes: [{ ...plane, form: 'row' as const }] }, /needs `step`/],
 	])('%#', (input, message) => expect(() => drawn(gecko(), { legend, ...input })).toThrow(message));
+});
+
+describe('drawings that share a plane', () => {
+	const fights = (snapshot: Snapshot) => review(snapshot, { rules: ['geo.zfight'] }).findings;
+	const leaf = ['..a..', 'aaaaa', '..a..', '..a..'];
+	test.each([['per-face UV', gecko], ['block', block], ['box UV', vanilla]] as const)('%s: a stalk through the leaves stands off, and says so', (_name, make) => {
+		const planes = [{ name: 'leaves', rows: F, at: [8, 0, 8] as Vec3, form: 'cross' as const }, { name: 'stalk', rows: leaf, at: [8, 0, 8] as Vec3, form: 'cross' as const }];
+		const { after, text } = drawn(make(), { legend, planes });
+		expect(fights(after)).toEqual([]);
+		expect(text).toMatch(/stalk_1 0.1 px in front of leaves_1, stalk_2 0.1 px in front of leaves_2: in the same plane/);
+		// The next call sees what is already there.
+		const third = drawn(after, { legend, planes: [{ name: 'bud', rows: leaf, at: [8, 0, 8], form: 'cross' }] });
+		expect(fights(third.after)).toEqual([]);
+		expect(third.text).toMatch(/bud_1/);
+	});
+	test('drawings that only cross with their empty pixels stay where they are', () => {
+		const { after, text } = drawn(gecko(), { legend, planes: [{ name: 'one', rows: ['a..'], at: [0, 0, 0] }, { name: 'two', rows: ['..a'], at: [0, 0, 0] }] });
+		expect(after.cubes.map((c) => c.from[2])).toEqual([0, 0]);
+		expect(text).not.toMatch(/flicker/);
+	});
 });

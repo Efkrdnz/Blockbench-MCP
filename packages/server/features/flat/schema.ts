@@ -25,6 +25,7 @@ export const planeInput = z.strictObject({
 	strokes: z.array(strokeInput).min(1).max(60).optional().describe('Hair, grass, feathers, flames, veins as lines that get thinner, drawn in this order under `rows`. In rows then . keeps and _ erases'),
 	size: point.optional().describe('Width and height of the canvas when only strokes are given'),
 	like: z.string().optional().describe('Instead of a drawing: the one of this other plane, from this call or the model'),
+	legend: z.record(z.string(), z.string()).optional().describe('Characters for this drawing alone'),
 	flip: z.boolean().optional().describe('Mirror the drawing left to right'),
 	at: vec3.optional().describe('Point in the model where the held edge sits, absolute pixels. Or use `on`'),
 	on: z.strictObject({ cube: z.string(), side: z.enum(SIDES), shift: vec3.optional() }).optional().describe('Instead of `at`: the middle of that side of a cube, then moved by shift. Follows the angle of the cube'),
@@ -53,6 +54,7 @@ export const shellInput = z.strictObject({
 	over: z.string().describe('Cube it lies over. It moves with it'),
 	grow: z.number().min(0.1).max(4).optional().describe('Pixels it stands off, default 0.25. Hair and cloth 0.5'),
 	hang: z.number().int().min(0).max(48).optional().describe('Pixels it reaches down past the cube: skirt, fringe, cape'),
+	legend: z.record(z.string(), z.string()).optional().describe('Characters for this shell alone'),
 	around: side.describe('The four sides as one strip: east, north, west, south'),
 	north: side, east: side, south: side, west: side, up: side, down: side,
 });
