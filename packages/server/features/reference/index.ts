@@ -4,6 +4,7 @@ import { richness } from './edges.ts';
 import type { Sketched } from '../../../plugin/features/flat/wire.ts';
 import { defineFeature, defineTool, z, type Attachment, type ToolContext, type ToolOutput } from '../../core/api.ts';
 import { notesOf } from '../effects/plan.ts';
+import { effectParts } from '../target/glow.ts';
 import { asPicture, drawingSheet, inPlace } from '../flat/show.ts';
 import { limitsOf } from '../modeling/snap.ts';
 import { buildScene } from '../vision/scene.ts';
@@ -136,7 +137,7 @@ const trace = defineTool({
 	title: 'Build parts from the picture',
 	description: [
 		'Turns areas of the picture read by bb_reference into parts of the model: cubes with a thickness that fits what the part is, painted from the picture in clean ramps, right on both sides, in one undo step.',
-		'style smooth, the default for pictures: long boxes turned like the drawn edges, tips to a point, blades thin at the edge, no crumbs. Take that shape as it is and spend your time on parts and paint. pixel keeps the steps of the grid: for sprites, or on request.',
+		'style smooth, the default for pictures: long boxes turned like the drawn edges, tips to a point, blades thin at the edge, no crumbs. A good base for every edge: look at each part from close by, then spend your time on paint. pixel keeps the steps of the grid: for sprites, or on request.',
 		'You say what is what, on the grid of bb_reference: an outline around each part, its role and its ramp. Blade, guard, grip, pommel, each claw, gem. One part for everything gives a cookie; 5 to 15 give a thing.',
 		'- role and the length of the thing decide the thickness, as on hand-made models: thin edge, flat blade, guard a little more, claws thin to the tip. Usually leave depth out. sharp names the cutting side.',
 		'- A club, mace, hammer head or staff is role body: as deep as wide, round or square. The picture shows its thorns left and right only; put the others around it with bb_build, chain with repeat around.',
@@ -193,12 +194,15 @@ const trace = defineTool({
 /** Lightning around a sword is no part of its outline. */
 function withoutEffects(snapshot: Snapshot) {
 	const effects = new Set(snapshot.bones.filter(({ name }) => name in notesOf(snapshot)).map(({ ref }) => ref));
-	return (part: { bones: string[] }) => !part.bones.some((ref) => effects.has(ref));
+	// An effect may also hang in the bone of the part it surrounds. Its planes have its name.
+	const plane = effectParts(snapshot);
+	return (part: { name: string; bones: string[] }) => !plane(part.name) && !part.bones.some((ref) => effects.has(ref));
 }
 /** Without what was added in front of the traced parts, such as effects. */
 function tracedOnly(snapshot: Snapshot, note: Note) {
 	const own = new Set(snapshot.bones.filter(({ name }) => name in note.built).map(({ ref }) => ref));
-	return (part: { bones: string[] }) => part.bones.some((ref) => own.has(ref));
+	const solid = withoutEffects(snapshot);
+	return (part: { name: string; bones: string[] }) => solid(part) && part.bones.some((ref) => own.has(ref));
 }
 
 const skin = defineTool({
