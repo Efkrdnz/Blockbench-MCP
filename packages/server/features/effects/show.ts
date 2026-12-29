@@ -1,11 +1,11 @@
 import type { Snapshot, Texture } from '@bbmcp/contract';
 import type { Attachment } from '../../core/api.ts';
 import { encodeGif } from '../vision/gif.ts';
-import { encodePng, hex, Image, type Rgb } from '../vision/image.ts';
+import { encodePng, hex, Image, luminance, type Rgb } from '../vision/image.ts';
 import { drawSheet } from '../vision/look.ts';
 import { buildScene, scenePoints, type Mesh } from '../vision/scene.ts';
 import { parseViews } from '../vision/studio.ts';
-import { drawView, sheet, type View } from '../vision/view.ts';
+import { backdrop, drawView, sheet, type View } from '../vision/view.ts';
 import { framePictures, glowMasks, mainTexture } from '../target/glow.ts';
 import { notesOf } from './plan.ts';
 
@@ -38,10 +38,13 @@ export function moment(snapshot: Snapshot, tick: number, night = false): Snapsho
 const NIGHT = hex('#15161f');
 function shoot(snapshots: readonly Snapshot[], meshes: readonly Mesh[], views: string[], cell: number, night: boolean): View[][] {
 	const scenes = snapshots.map((snapshot) => buildScene(snapshot, { meshes })), points = [...scenePoints(scenes[0])];
+	// One backdrop for all moments. A drawing that changes much, alone in the picture, would otherwise make it blink.
+	const grounds = scenes.map((scene) => backdrop(scene, 'textured')), dark = grounds.find((ground) => luminance(ground) < 0.5);
+	const one = night ? NIGHT : dark && grounds.some((ground) => luminance(ground) >= 0.5) ? dark : undefined;
 	return scenes.map((scene) => {
 		const drawn = drawSheet(scene, parseViews(views), { show: 'textured', cell, columns: views.length, whole: false, points });
-		if (!night) return drawn;
-		return drawn.map(({ camera, image }) => drawView(scene, camera, { show: 'textured', width: image.width, height: image.height, background: NIGHT, label: false }));
+		if (!one) return drawn;
+		return drawn.map(({ camera, image }) => drawView(scene, camera, { show: 'textured', width: image.width, height: image.height, background: one, label: false }));
 	});
 }
 

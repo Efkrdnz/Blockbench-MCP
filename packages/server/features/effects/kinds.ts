@@ -232,7 +232,8 @@ function tongues(scene: Scene): void {
 			tongue(layer, [0, 0.33, 0.66, 1].map(point), gone > 0 ? [size * 0.4, size, size * 0.55, 0.1] : [size, size * 0.85, size * 0.5, 0.1], (hot ? 0.62 : 0.8) * fine);
 		};
 	});
-	// The rim: next to the body, with gaps that wander along it.
+	// The rim: next to the body, with gaps that wander along it. On a plane across the body it would be a stripe over the flat side.
+	if (role === 'spine') return;
 	const near = (x: number, y: number, r: number) => { for (let k = 1; k <= r; k++) for (const [a, b] of [[k, 0], [-k, 0], [0, k], [0, -k]]) if (x + a >= 0 && y + b >= 0 && x + a < w && y + b < h && shape[(y + b) * w + x + a]) return true; return false; };
 	const [p1, p2, p3] = [roll() * 6.28, roll() * 6.28, roll() * 6.28];
 	layers.forEach((layer, f) => {
@@ -240,8 +241,7 @@ function tongues(scene: Scene): void {
 		for (const { x, y, nx, ny } of edges) {
 			const wave = Math.sin((x * 0.42) / fine + p1 + turn) + Math.sin((y * 0.37) / fine + p2 - turn) + Math.sin(((x + y) * 0.23) / fine + p3 + turn * 2);
 			const lee = nx * fx + ny * fy < -0.45 * Math.max(0.2, flows);
-			// Across the body a closed rim would be a stripe over its flat side.
-			if (wave < (role === 'spine' ? 0.9 : lee ? (grounded ? 9 : 1) : -0.7) - (by - 1) * 0.4) continue;
+			if (wave < (lee ? (grounded ? 9 : 1) : -0.7) - (by - 1) * 0.4) continue;
 			for (let k = 0; k < fine; k++) layer.put(x + nx * k, y + ny * k, wave > 0.7 || hot ? 2 : 1);
 			if (wave > 1.3 && near(Math.floor(x), Math.floor(y), 1)) layer.put(x + nx * fine, y + ny * fine, 1);
 		}
