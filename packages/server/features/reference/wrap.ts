@@ -35,7 +35,7 @@ const OTHER: Record<FaceName, FaceName> = { north: 'south', south: 'north', west
 /** Lays a straight view over the whole model, and lets the sides the picture does not show follow from the ones it shows. */
 export function wrap(snapshot: Snapshot, reading: Reading, { view, parts, ramps = {} }: Wrap, palette: Palette, lines: string[]): { patches: Patch[]; uuids: string[] } {
 	const { cut, ink, materials } = reading, { source: { w: sw, h: sh }, lab, solid } = cut, centres = materials.map(({ centre }) => centre);
-	const scene = buildScene(snapshot), place = align([...scenePoints(scene)], reading, view), wanted = parts && partsOf(snapshot, parts);
+	const scene = buildScene(snapshot), place = align(scene, reading, view), wanted = parts && partsOf(snapshot, parts);
 	const named = Object.entries(ramps).map(([ref, ramp]) => ({ ramp, covers: partsOf(snapshot, [ref])[0].covers }));
 	const above = new Map(scene.parts.map((part) => [part.ref, part])), bones = boneTransforms(snapshot), { forward } = place.camera;
 	const sides: Side[] = [], bare: string[] = [];

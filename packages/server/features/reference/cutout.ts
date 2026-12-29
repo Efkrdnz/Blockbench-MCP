@@ -186,7 +186,7 @@ function traced({ source: { w, h }, lab, solid }: Cutout, { around = [], empty =
  * darker inwards without a break, up to the drawn outline. So it is followed from outside until the picture stops getting darker.
  */
 function peel(out: Cutout, shine: Lab): void {
-	const { source: { w, h }, lab, solid, glow } = out, before = solid.slice(), hue = Math.atan2(shine[2], shine[1]), most = Math.max(4, Math.round(Math.max(w, h) / 60)), depth = new Uint16Array(w * h);
+	const { source: { w, h }, lab, solid, glow } = out, before = solid.slice(), hue = Math.atan2(shine[2], shine[1]), most = Math.max(4, Math.round(Math.max(w, h) / 40)), depth = new Uint16Array(w * h);
 	const same = (i: number) => {
 		const [l, a, b] = labAt(lab, i);
 		return l > 0.36 && Math.hypot(a, b) > 0.045 && Math.abs(Math.atan2(Math.sin(Math.atan2(b, a) - hue), Math.cos(Math.atan2(b, a) - hue))) < 0.6;

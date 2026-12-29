@@ -42,6 +42,8 @@ export class Snaps {
 
 /** Corners sit on whole or half pixels. Halves are allowed because odd widths need them to be centred. */
 export const onGrid = (v: Vec3): Vec3 => v.map((n) => round(n, 0.5)) as Vec3;
+/** A turned cube lies between the pixels anyway. Where any angle is allowed its place counts to a tenth, or a row of them along an edge goes in small steps. */
+export const nearly = (v: Vec3): Vec3 => v.map((n) => round(n, 0.1)) as Vec3;
 
 /** Sides are whole pixels, because a texture has whole pixels. 0 makes a plane. */
 export function wholeSize(name: string, size: Vec3): Vec3 {
@@ -62,7 +64,7 @@ export function cubeAngles(name: string, asked: Vec3, limits: Limits, exact: boo
 	if (limits.singleAxis && angles.filter((a) => a !== 0).length > 1) {
 		throw new ToolError('TARGET_LIMIT', `"${name}" turns around ${angles.filter((a) => a).length} axes (${angles.join(', ')}). ${limits.label} allows one.`, 'Turn it around the axis that shows most and shape the rest with the cube sizes.');
 	}
-	if (!allowed) return exact ? angles : (angles.map((a) => round(a, 2.5)) as Vec3);
+	if (!allowed) return exact ? angles : (angles.map((a) => round(a, 0.5)) as Vec3);
 	return map3((i) => {
 		const best = allowed.reduce((a, b) => (Math.abs(b - angles[i]) < Math.abs(a - angles[i]) ? b : a));
 		const off = Math.abs(best - angles[i]);

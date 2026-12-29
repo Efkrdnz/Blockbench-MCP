@@ -22,6 +22,8 @@ export interface Note {
 	empty: Spot[];
 	solid: Spot[];
 	parts: PartInput[];
+	/** Level of detail the picture asks for, used while the brief names none. */
+	detail?: string;
 	/** How its parts were built last. */
 	style?: 'smooth' | 'pixel';
 	/** Middle of the lower edge of the grid in the model, once something was traced. */

@@ -67,7 +67,7 @@ export function loopsOf({ w, h, s, x0, y0, v }: Raster): Point[][] {
 export const areaOf = (loop: readonly Point[]) => loop.reduce((sum, [x, y], i) => { const [a, b] = loop[(i + 1) % loop.length]; return sum + (x * b - a * y) / 2; }, 0);
 
 /** A loop as few straight runs: first the corners (Douglas and Peucker), then each run as the line that fits its points best. */
-export function runsOf(loop: readonly Point[], tolerance: number): Point[] {
+export function runsOf(loop: readonly Point[], tolerance: number, exact = false): Point[] {
 	const n = loop.length;
 	if (n < 4) return [...loop];
 	const off = (p: Point, a: Point, b: Point) => {
@@ -89,7 +89,7 @@ export function runsOf(loop: readonly Point[], tolerance: number): Point[] {
 	const [a, b] = [Math.min(first, second), Math.max(first, second)];
 	split(a, b);
 	split(b, a + n);
-	if (corners.length < 3) return corners.map((i) => loop[i % n]);
+	if (corners.length < 3 || exact) return corners.map((i) => loop[i % n]);
 	const lines = corners.map((from, i) => {
 		const to = i + 1 < corners.length ? corners[i + 1] : corners[0] + n, count = to - from + 1, own = Array.from({ length: count }, (_, k) => loop[(from + k) % n]);
 		// Its ends belong to the corner and would pull the line round it.

@@ -104,8 +104,9 @@ test('a body does not hang on its arm, and parts in the air are called out', () 
 test('numbers are snapped and every snap is reported', () => {
 	const { after, snaps } = build(mob(), { label: 'x', cubes: [{ name: 'snout', from: [-2.3, 1.02, 0], size: [4.6, 3, 0.4], rotation: [17.3, 0, 0] }, { name: 'fin', from: [0, 0, 0], size: [0, 4, 4] }] });
 	const snout = get(after, 'cubes', 'snout');
-	// 4.6 becomes 5 around the same middle.
-	expect([snout.from, snout.to]).toEqual([[-2.5, 1, -0.5], [2.5, 4, 0.5]]);
+	// 4.6 becomes 5 around the same middle. A turned cube lies between the pixels anyway, so its place counts to a tenth.
+	expect([snout.from, snout.to]).toEqual([[-2.5, 1, -0.3], [2.5, 4, 0.7]]);
+	expect(get(build(mob(), { label: 'x', cubes: [{ name: 'snout', from: [-2.3, 1.02, 0], size: [4.6, 3, 0.4] }] }).after, 'cubes', 'snout').from).toEqual([-2.5, 1, -0.5]);
 	expect(snout.rotation).toEqual([17.5, 0, 0]);
 	expect(snaps.list.map((s) => s.field).sort()).toEqual(['from', 'rotation', 'size']);
 	expect(get(after, 'cubes', 'fin').to).toEqual([0, 4, 4]);

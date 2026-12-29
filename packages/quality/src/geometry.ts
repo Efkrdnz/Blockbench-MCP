@@ -1,6 +1,6 @@
 import type { Bone, FaceName, Ref, Vec3 } from './contract.ts';
 import { apply, boneTransforms, FACES, rotation } from './contract.ts';
-import { DETAIL, detailOf, LEVELS } from './detail.ts';
+import { DETAIL, detailOf, LEVELS, pictureOf, SMOOTH_MOST } from './detail.ts';
 import { contains, dot, pointOn, type CubeFacts, type FaceFacts, type Facts } from './facts.ts';
 import { boxOf, outlines, overlapDepth, sharedPlanes, type Clash } from './space.ts';
 import { bodyRule } from './bodies.ts';
@@ -43,6 +43,12 @@ const FLAT = 3;
 const CRUMBS = 0.3;
 
 /** Cubes, and bones with cubes, that continue each other in one curve: horn, tail, blade. Their angles belong together. */
+/** Boxes that bb_trace laid along a drawn outline. Their angles and sizes are those of its edges, so habits of the pixel grid do not count for them. */
+function alongPicture(facts: Facts): Set<Ref> {
+	const picture = pictureOf(facts.snapshot.meta);
+	if (picture?.style !== 'smooth') return new Set();
+	return new Set(facts.cubes.filter(({ cube }) => cube.parent && (facts.bones.get(cube.parent)?.name ?? '') in (picture.built ?? {})).map(({ ref }) => ref));
+}
 function curves(facts: Facts): Set<Ref> {
 	const out = new Set<Ref>(), turned = (item?: { rotation: Vec3 }) => !!item && item.rotation.some((a) => a !== 0);
 	const bends = (a: CubeFacts, b: CubeFacts) => {
@@ -82,8 +88,8 @@ const budget: Rule = {
 	id: 'geo.budget', area: 'geometry', severity: 'tell', from: 'blockout',
 	about: 'too many cubes for the kind of model and the level of detail',
 	check(facts) {
-		const agreed = facts.limit('cubes'), { count, drawn } = countOf(facts), level = detailOf(facts.brief);
-		const limit = typeof agreed === 'number' ? agreed : LEVELS[level].most[facts.kind];
+		const agreed = facts.limit('cubes'), { count, drawn } = countOf(facts), level = detailOf(facts.brief, facts.snapshot.meta), smooth = alongPicture(facts).size > count / 2;
+		const limit = typeof agreed === 'number' ? agreed : smooth ? SMOOTH_MOST[level] : LEVELS[level].most[facts.kind];
 		if (count <= limit) return [];
 		const share = outlineShare(facts);
 		const least = solid(facts).filter((cube) => share(cube) < 0.75 && relief(cube, facts.cubes) < FLAT).sort((a, b) => a.volume - b.volume);
@@ -102,7 +108,7 @@ const bareSides: Rule = {
 	id: 'geo.bare_sides', area: 'geometry', severity: 'tell', from: 'form',
 	about: 'large plain boxes on a model that was meant to be detailed',
 	check(facts) {
-		const level = detailOf(facts.brief), limit = LEVELS[level].bare?.[facts.kind];
+		const level = detailOf(facts.brief, facts.snapshot.meta), limit = LEVELS[level].bare?.[facts.kind];
 		if (!limit) return [];
 		const surface = facts.cubes.flatMap((cube) => cube.faces).reduce((sum, face) => sum + face.area * face.exposed, 0);
 		const bare = solid(facts).filter((cube) => !cube.overlay).flatMap((cube) => cube.faces).filter((face) => face.exposed >= 0.9 && face.normal[1] > -0.7).sort((a, b) => b.area - a.area).slice(0, 4);
@@ -121,19 +127,19 @@ const useless: Rule = {
 	about: 'cubes that show neither in the outline nor in relief',
 	check(facts) {
 		if (facts.cubes.length < 3) return [];
-		const share = outlineShare(facts), curved = curves(facts);
+		const share = outlineShare(facts), curved = curves(facts), traced = alongPicture(facts);
 		const total = facts.cubes.reduce((sum, cube) => sum + cube.volume, 0);
 		const wrapped = (cube: CubeFacts) => facts.cubes.some((other) => other !== cube && other.overlay && cube.corners.every((corner) => contains(other, corner, 0.01)));
 		const found = solid(facts).filter((cube) => cube.opaque && !cube.overlay && !curved.has(cube.ref) && !wrapped(cube) && share(cube) < 0.75).flatMap((cube) => {
 			const shown = cube.faces.reduce((sum, face) => sum + face.exposed * face.area, 0);
 			if (shown < 0.5) return [find('geo.silhouette_useless', 'tell', [cube.ref], `${cube.cube.name} (${dims(cube)}) is completely inside other cubes. Nobody can see it.`, { fix: 'Delete it.' })];
 			// Large cubes hidden behind others in outline (a body under wings) still carry the model. Small ones are decoration.
-			if (cube.volume > total * 0.05 || relief(cube, facts.cubes) >= FLAT) return [];
+			if (cube.volume > total * 0.05 || traced.has(cube.ref) || relief(cube, facts.cubes) >= FLAT) return [];
 			return [find('geo.silhouette_useless', 'note', [cube.ref], `${cube.cube.name} (${dims(cube)}) shows neither in the outline nor in relief.`, { fix: 'Paint it onto the cube behind it, or make it bigger so that it earns its place.' })];
 		});
 		// More detail is no licence for crumbs. One or two do no harm on a large model, a quarter of it is clutter.
 		const crumbs = found.filter(({ severity }) => severity === 'note');
-		if (!LEVELS[detailOf(facts.brief)].bare || crumbs.length < 8 || crumbs.length <= facts.cubes.length * CRUMBS) return found;
+		if (!LEVELS[detailOf(facts.brief, facts.snapshot.meta)].bare || crumbs.length < 8 || crumbs.length <= facts.cubes.length * CRUMBS) return found;
 		return [...found.filter((f) => !crumbs.includes(f)), find('geo.silhouette_useless', 'tell', crumbs.flatMap(({ refs }) => refs), `${crumbs.length} of ${facts.cubes.length} cubes show neither in the outline nor in relief: ${names(crumbs.map(({ refs }) => facts.byCube.get(refs[0])!.cube.name), 6)}. That is clutter, not detail.`, {
 			measured: `${num((crumbs.length / facts.cubes.length) * 100, 0)}%`, limit: `${CRUMBS * 100}%`, fix: 'Paint them, or merge several into one form that stands at least 1 px proud and 3 px wide.',
 		})];
@@ -144,13 +150,13 @@ const subpixel: Rule = {
 	id: 'geo.subpixel', area: 'geometry', severity: 'tell', from: 'blockout',
 	about: 'sizes and positions off the pixel grid',
 	check(facts) {
-		const out: Finding[] = [];
+		const out: Finding[] = [], traced = alongPicture(facts);
 		// 16.5175 - 15.5175 is a hair less than 1, and GeckoLib rounds it down to a picture 0 px wide.
 		const short = facts.snapshot.project.format === 'modded_entity' ? [] : solid(facts).filter((cube) => cube.cube.boxUv && cube.size.some((side) => whole(side) && Math.floor(side) < Math.round(side)));
-		const thin = solid(facts).filter((cube) => !cube.overlay && cube.size.some((side) => side > 0 && side < 0.999));
+		const thin = solid(facts).filter((cube) => !cube.overlay && !traced.has(cube.ref) && cube.size.some((side) => side > 0 && side < 0.999));
 		const boxes = solid(facts).filter((cube) => cube.cube.boxUv && !thin.includes(cube) && cube.size.some((side) => !whole(side)));
 		// A turned cube, and whatever continues it, ends up between the pixels whatever the numbers say.
-		const between = solid(facts).filter((cube) => !thin.includes(cube) && !boxes.includes(cube) && cube.cube.inflate === 0 && [...cube.cube.from, ...cube.cube.to].some((v) => !whole(v, 0.25) && Math.abs(v * 2 - Math.round(v * 2)) / 2 > 0.105));
+		const between = solid(facts).filter((cube) => !traced.has(cube.ref) && !thin.includes(cube) && !boxes.includes(cube) && cube.cube.inflate === 0 && [...cube.cube.from, ...cube.cube.to].some((v) => !whole(v, 0.25) && Math.abs(v * 2 - Math.round(v * 2)) / 2 > 0.105));
 		const carried = facts.cubes.filter(({ cube }) => cube.rotation.some((a) => a !== 0));
 		for (const one of carried) for (const cube of between) if (!carried.includes(cube) && overlapDepth(boxOf(one), boxOf(cube)) > -0.05) carried.push(cube);
 		const odd = between.filter((cube) => !carried.includes(cube));
@@ -173,7 +179,7 @@ const angles: Rule = {
 			if (bad.length) out.push(find('geo.odd_angle', 'error', bad.map((c) => c.ref), `${names(bad.map((c) => `${c.cube.name} is turned ${vec(c.cube.rotation)}`), 3)}. ${facts.profile!.label} loads only ${allowed.filter((a) => a > 0).join(' or ')} degrees around one axis.`, { fix: 'Turn each cube around one axis by 22.5 or 45 degrees, either way.' }));
 			return out;
 		}
-		const curved = curves(facts), turned = [...facts.cubes.map((c) => ({ ref: c.ref, name: c.cube.name, rotation: c.cube.rotation })), ...(facts.snapshot.project.boneRig ? facts.snapshot.bones : [])];
+		const curved = new Set([...curves(facts), ...alongPicture(facts)]), turned = [...facts.cubes.map((c) => ({ ref: c.ref, name: c.cube.name, rotation: c.cube.rotation })), ...(facts.snapshot.project.boneRig ? facts.snapshot.bones : [])];
 		const crooked = turned.filter(({ ref, rotation }) => !curved.has(ref) && rotation.some((a) => !whole(a, 0.5)));
 		if (crooked.length) out.push(find('geo.odd_angle', 'note', crooked.map((c) => c.ref), `Crooked angles: ${names(crooked.map((c) => `${c.name} ${vec(c.rotation)}`), 3)}.`, { limit: 'whole or half degrees', fix: 'Round them. 22.5 and 45 read cleanest for a static tilt.' }));
 		return out;
@@ -184,7 +190,7 @@ const manyAngles: Rule = {
 	id: 'geo.too_many_angles', area: 'geometry', severity: 'note', from: 'form',
 	about: 'every part tilted by another angle',
 	check(facts) {
-		const byAngle = new Map<string, Ref[]>(), curved = curves(facts);
+		const byAngle = new Map<string, Ref[]>(), curved = new Set([...curves(facts), ...alongPicture(facts)]);
 		const add = (ref: Ref, rotation: Vec3) => {
 			if (!curved.has(ref)) for (const a of rotation) if (Math.abs(a) > 0.01) byAngle.set(num(Math.abs(a), 1), [...(byAngle.get(num(Math.abs(a), 1)) ?? []), ref]);
 		};

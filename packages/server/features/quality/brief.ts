@@ -104,7 +104,7 @@ export const brief = defineTool({
 
 /** What the level of detail means for the work at hand. */
 function detailLine(snapshot: Snapshot, brief: Brief, stage: StageId | undefined): string {
-	const level = detailOf(brief), { form, pass, texture, usual, most } = LEVELS[level], { kind } = gatherFacts(snapshot, { stage: 'brief', brief });
+	const level = detailOf(brief, snapshot.meta), { form, pass, texture, usual, most } = LEVELS[level], { kind } = gatherFacts(snapshot, { stage: 'brief', brief });
 	const words = stage && stageIndex(stage) >= stageIndex('uv') ? [texture] : [form, ...(stage === 'form' && pass ? [pass] : []), `${kind === 'block' ? 'A block' : kind === 'item' ? 'An item' : 'A creature'} like this usually has ${usual[kind].join(' to ')} cubes, checks speak up above ${typeof brief.limits?.cubes === 'number' ? brief.limits.cubes : most[kind]}. That is no target.`];
 	return `Detail ${level}: ${words.join(' ')}`;
 }
