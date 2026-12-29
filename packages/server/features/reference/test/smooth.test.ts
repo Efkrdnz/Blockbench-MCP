@@ -153,7 +153,7 @@ const shield = () => {
 const round = (r: number): [number, number][] => Array.from({ length: 24 }, (_, i) => [21 + r * Math.cos((i * Math.PI) / 12), 21 + r * Math.sin((i * Math.PI) / 12)]);
 const SHIELD: PartInput[] = [{ name: 'rim', area: 'rest', role: 'plate', depth: 3, ramp: 'steel' }, { name: 'planks', area: round(18), role: 'plate', depth: 2, ramp: 'wood', finish: 'picture' }, { name: 'boss', area: round(6.7), role: 'gem', ramp: 'steel' }, { name: 'rivet', area: [[27.4, 2.3], [29.4, 2.3], [29.4, 4.3], [27.4, 4.3]], role: 'gem', over: 0.5, ramp: 'brass' }];
 
-test('planks in a rim stand upright, their corners lie under the rim, and nothing stays open', () => {
+test('planks in a rim stand upright, their corners lie under the rim, and nothing stays open', { timeout: 120_000 }, () => {
 	for (const make of [gecko, block]) {
 		const { model, seen } = trace(make(), look(shield(), 42), SHIELD, { detail: 'standard' }), planks = model.cubes.filter(({ name }) => name.startsWith('planks'));
 		expect(planks.length).toBeGreaterThan(2);

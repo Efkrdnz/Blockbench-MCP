@@ -24,9 +24,9 @@ export function roundOf(own: ArrayLike<number>, { w, s, x0, y0 }: Pick<Raster, '
 	return both / either > (hole ? 0.86 : 0.9) ? { at, r, ...(hole ? { hole } : {}) } : undefined;
 }
 
-/** A disc as turned boxes that all go through its middle, a ring as one box per side: 8 sides, or 16 on a large one. Both fit the angles of a Java model. */
-export function ring({ at: [x, y], r, hole }: Round): Slab[] {
-	const sides = r < 4.5 ? 8 : 16, half = Math.PI / sides, out = (r * (1 + Math.cos(half))) / 2 / Math.cos(half), side = 2 * out * Math.tan(half), apothem = out;
+/** A disc as turned boxes that all go through its middle, a ring as one box per side: 8 sides, or 16 on a large one. What is `raised` on a small one has 8: fewer bars that cross, a calmer face. Both fit the angles of a Java model. */
+export function ring({ at: [x, y], r, hole }: Round, raised = false): Slab[] {
+	const sides = r < 4.5 || (raised && r < 9) ? 8 : 16, half = Math.PI / sides, out = (r * (1 + Math.cos(half))) / 2 / Math.cos(half), side = 2 * out * Math.tan(half), apothem = out;
 	if (!hole) return Array.from({ length: sides / 2 }, (_, i) => ({ x, y, ...upright((i * 360) / sides, 2 * apothem, side), gain: 2 * apothem * side }));
 	// A little over what fills it, so that no slit opens.
 	const deep = Math.max(1, apothem - hole * Math.cos(half) + 0.3);

@@ -163,8 +163,10 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 			return;
 		}
 		const away = body.sides ? toSides(own, free, like, body.sides) : free;
-		for (const [level, { inset, depth }] of profile(item.role, body, half, options.layers).entries()) {
-			const next = profile(item.role, body, half, options.layers)[level + 1]?.inset ?? Infinity;
+		// A narrow curved blade is one sheet. A thick heart in it would be a few tiles stuck onto the arms.
+		const steps = edged && wide < 8 ? [{ inset: 0, depth: body.depth }] : profile(item.role, body, half, options.layers);
+		for (const [level, { inset, depth }] of steps.entries()) {
+			const next = steps[level + 1]?.inset ?? Infinity;
 			const mask = level ? Uint8Array.from(own, (v, k) => Number(v && away[k] > inset)) : own;
 			if (level && mask.reduce((a, b) => a + b, 0) < 5 * S * S) break;
 			const tolerance = options.tolerance * (item.role === 'grip' || item.role === 'body' ? 1.7 : level ? 2.4 : item.role === 'spike' ? 0.75 : 1.25);
@@ -188,7 +190,7 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 			const disc = level ? rounds[n] && { ...rounds[n]!, r: rounds[n]!.r - inset } : rounds[n];
 			if (disc && (!level || disc.r > 1)) {
 				const frame = level || disc.hole ? undefined : framed(n, disc);
-				layers.push({ part: n, level, depth, list: frame ? boards(disc, frame.reach, frame.edge) : ring(disc), whole: true, ...(level ? {} : { again }) });
+				layers.push({ part: n, level, depth, list: frame ? boards(disc, frame.reach, frame.edge) : ring(disc, level > 0), whole: true, ...(level ? {} : { again }) });
 				continue;
 			}
 			// Then as a hand would: a little out here for a little in there, and what adds nothing goes.
