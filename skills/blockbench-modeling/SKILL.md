@@ -12,7 +12,7 @@ The tools explain themselves. This is the order that worked in trials, and where
 3. Blockout with few cubes in one `bb_build`, at every level of detail. Curves with `chain`, swords with its `sword` form, fangs with `blade`. Look at the silhouette. If it is mediocre, build another one: `replace` is cheap, polishing a weak design is not. Then form: as much as the level asks for, one region per call on a showpiece.
    What is thin, ragged or finer than 2 px (leaves, hair, feathers, cloth, flames) is drawn on planes with `bb_draw`; `bb_guide` flat says how.
 4. `bb_uv` trim (blocks and items), then pack. `bb_palette`, then `bb_guide` for each material, then `bb_paint` with `light: "hard"` or `"soft"` on the call: material first, then the hand pass, light on in both.
-5. Lightning, aura, fire, sparks: `bb_effect`, last, never cubes. The user gave a picture, drawing or sprite: `bb_guide` reference, then `bb_reference` before the blockout.
+5. Lightning, aura, fire, sparks: `bb_effect`, last, never cubes. The user gave a picture, drawing or sprite: `bb_guide` reference, then `bb_reference` before the blockout. A 3D file: `bb_guide` mesh, then `bb_mesh` and `bb_cast`. It gives a coloured blockout, not the finished model.
 6. Creatures: `bb_animate` pose by pose, `bb_filmstrip` to check, its `gif` for the user.
 7. Look at real size (`bb_look` show game, `bb_display` for items). Take away what nobody would miss. `bb_review`, `bb_export`.
 

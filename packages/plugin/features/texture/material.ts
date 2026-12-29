@@ -4,7 +4,7 @@ import { fineness, pick, strokeAt, type Plot } from './form.ts';
 import { bladeMarks, hornMarks, type Limb } from './limb.ts';
 import { TILES, type Tile, type TileName } from './tiles.ts';
 
-export const MATERIALS = ['wood', 'bark', 'stone', 'boulder', 'cobble', 'bricks', 'metal', 'blade', 'fitting', 'bone', 'horn', 'fur', 'feathers', 'scales', 'skin', 'leather', 'cloth', 'wrap', 'moss', 'leaves'] as const;
+export const MATERIALS = ['wood', 'bark', 'stone', 'boulder', 'cobble', 'bricks', 'metal', 'blade', 'fitting', 'bone', 'horn', 'fur', 'coat', 'feathers', 'scales', 'skin', 'leather', 'cloth', 'wrap', 'moss', 'leaves'] as const;
 export type MaterialName = (typeof MATERIALS)[number];
 export type Amount = 'calm' | 'normal' | 'rich';
 export interface MaterialOptions {
@@ -272,6 +272,33 @@ function fitting(plot: Plot, options: MaterialOptions): Marks {
 	};
 }
 
+/**
+ * Short hair that lies flat: otter, seal, horse, cow, cat, wolf. No locks, only where the coat parts a little: flecks that run from the
+ * head to the tail and sink on the way, two or three together, with calm coat between the groups. [along, down, length, shade].
+ */
+const FLECKS: readonly [number, number, number, number][] = [
+	[1, 1, 5, -1], [4, 3, 5, -1], [15, 0, 4, 1], [18, 7, 6, -1], [21, 9, 4, -1], [8, 10, 4, 1], [27, 4, 3, 1], [9, 13, 5, -1],
+];
+const COAT = [30, 15] as const;
+function coat(plot: Plot, options: MaterialOptions): Marks {
+	const fine = fineness(plot), at = place(plot), flow = options.along ? axisIndex(options.along) : options.length, least = Math.min(plot.width, plot.height);
+	const [wide, high] = COAT.map((v) => v * fine), marks = new Int8Array(wide * high);
+	const flecks = options.amount === 'calm' ? FLECKS.filter((_, i) => i % 2 === 0) : FLECKS;
+	for (const [u, v, long, step] of flecks) for (let i = 0; i < long * fine; i++) {
+		const t = i / (long * fine), row = v * fine + (t < 0.4 ? 0 : fine > 1 && t < 0.7 ? 1 : fine);
+		for (let k = 0; k < (fine > 1 && t > 0.2 && t < 0.8 ? 2 : 1); k++) marks[wrap(row + k, high) * wide + wrap(u * fine + i, wide)] = step;
+	}
+	const sideways = plot.across.axis === flow, shift = options.shift * 7 + SIDE[plot.face] + Math.round(cubeTurn(plot.cube));
+	// Chest and rump, and legs too thin for a group: the shade of the zone is enough.
+	if (plot.through === flow || least < 3 * fine) return () => 0;
+	return (x, y) => {
+		const [px, py] = at(x, y);
+		// Towards the tail on both sides of the body.
+		const [u, v] = sideways ? [px * plot.across.sign, py] : [py * plot.down.sign, px];
+		return marks[wrap(v + shift * 3, high) * wide + wrap(u + shift, wide)];
+	};
+}
+
 export function marksOf(plot: Plot, options: MaterialOptions): Marks {
 	const flow = options.along && axisIndex(options.along);
 	switch (options.kind) {
@@ -287,6 +314,7 @@ export function marksOf(plot: Plot, options: MaterialOptions): Marks {
 			const place = options.limb().on(plot, options.kind === 'blade'), marks = options.kind === 'horn' ? hornMarks : bladeMarks;
 			return (x, y) => marks(place(x, y), options.shift * 7, options.amount === 'calm' || (options.kind === 'blade' && options.limb().pieces > 4));
 		}
+		case 'coat': return coat(plot, options);
 		case 'bark': return tiled('bark', plot, options, flow ?? longest(sizeOf(plot.cube)));
 		case 'fur':
 		case 'cloth':

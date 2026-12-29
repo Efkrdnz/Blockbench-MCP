@@ -1,0 +1,61 @@
+import { randomUUID } from 'node:crypto';
+import { ToolError, type FaceName, type Palette, type Snapshot } from '@bbmcp/contract';
+import { basename } from 'node:path';
+import type { Sketch, Sketched } from '../../../plugin/features/flat/wire.ts';
+import type { ToolContext, ToolOutput } from '../../core/api.ts';
+import type { Picture } from '../flat/drawing.ts';
+import { layOut, type Skin } from '../flat/sheet.ts';
+import { Draft, type DraftCube } from '../modeling/draft.ts';
+import { cloudOf, reduce, sample } from './bake.ts';
+import { compared, keep, type Memory } from './memory.ts';
+
+export function pickTexture(snapshot: Snapshot) {
+	const plain = snapshot.textures.filter((t) => !/_(glowmask|eyes|emissive)(\.png)?$/i.test(t.name));
+	if (!snapshot.project.singleTexture && plain.length > 1) throw new ToolError('AMBIGUOUS', 'This model has several textures.', 'Colours from a file go onto one. Remove the others or paint by hand.');
+	return plain[0];
+}
+export function paintOn(snapshot: Snapshot, known: Snapshot['textures'][number] | undefined, uuid: string, skins: Skin[], freed: Set<string>): Pick<Sketch, 'texture' | 'patches' | 'size'> {
+	for (const { cube, faces } of skins) for (const face of Object.keys(cube.faces) as FaceName[]) {
+		if (cube.boxUv) cube.faces[face] = { ...cube.faces[face], texture: uuid };
+		else cube.faces[face] = { ...cube.faces[face], texture: faces[face] ? uuid : null, rotation: 0, ...(faces[face] ? {} : { uv: [0, 0, 0, 0] }) };
+	}
+	// Large ones first: small ones find a gap.
+	const order = skins.slice().sort((a, b) => area(b.faces) - area(a.faces));
+	const layout = layOut(snapshot, known, order, freed, snapshot.project.format === 'java_block');
+	const grown = layout.size[0] !== snapshot.project.uvWidth || layout.size[1] !== snapshot.project.uvHeight;
+	const name = snapshot.project.name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') || 'texture';
+	return { texture: { uuid, ...(known ? {} : { create: { name, width: layout.size[0], height: layout.size[1] } }) }, patches: layout.patches, ...(grown ? { size: layout.size } : {}) };
+}
+const area = (faces: Skin['faces']) => Object.values(faces).reduce((sum, picture) => sum + (picture as Picture).w * (picture as Picture).h, 0);
+
+export async function colour(ctx: ToolContext, memory: Memory, { label, parts, ramps, ramp_names }: { label?: string; parts?: string[]; ramps: number; ramp_names?: string[] }): Promise<ToolOutput> {
+	const { opened } = memory, cloud = cloudOf(opened);
+	for (let attempt = 0; attempt < 5; attempt++) {
+		const snapshot = await ctx.snapshot({ pixels: true }), draft = new Draft(snapshot);
+		const wanted = parts && new Set(parts.flatMap((ref) => {
+			const node = draft.bones.filter((bone) => bone.name === ref).length === 1 ? draft.bone(ref) : draft.part(ref);
+			return draft.subtree(node).map(({ uuid }) => uuid);
+		}));
+		const cubes = snapshot.cubes.filter((cube) => !wanted || wanted.has(cube.uuid));
+		if (!cubes.length) throw new ToolError('BAD_INPUT', 'There are no cubes to colour.', 'Make them first with bb_cast shape.');
+		const { pictures, palette, share } = reduce(sample(opened, cloud, snapshot, cubes), { ramps, names: ramp_names, materials: opened.stage.mesh.materials.map(({ name }) => name) });
+		const known = pickTexture(snapshot), uuid = known?.uuid ?? randomUUID();
+		const skins = cubes.flatMap((cube): Skin[] => {
+			const faces = pictures.get(cube.uuid);
+			return faces ? [{ cube: draft.nodes.get(cube.uuid) as DraftCube, faces }] : [];
+		});
+		const layout = paintOn(snapshot, known, uuid, skins, new Set(cubes.map((cube) => cube.uuid)));
+		const change = draft.change(label ?? `Colours from ${basename(opened.path)}`);
+		const { value } = await ctx.call<Sketched>('flat.apply', { label: change.label, basis: change.basis, create: [], update: change.update, remove: [], ...layout } satisfies Sketch);
+		if (value.stale) continue;
+		const merged: Palette = parts ? { locked: false, ramps: [...(snapshot.meta.palette?.ramps ?? []).filter(({ name }) => !palette.ramps.some((ramp) => ramp.name === name)), ...palette.ramps] } : palette;
+		await keep(ctx, memory, { palette: merged });
+		const result = await compared(ctx, opened, undefined, 'colour');
+		return {
+			...result,
+			text: [`${skins.length} cubes coloured on ${value.texture}. Materials: ${share.map(({ name, pixels }) => `${name} ${pixels} px (${palette.ramps.find((ramp) => ramp.name === name)!.colors.join(' ')})`).join('; ')}.`, 'They are the palette now, dark to light.', result.text].join('\n'),
+			next: `This is the ground. Now by hand: look at it (bb_look), then bb_paint with light "soft" or "hard" on *.all, material steps with from: "${share[0].name}" where a surface should look like fur, wood or metal, and the face or other focal point drawn sharp. Judge it at real size.`,
+		};
+	}
+	throw new ToolError('USER_BUSY', 'The model kept changing while this was being prepared. Nothing was changed.', 'Wait a few seconds and call again.');
+}

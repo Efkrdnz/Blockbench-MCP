@@ -85,6 +85,7 @@ export const chainInput = z.strictObject({
 		upper: z.number().min(2).max(14).optional().describe('Width further up. 1 less than `width` for a curved blade that narrows, as a katana does; more for the belly of a scimitar or a leaf'),
 		thickness: z.number().min(2).max(8).default(2).describe('Of the back. The edge is half as thick'),
 		curve: z.number().min(-24).max(24).default(0).describe('Pixels the point lies behind the root, away from the edge: a sixth of the length for a katana or sabre, a quarter to a third for a scimitar. Negative bends to the edge'),
+		arc: z.boolean().default(true).describe('Where cubes turn in steps of 22.5 degrees: quarter-pixel steps on both sides of the joint make a curve of it, 20 to 30 cubes. false: one bare joint, 8 cubes, an angular blade'),
 		double: z.boolean().default(false).describe('Edges on both sides, a ridge in the middle'),
 		edge: z.number().min(1).max(8).optional().describe('How much of the width is thin, on each side that cuts. Default about half in all'),
 		tip: z.enum(['slant', 'point', 'clip']).optional().describe('slant: the edge runs up to the back, katana and sabre. point: from both sides. clip: a long cut on the back, falchion and knife. Default slant, always so with a curve. point with double'),
