@@ -175,7 +175,7 @@ function shapeSword(name: string, asked: NonNullable<ChainInput['sword']>, step:
 	const tip = double ? 'point' : curve ? 'slant' : (asked.tip ?? 'slant');
 	if (asked.tip && asked.tip !== tip) snaps.note(name, 'sword.tip', asked.tip, tip);
 	return {
-		length: whole('length', asked.length), width, upper, ground, curve, double, groove, step, thickness: whole('thickness', asked.thickness), tip,
+		length: whole('length', asked.length), width, upper, ground, curve, double, groove, step, fine: asked.arc && !double, thickness: whole('thickness', asked.thickness), tip,
 		chips: asked.chips.map((chip) => ({ at: chip.at, length: whole('chips.length', chip.length), depth: whole('chips.depth', chip.depth) })),
 	};
 }

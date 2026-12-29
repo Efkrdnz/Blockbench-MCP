@@ -43,8 +43,10 @@ If the model changes between reading and writing, the plugin answers `stale` and
   both rows where they leave a hole, and takes the first pair that needs no extra box. Overlapping boxes sit up to 0.2 px apart
   sideways. Only the free end of the point is thinner, so the flat sides stay flat. What cannot narrow in the length given is refused, or gets up to 3 px more or less.
 - **A sword is an outline first.** Tried side by side: whole-pixel steps read as stacked blocks, short 22.5 degree pieces between straight ones
-  as a snake. Best is one clean joint, with the joint of the edge lower than that of the back, so that the blade narrows there and
-  the kink softens. Where angles are free there is a joint every 5 px. `sword.ts` picks whole-pixel pieces that follow the wanted curve, sets two
+  as a snake, one bare joint as a bent plank. Steps of a quarter pixel are below what the eye finds at arm's length, but a whole curve of them
+  takes 23 cubes a row. So the arc has one joint, where the curve has turned by half of the step, and leaves the line by quarter pixels to one
+  side before it and to the other behind it: 10 to 14 cubes a row, never more than 0.3 px beside the curve (`arc()`, `arc: false` for the bare
+  joint). The material `blade` of bb_paint closes the ledges, a plain fill leaves dark lines there. Where angles are free there is a joint every 5 px. `sword.ts` picks whole-pixel pieces that follow the wanted curve, sets two
   slopes and a cap turned by 45 degrees on top, and closes what is left behind them with columns along the blade. The edge is half as thick
   as the back and reaches into it, so its inner side never shows. It tries a few lengths and takes the first that closes.
 - **Too long is answered with a number.** A blade or sword outside of what the target holds is planned again, shorter, until it fits. Sword cubes turn
