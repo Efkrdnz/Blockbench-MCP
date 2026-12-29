@@ -8,6 +8,8 @@
 export type Point = [number, number];
 /** A box seen from the front: its middle, its size, and its angle clockwise in degrees. Everything in model pixels of the grid. */
 export interface Slab {
+	/** One side of a ring: the way out from its middle. */
+	out?: Point;
 	x: number;
 	y: number;
 	w: number;
@@ -104,6 +106,54 @@ export function runsOf(loop: readonly Point[], tolerance: number, exact = false)
 		if (Math.abs(cross) < 0.12) return own;
 		const t = ((two.at[0] - one.at[0]) * two.dir[1] - (two.at[1] - one.at[1]) * two.dir[0]) / cross, meet: Point = [one.at[0] + one.dir[0] * t, one.at[1] + one.dir[1] * t];
 		return Math.hypot(meet[0] - own[0], meet[1] - own[1]) < tolerance * 3 ? meet : own;
+	});
+}
+
+/** The same outline with every run at a multiple of `step` degrees: runs that point nearly the same way become one line in their middle, and neighbours meet where their lines cross. A box along such a run ends exactly at the corner. */
+export function faceted(corners: readonly Point[], step: number, short = 1.2): Point[] {
+	interface Side { dir: number; long: number; x: number; y: number; from: Point; to: Point }
+	const n = corners.length, turn = 360 / step;
+	let sides = corners.map((from, i): Side => {
+		const to = corners[(i + 1) % n], long = Math.hypot(to[0] - from[0], to[1] - from[1]);
+		return { dir: ((Math.round((Math.atan2(to[1] - from[1], to[0] - from[0]) * 180) / Math.PI / step) % turn) + turn) % turn, long, x: (from[0] + to[0]) / 2, y: (from[1] + to[1]) / 2, from, to };
+	}).filter(({ long }) => long > 1e-6);
+	const join = (a: Side, b: Side): Side => { const long = a.long + b.long; return { dir: a.dir, long, x: (a.x * a.long + b.x * b.long) / long, y: (a.y * a.long + b.y * b.long) / long, from: a.from, to: b.to }; };
+	for (let changed = true; changed && sides.length > 3; ) {
+		changed = false;
+		const same = sides.findIndex((side, i) => side.dir === sides[(i + 1) % sides.length].dir);
+		if (same >= 0) {
+			const next = (same + 1) % sides.length, one = join(sides[same], sides[next]);
+			sides = sides.map((side, i) => (i === same ? one : side)).filter((_, i) => i !== next);
+			changed = true;
+			continue;
+		}
+		// A short side between two that turn the same way is only the corner between them.
+		const small = sides.findIndex((side, i) => { const [a, b] = [sides[(i + sides.length - 1) % sides.length], sides[(i + 1) % sides.length]], round = (((b.dir - a.dir) % turn) + turn) % turn; return side.long < short && round !== 0 && round !== turn / 2 && Math.min(round, turn - round) * step < 100; });
+		if (small >= 0) (sides = sides.filter((_, i) => i !== small)), (changed = true);
+	}
+	return sides.flatMap((b, i): Point[] => {
+		const a = sides[(i + sides.length - 1) % sides.length], [p, q] = [a, b].map(({ dir }) => [Math.cos(rad(dir * step)), Math.sin(rad(dir * step))]), cross = p[0] * q[1] - p[1] * q[0];
+		const corner: Point = [(a.to[0] + b.from[0]) / 2, (a.to[1] + b.from[1]) / 2];
+		if (Math.abs(cross) > 0.05) {
+			const t = ((b.x - a.x) * q[1] - (b.y - a.y) * q[0]) / cross, meet: Point = [a.x + p[0] * t, a.y + p[1] * t];
+			if (Math.hypot(meet[0] - corner[0], meet[1] - corner[1]) < 1.6) return [meet];
+		}
+		// A point sharper than the lines allow, or a step: from one line straight over to the other.
+		return ([[a, p], [b, q]] as const).map(([side, d]): Point => { const t = (corner[0] - side.x) * d[0] + (corner[1] - side.y) * d[1]; return [side.x + d[0] * t, side.y + d[1] * t]; });
+	});
+}
+
+/** Boxes that only fill a hole, no larger than the hole: a long strip across the part for one slit would show its end somewhere else. */
+export function plugs(list: readonly Slab[], like: Omit<Raster, 'v'>, open: (k: number) => boolean): Slab[] {
+	const done = new Set<number>();
+	return list.flatMap((slab) => {
+		const cells = cellsIn(slab, like).filter((k) => open(k) && !done.has(k));
+		if (cells.length < 0.15 * like.s * like.s) return [];
+		cells.forEach((k) => done.add(k));
+		const a = rad(slab.angle), [c, s] = [Math.cos(a), Math.sin(a)], local = cells.map((k): Point => { const [x, y] = [like.x0 + ((k % like.w) + 0.5) / like.s - slab.x, like.y0 + (Math.floor(k / like.w) + 0.5) / like.s - slab.y]; return [x * c + y * s, y * c - x * s]; });
+		const [[u1, u2], [v1, v2]] = [slab.w, slab.h].map((size, i) => { const all = local.map((p) => p[i]), low = Math.max(-size / 2, all.reduce((m, v) => Math.min(m, v), Infinity) - 0.5), high = Math.min(size / 2, all.reduce((m, v) => Math.max(m, v), -Infinity) + 0.5); return high - low < 0.8 && size >= 0.8 ? [Math.max(-size / 2, Math.min(size / 2 - 0.8, (low + high) / 2 - 0.4)), Math.max(-size / 2, Math.min(size / 2 - 0.8, (low + high) / 2 - 0.4)) + 0.8] : [low, high]; });
+		const [u, v] = [(u1 + u2) / 2, (v1 + v2) / 2];
+		return [{ ...slab, x: slab.x + u * c - v * s, y: slab.y + u * s + v * c, w: u2 - u1, h: v2 - v1 }];
 	});
 }
 

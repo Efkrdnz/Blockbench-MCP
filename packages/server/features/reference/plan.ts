@@ -10,12 +10,13 @@ import { checkBounds, limitsOf } from '../modeling/snap.ts';
 import { tidy } from '../modeling/space.ts';
 import { outline, sample, toGrid, toPicture, turned, type Frame } from './grid.ts';
 import { accents, acrossOf, finish, isTall, litSide, type Finish, type Surface } from './finish.ts';
-import { apart, depthInside, hexOf, holds, toLab, toRgb, type Lab } from './picture.ts';
+import { apart, depthInside, groups, hexOf, holds, toLab, toRgb, type Lab } from './picture.ts';
 import { ramp as makeRamp } from './palette.ts';
 import { segments, spine, widerEnd, type Segment } from './spine.ts';
 import { boxes, thickness, type Block, type Body, type Side } from './relief.ts';
 import type { PartInput, Role } from './schema.ts';
-import { shadesOf, spanOf, type Tone } from './shade.ts';
+import { around, shadesOf, spanOf, type Tone } from './shade.ts';
+import { roundOf } from './round.ts';
 import { REACH, slabsOf } from './slabs.ts';
 import { tonesOf, type Note, type Reading } from './state.ts';
 
@@ -89,6 +90,10 @@ interface Work {
 	corner?: Vec2;
 	/** One slanted box of a smooth part, and the part it shows. */
 	slab?: { master: Work; first: boolean; pivot: Vec2 };
+	/** 1 where another part begins: a drawn line there is the outline of one of the two. */
+	seam?: Uint8Array;
+	/** Picture pixels that belong to what lies below it: a rivet of 2 px is mostly the plate around it. */
+	strange?: Uint8Array;
 	/** Its pixels before rows changed them. */
 	before?: Uint8Array;
 }
@@ -109,6 +114,13 @@ class Tracer {
 	readonly #uuids: string[] = [];
 	/** Parts that are not on the grid of the picture. */
 	readonly #slanted = new Set<number>();
+	/** The pixels of parts that lie on top of others. */
+	#over: number[][] = [];
+	/** Picture pixels in the area of a small part on top that belong to what it lies on, and those that are its own. */
+	readonly #below = new Set<number>();
+	readonly #above = new Set<number>();
+	/** Pixels that went to a neighbour of their own colour. */
+	readonly #moved = new Map<number, number>();
 	/** Texture pixels per model pixel. */
 	readonly #fine: number;
 	readonly #w: number;
@@ -170,6 +182,7 @@ class Tracer {
 				if (next !== undefined) near[k] = from[next];
 			});
 		}
+		this.#toColours(owner);
 		const left = on.reduce((sum, v, k) => sum + Number(v && near[k] < 0), 0);
 		if (left) {
 			const spots: string[] = [];
@@ -177,9 +190,29 @@ class Tracer {
 			this.#lines.push(`${left} px of the thing belong to no part yet, e.g. at ${spots.join(' ')}. A part with area "rest" takes them.`);
 		}
 		// Slanted parts first: the others have to know where their neighbours leave the grid.
+		this.#over = over;
+		over.forEach((own) => this.#sort(own));
 		const found: Work[][] = [], order = [...this.#parts.keys()].sort((a, b) => Number(this.#leaves(this.#parts[b])) - Number(this.#leaves(this.#parts[a])));
 		for (const n of order) found[n] = this.#shape(n, over[n], owner);
 		return found.flat();
+	}
+	/** Two smooth parts of different stuff meet where the picture changes, not where the area was drawn, if the two are close. */
+	#toColours(owner: Int16Array): void {
+		const { material, materials } = this.#reading, usual = this.#parts.map((_, n) => {
+			const votes = materials.map(() => 0);
+			let all = 0;
+			owner.forEach((v, k) => v === n && material[k] >= 0 && (votes[material[k]]++, all++));
+			const most = votes.indexOf(Math.max(...votes));
+			return all > 11 && votes[most] > all * 0.55 ? most : -1;
+		});
+		for (let round = 0; round < 2; round++) {
+			const from = owner.slice();
+			from.forEach((n, k) => {
+				if (n < 0 || usual[n] < 0 || material[k] === usual[n] || !this.#isSmooth(this.#parts[n]) || this.#parts[n].only) return;
+				const x = k % this.#w, next = [x ? k - 1 : -1, x < this.#w - 1 ? k + 1 : -1, k - this.#w, k + this.#w].find((i) => i >= 0 && i < from.length && from[i] >= 0 && from[i] !== n && usual[from[i]] === material[k] && this.#isSmooth(this.#parts[from[i]]) && !this.#parts[from[i]].only);
+				if (next !== undefined) (owner[k] = from[next]), this.#moved.set(k, from[next]);
+			});
+		}
 	}
 	/** Is it built of slanted boxes along its outline? */
 	#isSmooth({ role }: PartInput): boolean {
@@ -319,7 +352,30 @@ class Tracer {
 		for (const k of own) on[k] = 1;
 		if (item.role === 'grip' && this.#reading.note.kind === 'picture' && !this.#isSmooth(item)) this.#even(on, owner);
 		const joined = Uint8Array.from(owner, (n, k) => Number(!on[k] && n >= 0 && !this.#slanted.has(n)));
-		return this.#work(item, { w: this.#w, h: this.#h, on, joined, tones: tonesOf(this.#reading, sampled, on, item.streaks), angle: 0, x: 0, y: 0, about: [0, 0], frame: this.#reading.frame });
+		let strange: Uint8Array | undefined;
+		const seam = this.#isSmooth(item) ? new Uint8Array(on.length) : undefined;
+		if (seam) {
+			const other = Uint8Array.from(this.#reading.on, (v, k) => Number(v && !on[k]));
+			this.#over.forEach((list, n) => this.#parts[n] !== item && list.forEach((k) => (other[k] = 1)));
+			const wrong = item.over ? this.#below : this.#above;
+			if (wrong.size) (strange = new Uint8Array(this.#reading.cut.solid.length)), wrong.forEach((i) => (strange![i] = 1));
+			other.forEach((v, k) => { if (v) for (const near of [k, ...around(k, this.#w, this.#h)]) if (on[near]) seam[near] = 1; });
+		}
+		return this.#work(item, { w: this.#w, h: this.#h, on, joined, tones: tonesOf(this.#reading, sampled, on, item.streaks, seam && ((k) => seam[k] === 1), strange), angle: 0, x: 0, y: 0, about: [0, 0], frame: this.#reading.frame, ...(seam ? { seam } : {}), ...(strange ? { strange } : {}) });
+	}
+	/** Small things that lie on top, a rivet of 2 px: which picture pixels in their areas show what is around them, and which are theirs. */
+	#sort(own: number[]): void {
+		const { cut, sampled, ink, strokes, on } = this.#reading, lab = (i: number): Lab => [cut.lab[i * 3], cut.lab[i * 3 + 1], cut.lab[i * 3 + 2]], seen = (k: number) => sampled.inside[k].filter((i) => !ink[i] && !strokes[i]), all = new Set(own);
+		for (const list of groups(this.#w, this.#h, (k) => all.has(k))) {
+			if (list.length > 30) continue;
+			const beside = new Set(list.flatMap((k) => around(k, this.#w, this.#h)).filter((k) => on[k] && !all.has(k))), ground = [...beside].flatMap(seen).map(lab), mine = list.flatMap(seen);
+			if (ground.length < 8 || !mine.length) continue;
+			const middle = [0, 1, 2].map((n) => ground.map((c) => c[n]).sort((a, b) => a - b)[ground.length >> 1]) as unknown as Lab, below = mine.filter((i) => apart(lab(i), middle) < 0.06);
+			// All of it alike: then it only stands out, and has no colour of its own.
+			if (below.length > mine.length * 0.9 || !below.length) continue;
+			for (const i of below) this.#below.add(i);
+			for (const k of [...list, ...beside]) for (const i of seen(k)) if (apart(lab(i), middle) >= 0.06) this.#above.add(i);
+		}
 	}
 	/** A stick has straight sides. What sticks out by a pixel here and there comes from the drawn outline and the grid. */
 	#even(on: Uint8Array, owner: Int16Array): void {
@@ -439,11 +495,13 @@ class Tracer {
 
 	/** The colour of every model pixel of a part, and of every texture pixel where the texture is finer. The outline stays that of the boxes. */
 	#looks(works: Work[], own: Ramp, others: Ramp[], span: [number, number]): Map<Work, Look> {
-		const { item } = works[0], kind: Finish = item.finish ?? USUAL[item.role], steps = own.shades.length, labs = (ramp: Ramp) => ramp.shades.map(({ color: [r, g, b] }) => toLab(r, g, b));
+		const { item } = works[0], wish = item.finish ?? USUAL[item.role], hoop = works.length === 1 && this.#isSmooth(item) && roundOf(works[0].on, { w: works[0].w, s: 1, x0: 0, y0: 0 })?.hole,
+			// The sides of a hoop get their borders one by one, along the boxes.
+			kind: Finish = hoop && wish === 'planes' ? 'soft' : wish, steps = own.shades.length, labs = (ramp: Ramp) => ramp.shades.map(({ color: [r, g, b] }) => toLab(r, g, b));
 		const at = (F: number) => {
 			const surfaces = works.map((work): Surface & { tones: (Tone | null)[] } => {
 				const [w, h] = [work.w * F, work.h * F], on = F === 1 ? work.on : Uint8Array.from({ length: w * h }, (_, k) => work.on[Math.floor(k / w / F) * work.w + Math.floor((k % w) / F)]);
-				const tones = F === 1 ? work.tones : tonesOf(this.#reading, sample(this.#reading.cut, { ...work.frame, cell: work.frame.cell / F, w, h }, work.keep), on, item.streaks);
+				const tones = F === 1 ? work.tones : tonesOf(this.#reading, sample(this.#reading.cut, { ...work.frame, cell: work.frame.cell / F, w, h }, work.keep), on, item.streaks, work.seam && ((k) => work.seam![Math.floor(k / w / F) * work.w + Math.floor((k % w) / F)] === 1), work.strange);
 				// A part uses its whole ramp, or nearly: parts of one material in one picture differ less than their drawing may.
 				const lights = tones.flatMap((tone) => (tone && !Number.isNaN(tone.light) ? [tone.light] : [])), mine = lights.length > 8 ? spanOf(lights) : span, [low, high] = [0, 1].map((i) => span[i] * 0.4 + mine[i] * 0.6);
 				const light = Float32Array.from(on, (v, k) => {
@@ -527,19 +585,25 @@ class Tracer {
 	#slabs(works: Work[], all: Work[], { most, least, tolerance, layers }: (typeof SMOOTH)[Detail]): Work[] {
 		const every = this.#bodies(all), bodies = works.map((work) => every[all.indexOf(work)]), F = this.#fine, limits = limitsOf(this.#snapshot);
 		this.#warn(works, bodies);
-		const edited = (work: Work) => new Map([...work.on.keys()].filter((k) => work.on[k] !== work.before![k]).map((k) => [k, work.on[k] === 1] as const));
+		const edited = (work: Work) => new Map([...[...this.#moved].filter(([, n]) => this.#parts[n] === work.item).map(([k]) => [k, true] as const), ...[...work.on.keys()].filter((k) => work.on[k] !== work.before![k]).map((k) => [k, work.on[k] === 1] as const)]);
 		const { slabs, roots, lines } = slabsOf(this.#reading, works.map((work, i) => ({ item: work.item, body: bodies[i], edited: edited(work) })), {
 			budget: this.#options.cubes ?? most, least, tolerance, layers, ...(limits.angles ? { step: 22.5, slack: 0.35 } : {}),
 		});
 		this.#lines.push(...lines);
 		return works.flatMap((master, i) => slabs[i].map((slab, n): Work => {
 			const w = Math.max(1, Math.ceil(slab.w - 0.01)), h = Math.max(1, Math.ceil(slab.h - 0.01)), on = new Uint8Array(w * h).fill(1), fine = blank(w * F, h * F), picture = blank(w, h), c = Math.cos((slab.angle * Math.PI) / 180), s = Math.sin((slab.angle * Math.PI) / 180), grow = master.item.swell ?? 1, root = roots[i];
+			const kind = master.item.finish ?? USUAL[master.item.role], shades = kind === 'picture' || kind === 'soft' || Math.min(slab.w, slab.h) < 2.4 ? undefined : this.#palette.ramps.find(({ name }) => name === master.item.ramp)?.colors.map((color) => parseHex(color)!), off = (a: ArrayLike<number>, b: ArrayLike<number>) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+			const framed = shades && ((color: Uint8Array | Uint8ClampedArray, by: number) => shades[Math.max(0, Math.min(shades.length - 1, shades.reduce((best, shade, i) => (off(shade, color) < off(shades[best], color) ? i : best), 0) + by))]);
 			picture.data.fill(255);
 			for (let k = 0; k < fine.w * fine.h; k++) {
 				const u = ((k % fine.w) + 0.5) / F - slab.w / 2, v = (Math.floor(k / fine.w) + 0.5) / F - slab.h / 2, [x, y] = [slab.x + u * c - v * s, slab.y + v * c + u * s];
 				const from = nearestOn(master, F, (root[0] + (x - root[0]) / grow) * F, (root[1] + (y - root[1]) / grow) * F);
 				fine.data.set(master.fine.data.subarray(from * 4, from * 4 + 4), k * 4);
 				if (!fine.data[k * 4 + 3]) fine.data[k * 4 + 3] = 255;
+				// The rim of a shield, a hoop: each side has a lit and a dark border of its own, straight along the box.
+				if (!slab.out || !framed) continue;
+				const way = (x - slab.x) * slab.out[0] + (y - slab.y) * slab.out[1], deep = Math.min(slab.w, slab.h), side = way > deep / 2 - 1 ? 1 : way < 1 - deep / 2 ? -1 : 0;
+				if (side) fine.data.set(framed(fine.data.subarray(k * 4, k * 4 + 4), side * (slab.out[1] < 0.4 ? 1 : -1)), k * 4);
 			}
 			return {
 				...master, w, h, on, joined: new Uint8Array(w * h), tones: [], angle: slab.angle, x: -slab.w / 2, y: -slab.h / 2, about: [slab.x, slab.y], blocks: [{ x: 0, y: 0, w: slab.w, h: slab.h, depth: slab.depth }], rest: new Uint8Array(w * h), depths: new Float32Array(w * h).fill(slab.depth),
@@ -664,9 +728,10 @@ class Tracer {
 				blocks.forEach((block, i) => {
 					const cube = place(block.x, block.y, block.w, block.h, block.depth, count > 1 ? `${item}_${++number}` : item);
 					after.push(() => {
-						const [x, y] = sheet.cube.faces.north.uv, [l, t] = [x + block.x - shown.x, y + block.y - shown.y];
-						cube.faces.north = { ...cube.faces.north, uv: [l, t, l + block.w, t + block.h], texture: texture.uuid };
-						cube.faces.south = { ...cube.faces.south, uv: [l + block.w, t, l, t + block.h], texture: texture.uuid };
+						// A part that is the mirror image of another one shares its drawing, and counts from the other corner.
+						const [x, y, x2, y2] = sheet.cube.faces.north.uv, [sx, sy] = [Math.sign(x2 - x) || 1, Math.sign(y2 - y) || 1], [l, t] = [x + sx * (block.x - shown.x), y + sy * (block.y - shown.y)], [r, b] = [l + sx * block.w, t + sy * block.h];
+						cube.faces.north = { ...cube.faces.north, uv: [l, t, r, b], texture: texture.uuid };
+						cube.faces.south = { ...cube.faces.south, uv: [r, t, l, b], texture: texture.uuid };
 					});
 					for (const [face, side] of Object.entries(sides[i]) as [FaceName, Picture][]) {
 						const skin = dummy(side);

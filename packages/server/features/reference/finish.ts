@@ -43,7 +43,7 @@ export function finish(kind: Exclude<Finish, 'picture'>, surface: Surface, steps
 	const { w, h, on, fine } = surface, top = steps - 1;
 	const step = (v: number) => Math.max(0, Math.min(top, Math.round(v * top)));
 	if (kind === 'soft' || kind === 'planes') {
-		const calm = clusters(surface, Uint8Array.from(painterly(surface, 1), step), fine > 1 ? 14 : kind === 'planes' ? 3 : 2);
+		const calm = clusters(surface, Uint8Array.from(painterly(surface, 1), step), fine > 1 ? 14 : kind === 'planes' ? 3 : 4);
 		return kind === 'soft' ? calm : lines(surface, edges(surface, calm, top), top);
 	}
 	if (kind === 'blade') {
