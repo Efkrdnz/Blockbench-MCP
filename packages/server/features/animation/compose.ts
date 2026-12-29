@@ -26,7 +26,8 @@ export interface PoseInput {
 	drift?: number;
 	overshoot?: number;
 	settle?: number;
-	hit?: boolean;
+	/** Or the bone that carries the blow. */
+	hit?: boolean | string;
 	rest?: boolean;
 	bones?: Record<string, BonePose>;
 	feet?: Record<string, Vec3>;
@@ -118,14 +119,29 @@ interface Mark {
 	ease?: string;
 	arc?: Vec3;
 	overshoot?: number;
+	/** Nobody wrote it: the bone waits here while the pose is held. */
+	waits?: boolean;
 }
 /** A strike pose that the next one goes on from without a stop, a blow of its own or an easing of its own. */
 function leadsOn(from: Vec3, mark: Mark, next: Mark | undefined): boolean {
 	const { pose, v } = mark;
-	if (!next || roleOf(pose) !== 'strike' || roleOf(next.pose) !== 'strike' || pose.hit || pose.hold || pose.ease || mark.ease || mark.arc || next.arc || (mark.overshoot ?? pose.overshoot)) return false;
+	if (!next || roleOf(pose) !== 'strike' || roleOf(next.pose) !== 'strike' || pose.hit || pose.hold || pose.ease || mark.ease || mark.arc || next.arc || next.waits || (mark.overshoot ?? pose.overshoot)) return false;
 	const [a, b] = [subtract(v, from), subtract(next.v, v)];
 	// Swinging back on purpose is a second movement.
 	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] >= 0 || Math.min(length(a), length(b)) < 0.25 * Math.max(length(a), length(b));
+}
+/**
+ * A blow that lands and is held stops all it moved. Without this, a hammer that only the strike pose names would rise again at once, because its next key
+ * is the recovery. Bones that the strike left alone go on with what they were doing.
+ */
+function waitOut(marks: Mark[], poses: PoseInput[], loop: boolean): void {
+	poses.forEach((pose, i) => {
+		let first = i;
+		while (first > 0 && roleOf(poses[first - 1]) === 'strike') first--;
+		if (!pose.hold || first === i || marks.some((mark) => mark.pose.t === pose.t)) return;
+		const before = marks.findLast((mark) => mark.pose.t < pose.t);
+		if (before && before.pose.t >= poses[first].t && (loop || marks.some((mark) => mark.pose.t > pose.t))) marks.splice(marks.indexOf(before) + 1, 0, { pose, v: before.v, waits: true });
+	});
 }
 /** A point of a strike. `asked`: tick of its pose, before any lag. */
 interface Point {
@@ -324,12 +340,18 @@ export function compose(input: ClipInput, snapshot: Snapshot, playback: Playback
 	const moving = new Set([...marks.values()].map(({ bone }) => bone));
 	const depth = (bone: Ref) => rig.ancestors(bone).filter((ref) => moving.has(ref)).length;
 	const own = new Map(Object.entries(input.lag).map(([name, ticks]) => [find(name), ticks]));
-	for (const { marks: list } of marks.values()) list.sort((a, b) => a.pose.t - b.pose.t);
+	for (const { marks: list } of marks.values()) {
+		list.sort((a, b) => a.pose.t - b.pose.t);
+		waitOut(list, poses, loop);
+	}
 	const hit = poses.find((pose) => pose.hit);
 	const swinging = new Set(input.drag.flatMap((chain) => chain.bones.map(find)));
-	const striker = hit && strikerOf(hit, [...marks.values()].filter(({ bone }) => !swinging.has(bone)), rig, input.name ?? '');
+	const striker = hit && (typeof hit.hit === 'string' ? find(hit.hit) : strikerOf(hit, [...marks.values()].filter(({ bone }) => !swinging.has(bone)), rig, input.name ?? ''));
+	// A weapon may have no pose of its own: then the arm that holds it is what arrives.
+	const bearer = striker && [striker, ...rig.ancestors(striker)].find((ref) => moving.has(ref));
+	if (striker && !bearer) throw new ToolError('BAD_INPUT', `${striker} is to land the blow, but neither it nor a bone above it has a pose.`, 'Name the bone that hits in hit, and pose it or the arm that carries it.');
 	// The bone that carries the blow has to be there on that tick, so the body starts earlier instead of the tip later.
-	const lagOf = (bone: Ref) => own.get(bone) ?? Math.round((depth(bone) - (striker && !loop ? depth(striker) : 0)) * input.overlap);
+	const lagOf = (bone: Ref) => own.get(bone) ?? Math.round((depth(bone) - (bearer && !loop ? depth(bearer) : 0)) * input.overlap);
 	const late = new Map<number, { bone: Ref; got: number }>();
 	for (const [key, { bone, channel, marks: list }] of marks) {
 		const moved: Late[] = [];
@@ -338,7 +360,7 @@ export function compose(input: ClipInput, snapshot: Snapshot, playback: Playback
 		authored.set(key, { bone, channel, keys });
 		stage.add(bone, channel, curveOf(keys, input.loop), true);
 	}
-	if (hit && striker) out.hit = { t: Math.min(length, hit.t + lagOf(striker)), bone: striker };
+	if (hit && striker && bearer) out.hit = { t: Math.min(length, hit.t + lagOf(bearer)), bone: striker };
 	for (const [asked, { bone, got }] of late) snapped.push({ ref: bone, field: 'tick of the strike pose', asked, got });
 	if (late.size) notes.push('Strike poses in a row are one movement that gets faster until the blow. A pose that would need the speed earlier is passed later. For two separate moves give the first one a hold.');
 
@@ -387,16 +409,19 @@ export function compose(input: ClipInput, snapshot: Snapshot, playback: Playback
 		if (back.length && !knee) notes.push(`Knees point back on ${back.map(({ bone }) => bone).join(', ')}, forward on the others. knees changes single legs.`);
 	}
 	const walking = new Set(out.walk?.legs.map((leg) => leg.bone));
+	const planted: Leg[] = [];
 	const placed = new Set([...input.plant, ...poses.flatMap((pose) => Object.keys(pose.feet ?? {}))].map(find));
 	for (const bone of placed) {
 		if (walking.has(bone)) throw new ToolError('BAD_INPUT', `${bone} already walks.`, 'Leave it out of plant and feet.');
 		if (moving.has(bone)) throw new ToolError('BAD_INPUT', `${bone} has angles in a pose and is also planted.`, 'Either say where the foot goes (feet, plant) or how the leg turns (bones).');
 		const leg = legOf(rig, bone, kneeOf(bone));
 		if (!leg) throw new ToolError('BAD_INPUT', `${bone} contains no visible cube, so it has no foot.`);
+		planted.push(leg);
 		const list: Mark[] = poses.flatMap((pose) => {
 			const at = Object.entries(pose.feet ?? {}).find(([name]) => find(name) === bone)?.[1];
 			return at ? [{ pose: { ...pose, overshoot: 0 }, v: at }] : pose.rest ? [{ pose: { ...pose, overshoot: 0 }, v: [0, 0, 0] as Vec3 }] : [];
 		});
+		waitOut(list, poses, loop);
 		const carrier = rig.ancestors(bone).find((ref) => marks.has(`${ref} position`) || marks.has(`${ref} rotation`));
 		let path: Curve = () => [0, 0, 0], sent = path;
 		if (list.some((mark) => mark.v.some(Boolean))) {
@@ -430,7 +455,8 @@ export function compose(input: ClipInput, snapshot: Snapshot, playback: Playback
 	}
 
 	// Keys.
-	const solved = new Set([...walking, ...placed]);
+	const legBones = new Set([...walking, ...placed]);
+	const solved = new Set([...(out.walk?.legs ?? []), ...planted].flatMap(({ bone, lower, ankle }) => [bone, lower, ankle]));
 	const loose = new Set(chains.flatMap((chain) => chain.bones));
 	for (const key of stage.used) {
 		const split = key.lastIndexOf(' ');
@@ -438,12 +464,12 @@ export function compose(input: ClipInput, snapshot: Snapshot, playback: Playback
 		const written = authored.get(key), formula = molang.get(key);
 		let keys: Key[];
 		if (!stage.mixed.has(key) && written) keys = written.keys;
-		else if (formula && formula.parts[0][0] !== '?' && !written && !walking.has(bone) && !input.drag.some((d) => d.bones.map(find).includes(bone)) && !input.steady.some((s) => find(s.bone) === bone) && out.walk?.body !== bone) {
+		else if (formula && formula.parts[0][0] !== '?' && !written && !solved.has(bone) && !input.drag.some((d) => d.bones.map(find).includes(bone)) && !input.steady.some((s) => find(s.bone) === bone) && out.walk?.body !== bone) {
 			const neutral = NEUTRAL[channel];
 			keys = [{ t: 0, v: formula.parts.map((parts, i) => (parts.length ? [...(neutral[i] ? [String(neutral[i])] : []), ...parts].join(' + ') : neutral[i])) as Key['v'], interp: 'linear' }];
 		} else {
 			// Nobody sees a twentieth of a pixel, and every key that is not there is one less in the user's way.
-			const tolerance = channel === 'rotation' ? Math.min(1, Math.max(0.3, (0.08 / rig.radius(bone)) * 57.3)) * (loose.has(bone) ? 2 : solved.has(bone) ? 1.6 : 1) : TOLERANCE[channel] * (solved.has(bone) ? 1.6 : 1);
+			const tolerance = channel === 'rotation' ? Math.min(1, Math.max(0.3, (0.08 / rig.radius(bone)) * 57.3)) * (loose.has(bone) ? 2 : legBones.has(bone) ? 1.6 : 1) : TOLERANCE[channel] * (legBones.has(bone) ? 1.6 : 1);
 			keys = fitTrack(stage.curve(bone, channel), length, channel, playback, tolerance);
 			if (keys.length === 1 && same(keys[0].v as Vec3, NEUTRAL[channel])) continue;
 		}
@@ -470,12 +496,13 @@ function strikerOf(hit: PoseInput, tracks: { bone: Ref; channel: Channel; marks:
 function tooFar(stage: Stage, leg: Leg, path: Curve, sent: Curve, pulls: number[], carrier?: Ref): string {
 	const { rig } = stage;
 	const { pivot, parent } = rig.bone(leg.bone);
+	const { span: reach, ankle } = leg;
 	const worst = pulls.indexOf(Math.max(...pulls)), t = worst / SUB;
 	const bad = pulls.flatMap((pull, s) => (pull > 0.6 ? [Math.round(s / SUB)] : [])), [first, last] = [bad[0], bad[bad.length - 1]];
 	const when = last > first ? `from tick ${first} to ${last}` : `at tick ${first}`;
-	const hip = apply(rig.world(parent, stage.pose(worst)), pivot), asked = sent(t), foot = add(leg.ground, path(t));
+	const hip = apply(rig.world(parent, stage.pose(worst)), pivot), asked = sent(t), foot = add(leg.tip, path(t));
 	const [dx, down, dz] = [foot[0] - hip[0], hip[1] - foot[1], foot[2] - hip[2]];
-	const level = Math.hypot(dx, dz), reach = leg.reach;
+	const level = Math.hypot(dx, dz);
 	const ways: string[] = [];
 	const lower = level < reach * 0.96 ? down - Math.sqrt(reach * reach - level * level) : Infinity;
 	const mover = carrier ?? parent ?? 'the body';
@@ -490,7 +517,7 @@ function tooFar(stage: Stage, leg: Leg, path: Curve, sent: Curve, pulls: number[
 		const share = Math.min(1, (0.65 * reach) / level), back = [dx, dz].map((v) => v * (1 - share));
 		ways.push(`set the foot down at feet [${round(asked[0] - back[0], 1)}, ${round(asked[1], 1)}, ${round(asked[2] - back[1], 1)}] and lower ${mover} by ${round(down - Math.sqrt(reach * reach - (level * share) ** 2) + 0.1, 1)} px ${when}`);
 	}
-	return `${leg.bone} reaches ${round(reach, 1)} px from its hip, but at tick ${Math.round(t)} its foot stands ${round(Math.hypot(level, down), 1)} px away, so the leg comes ${round(pulls[worst], 1)} px out of the body. ${ways.length > 1 ? 'Either' : 'Way out:'} ${ways.join(', or ')}.`;
+	return `${leg.bone} reaches ${round(reach, 1)} px from its hip${ankle ? ' to its ankle' : ''}, but at tick ${Math.round(t)} ${ankle ? 'that' : 'its foot'} stands ${round(Math.hypot(level, down), 1)} px away, so the leg comes ${round(pulls[worst], 1)} px out of the body. ${ways.length > 1 ? 'Either' : 'Way out:'} ${ways.join(', or ')}.`;
 }
 
 const smooth = (x: number) => (1 - Math.cos(Math.PI * Math.min(1, Math.max(0, x)))) / 2;

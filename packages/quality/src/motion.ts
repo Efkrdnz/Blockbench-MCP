@@ -1,5 +1,5 @@
 import type { Animation, Bone, Key, Motion, MotionFrame, Ref, Snapshot, Vec3 } from './contract.ts';
-import { boneTransforms, cubeCorners, cubeTransform } from './contract.ts';
+import { apply, boneTransforms, cubeCorners, cubeTransform } from './contract.ts';
 import type { CubeFacts, Facts } from './facts.ts';
 
 export type ClipKind = 'attack' | 'walk' | 'idle' | 'other';
@@ -67,6 +67,19 @@ function reach(facts: Facts, bone: Bone): number {
 		most = Math.max(most, Math.hypot(...corner.map((v, k) => v - bone.pivot[k])));
 	}
 	return most;
+}
+
+/** Way of a bone's far end through the world, one point per frame: a hammer that hardly turns in the hand still swings with the arm. */
+export function farEnd(facts: Facts, motion: Motion, bone: Bone): Vec3[] {
+	const held = (ref: Ref | null): boolean => !!ref && (ref === bone.ref || held(facts.bones.get(ref)?.parent ?? null));
+	const own = facts.inBone.get(bone.ref) ?? [], cubes = own.length ? own : facts.cubes.filter(({ cube }) => held(cube.parent));
+	const rest = boneTransforms(facts.snapshot), hinge = apply(rest.get(bone.ref)!, bone.pivot);
+	const corners = cubes.flatMap(({ cube }) => cubeCorners(cube, cubeTransform(facts.snapshot, cube, rest)).map((at, i) => ({ cube, i, far: Math.hypot(...at.map((v, k) => v - hinge[k])) })));
+	const tip = corners.reduce<(typeof corners)[number] | null>((best, corner) => (best && best.far >= corner.far ? best : corner), null);
+	return motion.frames.map((frame) => {
+		const bones = boneTransforms(facts.snapshot, frame);
+		return tip ? cubeCorners(tip.cube, cubeTransform(facts.snapshot, tip.cube, bones))[tip.i] : apply(bones.get(bone.ref)!, bone.pivot);
+	});
 }
 
 /** Key times apart from the first and last moment of the clip. */

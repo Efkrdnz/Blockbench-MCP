@@ -1,5 +1,5 @@
 import { apply, ToolError, type Ref } from '@bbmcp/contract';
-import { legOf, plant, type Knee, type Leg } from './feet.ts';
+import { flatFoot, legOf, plant, tiltOf, type Knee, type Leg } from './feet.ts';
 import type { Curve } from './keys.ts';
 import { round } from './keys.ts';
 import type { Rig } from './space.ts';
@@ -56,17 +56,34 @@ export interface WalkReport {
 export function steps(legs: Leg[], plan: Pick<WalkPlan, 'gait' | 'stride' | 'speed'>, ticks?: number): { gait: Gait; stride: number; natural: number; ticks?: number } {
 	const gait = plan.gait ?? (legs.length === 2 ? 'biped' : 'trot');
 	const reach = Math.min(...legs.map((leg) => leg.reach));
-	// A long flat foot shovels the ground when it swings far.
-	const sole = Math.max(...legs.map((leg) => leg.depth));
-	const natural = round(reach * 0.95 * Math.min(1, (0.6 * reach) / sole), 1);
+	// A long flat foot shovels the ground when it swings far. One with an ankle stays level, and only the leg above it swings.
+	const easy = (leg: Leg) => (leg.ankle ? leg.span * 0.85 : flatFoot(leg) ? leg.reach * Math.min(0.62, (0.5 * leg.reach) / leg.depth) * (leg.lower ? 0.7 : 1) : Infinity);
+	const natural = round(Math.min(reach * 0.95, ...legs.map(easy)), 1);
 	if (!plan.speed) return { gait, natural, stride: plan.stride ?? natural, ticks };
 	const perTick = plan.speed * 16 * DUTY[gait];
 	if (ticks === undefined) {
-		const own = (plan.stride ?? natural) / perTick;
+		// A hurry stretches a plain leg. A flat foot would tip, and a leg above an ankle already swings as far as it can.
+		const own = (plan.stride ?? natural) / perTick, stretch = legs.some(flatFoot) ? 1.1 : 1.25;
 		// An even number: half a cycle later the other side lands on a tick too.
-		ticks = Math.min(80, Math.max(6, 2 * Math.round((plan.stride || own >= 16 ? own : Math.min(16, own * 1.25)) / 2)));
+		ticks = Math.min(80, Math.max(6, plan.stride ? 2 * Math.round(own / 2) : 2 * Math.floor(Math.max(own, Math.min(16, own * stretch)) / 2)));
 	}
 	return { gait, natural, stride: round(perTick * ticks, 2), ticks };
+}
+
+const ease = (x: number) => (1 - Math.cos(Math.PI * Math.min(1, Math.max(0, x)))) / 2;
+/** From the ankle to the toes. */
+const forefoot = (leg: Leg) => Math.max(1, leg.tip[2] - (leg.ground[2] - leg.depth / 2));
+/**
+ * Pitch of a foot over a cycle, toes up positive: level while it carries, the heel leaves first, the toes come up before it lands. How far the heel
+ * rises is what the leg lacks at the end of the stride and a little more, so a long paw on a short leg barely tips.
+ */
+function footRoll(leg: Leg, stride: number, duty: number): (u: number) => number {
+	const off = Math.min(22, Math.max(6, Math.asin(Math.min(1, (Math.hypot(leg.span, stride / 2) - leg.span + 0.08 * leg.reach) / forefoot(leg))) * 57.3)), up = off / 2;
+	return (u) => {
+		if (u < duty) return -off * ease((u / duty - 0.7) / 0.3);
+		const w = (u - duty) / (1 - duty);
+		return w < 0.7 ? -off + (off + up) * ease(w / 0.7) : up * (1 - ease((w - 0.7) / 0.3));
+	};
 }
 
 /** Lowest common parent of the legs: moving it moves everything the legs carry. */
@@ -115,17 +132,33 @@ export function walk(stage: Stage, plan: WalkPlan): WalkReport {
 	const uneven = plan.uneven ?? 0;
 	const way = plan.backwards ? -1 : 1;
 
+	const cycleAt = (leg: Leg, i: number, t: number) => frac(t / ticks - phases[i] - (x(leg) > 0 ? uneven * 0.08 : 0) + 1e-9);
+	const pitches = legs.map((leg, i) => {
+		const pitch = footRoll(leg, stride, duty);
+		// Backwards the same happens the other way round: toes land first.
+		return (t: number) => pitch(way < 0 ? frac(duty - cycleAt(leg, i, t)) : cycleAt(leg, i, t));
+	});
 	const paths = legs.map((leg, i): Curve => {
 		const weak = x(leg) > 0 ? 1 - uneven : 1;
-		const phase = phases[i] + (x(leg) > 0 ? uneven * 0.08 : 0);
 		return (t) => {
-			const u = frac(t / ticks - phase + 1e-9);
+			const u = cycleAt(leg, i, t);
 			if (u < duty) return [0, 0, way * stride * (u / duty - 0.5)];
 			const w = (u - duty) / (1 - duty);
 			// Leaves and meets the ground at the speed of the ground, so the foot never brakes against it.
 			const slope = (stride * (1 - duty)) / duty;
 			const at = (2 * w ** 3 - 3 * w * w + 1) * 0.5 * stride + (w ** 3 - 2 * w * w + w) * slope - (3 * w * w - 2 * w ** 3) * 0.5 * stride + (w ** 3 - w * w) * slope;
-			return [0, lift * weak * Math.sin(Math.PI * w ** 0.82), way * at];
+			const high = lift * weak * Math.sin(Math.PI * w ** 0.82);
+			// Toes that hang down have the ankle up already.
+			const hangs = leg.ankle ? forefoot(leg) * Math.sin(Math.max(0, -pitches[i](t)) / 57.3) : 0;
+			return [0, Math.max(0.35 * high, high - hangs), way * at];
+		};
+	});
+
+	const tilts = legs.map((leg, i): Curve => {
+		const own = tiltOf(stage, leg);
+		return (t) => {
+			const [x, y, z] = own(t);
+			return [x + pitches[i](t), y, z];
 		};
 	});
 
@@ -156,7 +189,7 @@ export function walk(stage: Stage, plan: WalkPlan): WalkReport {
 		});
 	}
 
-	const solve = () => legs.map((leg, i) => plant(stage, leg, paths[i]).reduce((most, pull, s) => (frac(s / SUB / ticks - phases[i]) < duty ? Math.max(most, pull) : most), 0));
+	const solve = () => legs.map((leg, i) => plant(stage, leg, paths[i], tilts[i]).reduce((most, pull, s) => (frac(s / SUB / ticks - phases[i]) < duty ? Math.max(most, pull) : most), 0));
 	let pulls = solve();
 	const carried = legs.every((leg) => rig.ancestors(leg.bone).includes(body));
 	if (carried && Math.max(...pulls) > 0.1) {

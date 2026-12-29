@@ -1,8 +1,8 @@
 import { apply, subtract, type Animation, type Key, type Motion, type MotionFrame, type Ref, type Snapshot, type Vec3 } from '@bbmcp/contract';
 import { clipKind, strikingChain, stutterOf } from '@bbmcp/quality';
-import { legOf } from './feet.ts';
+import { flatFoot, legOf, soleAt, type Leg } from './feet.ts';
 import { numericTrack, round, type Playback } from './keys.ts';
-import { length, Rig, type Offset, type Pose } from './space.ts';
+import { between, direction, invert, length, Rig, turnOnly, type Offset, type Pose } from './space.ts';
 import { findLegs } from './walk.ts';
 
 export interface BoneMotion {
@@ -27,6 +27,8 @@ export interface Plan {
 	hit?: { t: number; bone: Ref };
 	/** Legs whose feet are sent somewhere on purpose. */
 	feet?: Ref[];
+	/** The walk layer made the steps. */
+	walk?: boolean;
 }
 export interface MotionReport {
 	/** The striking bone, then what it hangs on, then the rest, fastest first. */
@@ -122,14 +124,15 @@ export function analyse(snapshot: Snapshot, clip: Animation, motion: Motion, pla
 			return [...counts].sort((a, b) => b[1] - a[1])[0];
 		};
 		const [ticks, twins] = tally(movers.map((bone) => bone.keys.join(' ')));
-		if (twins / movers.length > 0.7 && ticks.includes(' ')) remarks.push(`${twins} of ${movers.length} moving bones have keys on exactly the same ticks (${ticks}). Shift the outer ones 1-3 ticks later: lag or overlap in bb_animate, op "shift" in bb_keys.`);
+		// A short walk has a key on every tick, and then it says nothing.
+		if (twins / movers.length > 0.7 && ticks.includes(' ') && ticks.split(' ').length <= last * 0.8) remarks.push(`${twins} of ${movers.length} moving bones have keys on exactly the same ticks (${ticks}). Shift the outer ones 1-3 ticks later: lag or overlap in bb_animate, op "shift" in bb_keys.`);
 		const [tick, peaks] = tally(movers.map((bone) => String(bone.peak)));
 		if (peaks / movers.length > 0.7) remarks.push(`${peaks} of ${movers.length} moving bones reach their extreme on the same tick (${tick}).`);
 	}
 
 	// One blow: a wind-up, one fast movement and an end. Judged on what hits, not on the ears.
 	const parentOf = (ref: Ref) => rig.bones.get(ref)?.parent ?? null;
-	const known = plan.hit && curves.has(plan.hit.bone) ? [plan.hit.bone, ...rig.ancestors(plan.hit.bone)].reverse() : null;
+	const line = plan.hit && rig.bones.has(plan.hit.bone) ? [plan.hit.bone, ...rig.ancestors(plan.hit.bone)].reverse() : [], known = line.some((ref) => curves.has(ref)) ? line : null;
 	const chain = loop ? [] : known ? known.flatMap((ref) => bones.find(({ bone }) => bone === ref) ?? [])
 		: clipKind(clip.name) === 'attack' ? (strikingChain(bones.map((m) => ({ ...m, bone: rig.bone(m.bone) })), parentOf, clip.name)?.chain.map((m) => bones.find(({ bone }) => bone === m.bone.ref)!) ?? []) : [];
 	const striker = chain[chain.length - 1];
@@ -165,12 +168,22 @@ export function analyse(snapshot: Snapshot, clip: Animation, motion: Motion, pla
 		const open = bones.filter(({ bone }) => length(curves.get(bone)![last].rotation) > 2 || length(curves.get(bone)![last].position) > 0.25);
 		if (open.length) remarks.push(`Ends away from rest: ${open.slice(0, 4).map(({ bone }) => `${bone} ${round(length(curves.get(bone)![last].rotation), 1)}°`).join(', ')}. The next clip has to blend from there.`);
 	}
+	// Feet, tick by tick.
+	const feet = findLegs(rig).flatMap((ref) => {
+		const leg = legOf(rig, ref);
+		if (!leg || leg.floor > 0.6) return [];
+		const soles = poses.map((pose) => soleAt(rig, leg, pose));
+		const spots = poses.map((pose) => apply(rig.world(leg.foot[0].parent, pose), leg.sole));
+		return [{ leg, soles, spots, down: soles.map((points) => Math.min(...points.map((p) => p[1])) - leg.floor < 0.25) }];
+	});
 	if (loop) {
+		// A foot that comes down stops in one tick, and one that leaves starts in one. That tick may be the seam.
+		const lands = new Set(feet.filter(({ down }) => plan.walk || new Set([down[last - 2], down[last - 1], down[0], down[1], down[2]]).size > 1).flatMap(({ leg }) => [leg.bone, leg.lower, leg.ankle]));
 		for (const { bone } of bones) {
 			const list = curves.get(bone)!;
 			const jump = length(subtract(list[last].rotation, list[0].rotation)), hop = length(subtract(list[last].position, list[0].position));
 			if (jump > 0.5 || hop > 0.05) remarks.push(`${bone} jumps by ${round(jump, 1)}° / ${round(hop, 2)} px when the loop starts over.`);
-			else if (last > 2) {
+			else if (last > 2 && !lands.has(bone)) {
 				const bend = (a: number, b: number, c: number) => length(subtract(subtract(list[c].rotation, list[b].rotation), subtract(list[b].rotation, list[a].rotation)));
 				const inside = Math.max(...Array.from({ length: last - 1 }, (_, i) => bend(i, i + 1, i + 2)));
 				const seam = length(subtract(subtract(list[1].rotation, list[0].rotation), subtract(list[last].rotation, list[last - 1].rotation)));
@@ -195,30 +208,51 @@ export function analyse(snapshot: Snapshot, clip: Animation, motion: Motion, pla
 		const floating = depths.filter((d) => d > 0.5).length;
 		if (floating && over < Infinity && loop && floating > last * 0.9) remarks.push(`Floats: nothing touches the floor on ${floating} of ${last + 1} ticks.`);
 	}
-	const slides: { bone: Ref; by: number; t: number }[] = [];
-	const contacts: { bone: Ref; t: number; v: Vec3 }[] = [];
-	for (const ref of findLegs(rig)) {
-		const leg = legOf(rig, ref);
-		if (!leg || leg.floor > 0.6) continue;
-		const holder = leg.foot[0].parent!;
-		const spots = poses.map((pose) => apply(rig.world(holder, pose), leg.sole));
-		const down = poses.map((pose) => Math.min(...leg.foot.flatMap((cube) => rig.corners(cube).map((p) => apply(rig.world(holder, pose), p)[1]))) - leg.floor < 0.25);
-		const hips = poses.map((pose) => apply(rig.world(rig.bone(ref).parent, pose), rig.bone(ref).pivot));
+	const contacts: { bone: Ref; t: number; v: Vec3; edge: Vec3 }[] = [];
+	for (const { leg, soles, spots, down } of feet) {
+		const hips = poses.map((pose) => apply(rig.world(rig.bone(leg.bone).parent, pose), rig.bone(leg.bone).pivot));
 		// A body that lunges takes its feet along, and a foot that was sent somewhere went there on purpose.
-		const meant = (i: number) => !loop && (plan.feet?.includes(ref) || Math.hypot(hips[i][0] - hips[i - 1][0], hips[i][2] - hips[i - 1][2]) > 0.5);
-		for (let i = 1; i <= last; i++) if (down[i] && down[i - 1] && !meant(i)) contacts.push({ bone: ref, t: i, v: [spots[i][0] - spots[i - 1][0], 0, spots[i][2] - spots[i - 1][2]] });
+		const meant = (i: number) => !loop && (plan.feet?.includes(leg.bone) || Math.hypot(hips[i][0] - hips[i - 1][0], hips[i][2] - hips[i - 1][2]) > 0.5);
+		for (let i = 1; i <= last; i++) {
+			if (!down[i] || !down[i - 1] || meant(i)) continue;
+			const [was, is] = [soles[i - 1], soles[i]], heights = is.map((p, k) => p[1] + was[k][1]), k = heights.indexOf(Math.min(...heights));
+			const way = (a: Vec3, b: Vec3): Vec3 => [b[0] - a[0], 0, b[2] - a[2]];
+			contacts.push({ bone: leg.bone, t: i, v: way(spots[i - 1], spots[i]), edge: way(was[k], is[k]) });
+		}
 	}
-	if (contacts.length) {
-		// A walk on the spot moves the floor. All feet that stand have to move with it, whatever its speed.
-		const median = (i: number) => contacts.map((c) => c.v[i]).sort((a, b) => a - b)[Math.floor(contacts.length / 2)];
-		const belt: Vec3 = [median(0), 0, median(2)];
-		for (const { bone, t, v } of contacts) slides.push({ bone, t, by: length(subtract(v, belt)) });
-		const worst = slides.sort((a, b) => b.by - a.by)[0];
-		const total = slides.reduce((sum, s) => sum + s.by, 0) / Math.max(1, new Set(slides.map((s) => s.bone)).size);
-		if (worst.by > 0.25 && total > 1) remarks.push(`${worst.bone} slides on the floor, worst at tick ${worst.t} (${round(worst.by, 2)} px in one tick, ${round(total, 1)} px per foot in all). Use plant or feet in bb_animate.`);
-	}
+	// A walk on the spot moves the floor. All feet that stand have to move with it, whatever its speed.
+	const median = (i: number) => contacts.map((c) => c.v[i]).sort((a, b) => a - b)[Math.floor(contacts.length / 2)] ?? 0;
+	const belt: Vec3 = [median(0), 0, median(2)], pace = length(belt);
+	const walks = loop && feet.length > 1 && (clipKind(clip.name) === 'walk' || pace > 0.1);
+	// A stepping foot that rolls over its toes does not slide, so either its middle or the edge it touches with has to keep up.
+	const slides = contacts.map(({ bone, t, v, edge }) => ({ bone, t, by: Math.min(length(subtract(v, belt)), walks ? length(subtract(edge, belt)) : Infinity), swings: walks && pace > 0.1 && v[0] * belt[0] + v[2] * belt[2] < 0 }));
+	const tall = Math.max(1, ...feet.map(({ leg }) => leg.reach / 14));
+	const worstOf = (list: typeof slides) => {
+		const worst = list.reduce((a, b) => (b.by > a.by ? b : a), { bone: '', t: 0, by: 0, swings: false });
+		const total = list.reduce((sum, { by }) => sum + by, 0) / Math.max(1, new Set(list.map(({ bone }) => bone)).size);
+		// What is small against the step or the body is not seen.
+		return worst.by > Math.max(0.25 * tall, 0.25 * pace) && total > tall ? { ...worst, said: `worst at tick ${worst.t} (${round(worst.by, 2)} px in one tick, ${round(total, 1)} px per foot in all)` } : null;
+	};
+	const slips = worstOf(slides.filter(({ swings }) => !swings)), brushes = worstOf(slides.filter(({ swings }) => swings));
+	if (slips) remarks.push(`${slips.bone} slides on the floor while it stands, ${slips.said}. ${walks ? `In a walk every standing foot moves back at one speed, here ${round(pace, 2)} px per tick: ${plan.walk ? 'shorten walk.stride, or take out what else moves the leg' : 'the walk layer of bb_animate works that out'}.` : 'Use plant or feet in bb_animate.'}`);
+	if (brushes) remarks.push(`${brushes.bone} is on its way forward and brushes the floor, ${brushes.said}. It needs more lift${plan.walk ? ': walk.lift' : ' there'}.`);
+	if (walks) remarks.push(...feet.flatMap((foot) => stiff(rig, foot, poses)).sort((a, b) => b.over - a.over).slice(0, 2).map(({ said }) => said));
 	bones.sort((a, b) => chain.indexOf(b) - chain.indexOf(a));
 	return { bones, posed, remarks };
+}
+
+/** A leg that swings too far for its length, or a flat foot that stands on its edge. */
+function stiff(rig: Rig, { leg, down }: { leg: Leg; down: boolean[] }, poses: Pose[]): { over: number; said: string }[] {
+	const { bone, ankle } = leg, holder = leg.foot[0].parent!, tip = ankle ? rig.bone(ankle).parent! : holder;
+	const line = (pose?: Pose) => subtract(apply(rig.world(tip, pose), ankle ? rig.bone(ankle).pivot : leg.sole), apply(rig.world(bone, pose), rig.bone(bone).pivot));
+	const turns = poses.map((pose) => between(line(), line(pose)).angle * 57.3);
+	const home = invert(turnOnly(rig.world(holder)));
+	// Height of the toes over the heel for a sole of length 1.
+	const tilts = poses.map((pose, i) => (down[i] && flatFoot(leg) ? direction(turnOnly(rig.world(holder, pose)), direction(home, [0, 0, -1]))[1] : 0));
+	const turn = Math.max(...turns), tilt = tilts.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0), pitch = Math.asin(Math.min(1, Math.abs(tilt))) * 57.3;
+	const less = ankle ? `turn ${ankle} back against the leg, or take a shorter stride` : 'give it a foot bone or a shorter stride';
+	if (pitch > 27) return [{ over: pitch / 27, said: `${bone} stands on its ${tilt < 0 ? 'toe tip' : 'heel'}, tilted ${Math.round(pitch)}° at tick ${tilts.indexOf(tilt)}: ${less}.` }];
+	return turn > 40 ? [{ over: turn / 40, said: `${bone} turns ${Math.round(turn)}° at tick ${turns.indexOf(turn)}, too far for ${round(leg.span, 1)} px of leg: take a shorter stride.` }] : [];
 }
 
 /** One line per bone. `keys` also lists where the keys are, which only matters to somebody who wants to change them. */

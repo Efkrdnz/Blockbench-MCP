@@ -23,7 +23,8 @@ type Track = Composed['tracks'][number];
 export async function recipesOf(ctx: ToolContext): Promise<Record<Ref, Stored>> {
 	const { instance } = ctx.project();
 	if (!ctx.peers.some((peer) => peer.instance === instance && peer.methods.includes('animation.recipes'))) return {};
-	return (await ctx.call<{ recipes: Record<Ref, Stored> }>('animation.recipes')).value.recipes;
+	const { recipes } = (await ctx.call<{ recipes: Record<Ref, Stored> }>('animation.recipes')).value;
+	return Object.fromEntries(Object.entries(recipes).map(([ref, stored]) => [ref, { ...stored, walk: !!stored.input.walk }]));
 }
 
 export function complete({ poses = [], walk, ...rest }: Recipe, clip: Pick<ClipInput, 'name' | 'length' | 'loop'>): ClipInput {
@@ -82,7 +83,7 @@ export function withHandles({ poses, lag, knees, waves, walk, plant, steady, dra
 	const on = <T extends { bone: string }>(list: T[]) => list.map((item) => ({ ...item, bone: refOf(item.bone) }));
 	return {
 		...rest,
-		...(poses && { poses: poses.map(({ bones, feet, ...pose }) => ({ ...pose, ...(bones && Object.keys(bones).length && { bones: keys(bones) }), ...(feet && Object.keys(feet).length && { feet: keys(feet) }) })) }),
+		...(poses && { poses: poses.map(({ bones, feet, ...pose }) => ({ ...pose, ...(typeof pose.hit === 'string' && { hit: refOf(pose.hit) }), ...(bones && Object.keys(bones).length && { bones: keys(bones) }), ...(feet && Object.keys(feet).length && { feet: keys(feet) }) })) }),
 		...(lag && { lag: keys(lag) }), ...(knees && { knees: keys(knees) }), ...(waves && { waves: on(waves) }), ...(plant && { plant: plant.map(refOf) }), ...(steady && { steady: on(steady) }),
 		...(drag && { drag: drag.map((chain) => ({ ...chain, bones: chain.bones.map(refOf) })) }),
 		...(walk && { walk: { ...walk, ...(walk.legs && { legs: on(walk.legs) }), ...(walk.body && { body: refOf(walk.body) }), ...(walk.arms && { arms: on(walk.arms) }) } }),
