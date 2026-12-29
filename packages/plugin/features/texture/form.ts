@@ -1,4 +1,4 @@
-import { apply, boneTransforms, cubeTransform, faceCorners, IDENTITY, type Cube, type FaceName, type Matrix, type Snapshot, type Vec3 } from '@bbmcp/contract';
+import { apply, boneTransforms, cubeCorners, cubeTransform, faceCorners, FACES, IDENTITY, type Cube, type FaceName, type Matrix, type Snapshot, type Vec3 } from '@bbmcp/contract';
 
 /** One face with its pixels as places in space. */
 export interface Plot {
@@ -47,8 +47,10 @@ export class Form {
 	readonly #solids: Solid[] = [];
 	readonly #shells: Solid[] = [];
 	readonly #transforms = new Map<string, Matrix>();
+	readonly #cubes: readonly Cube[];
 
 	constructor(snapshot: Snapshot) {
+		this.#cubes = snapshot.cubes;
 		const bones = boneTransforms(snapshot);
 		for (const cube of snapshot.cubes) {
 			const transform = cubeTransform(snapshot, cube, bones);
@@ -77,6 +79,34 @@ export class Form {
 			density: width / (Math.hypot(...right) || 1),
 			world: (x, y) => along(along(tl, right, (x + 0.5) / width), down, (y + 0.5) / height),
 		};
+	}
+	/** Eight corners in space, order x-y-z bits as in the contract. */
+	corners(cube: Cube): Vec3[] {
+		return cubeCorners(cube, this.#transforms.get(cube.uuid) ?? IDENTITY);
+	}
+	/** Solid parts that are not among these. */
+	others(except: ReadonlySet<string>): Cube[] {
+		return this.#cubes.filter((cube) => !except.has(cube.uuid) && this.#solids.some(({ uuid }) => uuid === cube.uuid));
+	}
+	/** The pixel of another part that lies behind a point, looking against `out`. */
+	behind(point: Vec3, out: Vec3, limit: number, except: string): { cube: Cube; face: FaceName; s: number; t: number } | null {
+		for (let k = 0; k <= limit; k += 0.25) {
+			const p = along(point, out, -k);
+			const hit = this.#solids.find(({ uuid, inverse, min, max }) => uuid !== except && apply(inverse, p).every((v, i) => v > min[i] && v < max[i]));
+			if (!hit) continue;
+			const cube = this.#cubes.find(({ uuid }) => uuid === hit.uuid)!;
+			for (const face of FACES) {
+				const plot = this.plot(cube, face, 1, 1);
+				if (plot.out[0] * out[0] + plot.out[1] * out[1] + plot.out[2] * out[2] < 0.7) continue;
+				const [tl, tr, , bl] = faceCorners(cube, face, this.#transforms.get(cube.uuid) ?? IDENTITY);
+				const d = sub(p, tl), r = sub(tr, tl), b = sub(bl, tl);
+				const share = (v: Vec3) => (d[0] * v[0] + d[1] * v[1] + d[2] * v[2]) / (v[0] ** 2 + v[1] ** 2 + v[2] ** 2 || 1);
+				const [s, t] = [share(r), share(b)];
+				if (s >= 0 && s < 1 && t >= 0 && t < 1) return { cube, face, s, t };
+			}
+			return null;
+		}
+		return null;
 	}
 	/** Is this point inside the model? Shells do not count, unless `only` names the cubes to look at. */
 	inside(point: Vec3, only?: ReadonlySet<string>): boolean {
@@ -114,8 +144,11 @@ export class Form {
 const STROKES = '1110111110011110111111011100111101111100';
 /** How far a shadow border hangs down, pixel by pixel along it. */
 const TEETH = [0, 0, 1, 1, 1, 0, 1, 2, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 2, 2, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 1, 0];
+/** The same for hair and leaves: pointed locks of different length. */
+const LOCKS = [0, 1, 3, 4, 2, 0, 0, 1, 2, 1, 0, 2, 4, 5, 3, 1, 0, 0, 2, 3, 1, 0, 1, 3, 2, 0];
 export const pick = <T>(list: ArrayLike<T>, at: number): T => list[((at % list.length) + list.length) % list.length];
 export const strokeAt = (at: number) => pick(STROKES, at) === '1';
+export const lockAt = (at: number) => pick(LOCKS, Math.round(at));
 export const toothAt = (at: number) => pick(TEETH, at);
 
 /** hard: worn, lit edges (wood, stone, metal, bone). soft: a rounded form (fur, cloth, skin, leaves). none: only shadows. */
@@ -123,20 +156,20 @@ export type Edges = 'hard' | 'soft' | 'none';
 const UP: Vec3 = [0, 1, 0], DOWN: Vec3 = [0, -1, 0];
 
 /** Steps along the ramp for every pixel of a face. */
-export function lightOn(form: Form, plot: Plot, edges: Edges): (x: number, y: number) => number {
+export function lightOn(form: Form, plot: Plot, edges: Edges | 'contact'): (x: number, y: number) => number {
 	const { width, height, out, right, up } = plot;
 	const unitPx = 1 / plot.density;
 	const left = right.map((v) => -v) as Vec3, down = up.map((v) => -v) as Vec3;
 	const steep = Math.abs(out[1]) < 0.75;
 	// On posts and grips broken edges and teeth would fall apart into camouflage: there the light goes in whole rows.
 	const narrow = Math.min(width, height) < 4;
-	const stroke = (i: number) => narrow || strokeAt(i), tooth = (i: number) => (narrow ? 0 : toothAt(i));
+	const stroke = (i: number) => narrow || strokeAt(i), tooth = (i: number) => (narrow ? 0 : edges === 'soft' ? lockAt(i) : toothAt(i));
 	const seed = Math.round((plot.cube.from[0] + plot.cube.from[1] * 3 + plot.cube.from[2] * 5) * plot.density) + { north: 0, east: 7, south: 13, west: 19, up: 23, down: 29 }[plot.face];
 	return (x, y) => {
 		const at = plot.world(x, y);
 		const front = along(at, out, 0.4 * unitPx), within = along(at, out, -0.4 * unitPx);
 		// Covered by another part. Where turned parts overlap a sliver of it still shows, and must not shine as a bright line.
-		if (form.inside(front)) return out[1] > 0.5 ? -2 : -1;
+		if (form.inside(front)) return -1;
 		let step = 0;
 		// What stands above or on the left keeps the light away. On a floor every wall does.
 		const beside = !steep ? [left, right, up, down] : narrow ? [up] : [left, up];
@@ -154,11 +187,11 @@ export function lightOn(form: Form, plot: Plot, edges: Edges): (x: number, y: nu
 			// How much of the body is above and below here: its lower part turns away from the light.
 			const above = form.reach(within, UP, 24), below = form.reach(within, DOWN, 24);
 			const tall = (above + below + 1) * plot.density;
-			if (tall >= 5) {
-				const band = Math.min(5, Math.round(tall * 0.2));
+			if (tall >= 5 && edges !== 'contact') {
+				const band = Math.min(6, Math.round(tall * 0.2));
 				if (below * plot.density < band + tooth(x + seed)) step -= 1;
 				// Only the top of the whole body is rounded, not the upper end of a shoulder that lies against it.
-				else if (!shaded && edges === 'soft' && !form.inside(along(along(within, UP, above + 1.5), out, -2 * unitPx)) && above * plot.density < Math.min(3, Math.round(tall * 0.12)) + tooth(x + seed + 9) - 0.5) step += 1;
+				else if (!shaded && edges === 'soft' && !form.inside(along(along(within, UP, above + 1.5), out, -2 * unitPx)) && above * plot.density < Math.min(3, Math.round(tall * 0.12)) + tooth(x + seed + 9) * 0.7 - 0.5) step += 1;
 			}
 			if (edges === 'hard' && !shaded) {
 				if (lit && stroke(x + seed)) step += 1;
