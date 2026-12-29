@@ -291,3 +291,21 @@ describe('drawings that share a plane', () => {
 		expect(text).not.toMatch(/flicker/);
 	});
 });
+
+test('parts that wait for their paint keep the texture size and their place on it', () => {
+	const model = gecko({ cubes: [cube(1, 'body', { from: [-4, 0, -4], to: [4, 8, 4] })] });
+	model.textures = [];
+	model.pixels = {};
+	Object.assign(model.project, { uvWidth: 128, uvHeight: 128 });
+	const { after, sketch } = drawn(model, { legend, planes: [{ name: 'fin', rows: F, at: [0, 8, 0] }] });
+	expect(sketch.size).toBeUndefined();
+	expect(after.project.uvWidth).toBe(128);
+	const body = after.cubes.find((c) => c.name === 'body')!;
+	expect(FACES.flatMap((face) => painted(after, body, face))).toEqual([]);
+});
+test('a plate on the side of a cube lies on it', () => {
+	const model = block({ cubes: [cube(1, 'post', { from: [6, 0, 6], to: [10, 16, 10] })] });
+	const { after } = drawn(model, { legend, planes: [{ name: 'badge', rows: ['aaa', 'aaa'], on: { cube: 'post', side: 'front' }, hold: 'center', form: 'thick', depth: 2 }] });
+	const badge = after.cubes.find((c) => c.name === 'badge')!;
+	expect([badge.from[2], badge.to[2]]).toEqual([4, 6]);
+});

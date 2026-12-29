@@ -73,6 +73,8 @@ class Planner {
 	readonly #drawings = new Map<string, Picture>();
 	readonly #own = new Set<string>();
 	readonly #freed = new Set<string>();
+	/** Single planes in a block or item, which is seen from all sides. */
+	readonly #thin: string[] = [];
 	/** Flat parts of this call. */
 	readonly #leaves: Leaf[] = [];
 	readonly #java: boolean;
@@ -96,6 +98,7 @@ class Planner {
 		for (const item of planes) this.#plane(item);
 		for (const item of shells) this.#shell(item);
 		this.#apart();
+		if (this.#thin.length) this.#lines.push(`${this.#thin.slice(0, 6).join(', ')}: one plane each, so from the side only a line is left. Fine flat against something; standing free, use form cross or hash.`);
 		const uuid = texture.uuid;
 		for (const { cube, faces } of this.#skins) {
 			for (const face of FACES) {
@@ -186,6 +189,12 @@ class Planner {
 			item, name, picture, ...base, facing: item.facing ?? 'north', hold, bone: bone?.uuid ?? null, twin: false,
 			lean: { turn: item.turn ?? 0, tilt: item.tilt ?? 0, roll: item.roll ?? 0 },
 		};
+		if (form === 'thick' && item.on) {
+			const { axis, sign } = SIDE[item.on.side];
+			// On a side means on it, not half inside.
+			if (FRAMES[placed.facing].out[axis]) placed.at = tidy(add(placed.at, turnVector(placed.base, [0, 1, 2].map((i) => (i === axis ? (sign * (item.depth ?? 1)) / 2 : 0)) as Vec3)));
+		}
+		if (form === 'single' && this.#java && !item.on) this.#thin.push(name);
 		this.#yaw ??= YAW[placed.facing];
 		if (!item.mirror) return this.#form(placed);
 		const middle = mirrorPlane(this.#snapshot), left = placed.at[0] < middle - 0.01;

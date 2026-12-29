@@ -22,8 +22,8 @@ export function layOut(snapshot: Snapshot, texture: Texture | undefined, skins: 
 	const { uvWidth, uvHeight, singleTexture } = snapshot.project;
 	const others = snapshot.textures.filter((t) => t !== texture);
 	const fixed = !singleTexture && others.length > 0;
-	// A texture nobody has drawn or laid out anything on may be as small as it likes.
-	const empty = !snapshot.textures.length;
+	// A texture nobody has drawn or laid out anything on may be as small as it likes. Parts that are there already count on the size.
+	const empty = !snapshot.textures.length && !(singleTexture && snapshot.cubes.some((cube) => skins.every((skin) => skin.cube.uuid !== cube.uuid)));
 	const sizes = fixed ? [[uvWidth, uvHeight] as Vec2] : [...(empty ? [] : [[uvWidth, uvHeight] as Vec2]), ...sizesFor(square).filter(([w, h]) => empty || (w >= uvWidth && h >= uvHeight && w * h > uvWidth * uvHeight))];
 	const taken = occupied(snapshot, texture, freed);
 	for (const size of sizes) {
@@ -45,21 +45,22 @@ function occupied(snapshot: Snapshot, texture: Texture | undefined, freed: Reado
 	const { uvWidth: width, uvHeight: height, singleTexture } = snapshot.project;
 	const used = new Uint8Array(width * height), old = new Uint8Array(width * height);
 	const out: Occupied = { width, height, used, clear: [] };
-	if (!texture) return out;
+	// With one texture for all, parts that wait for their paint already have a place on it.
+	if (!texture && !singleTexture) return out;
 	const mark = (map: Uint8Array, cube: Cube) => {
 		for (const face of FACES) {
 			const { enabled, texture: ref, uv } = cube.faces[face];
-			if (!enabled || (!singleTexture && ref !== texture.ref)) continue;
+			if (!enabled || (!singleTexture && ref !== texture!.ref)) continue;
 			const [x1, x2] = [Math.floor(Math.min(uv[0], uv[2]) + 1e-4), Math.ceil(Math.max(uv[0], uv[2]) - 1e-4)], [y1, y2] = [Math.floor(Math.min(uv[1], uv[3]) + 1e-4), Math.ceil(Math.max(uv[1], uv[3]) - 1e-4)];
 			for (let y = Math.max(0, y1); y < Math.min(height, y2); y++) map.fill(1, y * width + Math.max(0, x1), y * width + Math.max(0, Math.min(width, x2)));
 		}
 	};
 	for (const cube of snapshot.cubes) mark(freed.has(cube.uuid) ? old : used, cube);
-	const pixels = snapshot.pixels?.[texture.ref], scale = texture.width / width;
+	const pixels = texture && snapshot.pixels?.[texture.ref], scale = texture ? texture.width / width : 1;
 	for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
 		const i = y * width + x;
 		if (old[i] && !used[i]) out.clear.push({ x, y, w: 1, h: 1, rgba: '' });
-		else if (pixels && !used[i] && pixels[(Math.floor((y + 0.5) * scale) * texture.width + Math.floor((x + 0.5) * scale)) * 4 + 3]) used[i] = 1;
+		else if (pixels && !used[i] && pixels[(Math.floor((y + 0.5) * scale) * texture!.width + Math.floor((x + 0.5) * scale)) * 4 + 3]) used[i] = 1;
 	}
 	out.clear = joined(out.clear);
 	return out;
