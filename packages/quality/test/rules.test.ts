@@ -109,7 +109,7 @@ describe('shapes that are meant', () => {
 		expect(pair([8, 0, 7.1], 1.9)).toBe(false);
 	});
 	test('a polehammer beside a figure does not make its head small', () => {
-		const spec = (pole: string) => { const figure = DEFECTS.find((d) => d.rule === 'geo.thin_limb')!.make(); const right = figure.bones[0]; figure.bones.push({ ...right, name: pole, ref: `${pole}~0000ff`, uuid: '0000ff00', parent: right.ref }); figure.cubes.push({ ...cube(0xff1, 'shaft', { from: [-12, 0, 0], to: [-11, 70, 1] }), parent: `${pole}~0000ff` }); return rule(figure, 'geo.small_head'); };
+		const spec = (pole: string) => { const figure = DEFECTS.find((d) => d.rule === 'geo.thin_limb')!.make(); const right = figure.bones[0]; figure.bones.push({ ...right, name: pole, ref: `${pole}~0000ff`, uuid: '0000ff00', parent: right.ref }); figure.cubes.push({ ...cube(0xff1, 'shaft', { from: [-12, 0, 0], to: [-11, 46, 1] }), parent: `${pole}~0000ff` }); return rule(figure, 'geo.small_head'); };
 		expect(spec('post')).toHaveLength(1);
 		expect(spec('hammer')).toEqual([]);
 	});

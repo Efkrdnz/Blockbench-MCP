@@ -383,9 +383,9 @@ const symmetry: Rule = {
 const LIMB = /(^|_|\b)(arm|leg|limb|thigh|shin|forearm|foreleg|hindleg)/i;
 const HEAD = /^(head|skull)$/i;
 const plainName = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
-const TOOL = /(hammer|sword|weapon|axe|staff|spear|lance|halberd|scythe|blade|bow|shield|club|mace|banner|flag|pole|wand|item)/i;
+const TOOL = /(^|_)(\w*hammer|sword|weapon|axe|staff|spear|lance|halberd|scythe|blade|bow|shield|club|mace|banner|flag|pole|wand|item)(_|\d|$)/;
 function held(facts: Facts, { cube }: CubeFacts): boolean {
-	for (let at = cube.parent; at; at = facts.bones.get(at)?.parent ?? null) if (TOOL.test(facts.bones.get(at)?.name ?? '')) return true;
+	for (let at = cube.parent; at; at = facts.bones.get(at)?.parent ?? null) if (TOOL.test(plainName(facts.bones.get(at)?.name ?? ''))) return true;
 	return false;
 }
 export function humanoid(facts: Facts): { head: CubeFacts; height: number } | null {
