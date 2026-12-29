@@ -3,9 +3,10 @@ name: release
 # and only to a draft: a release is public once a person presses Publish on GitHub.
 on:
   push:
-    branches: ['**']
+    branches: [main, '*install*']
     tags: ['v*']
-    paths: [README.md, 'packages/installer/**', .github/workflows/release.yml]
+    # Everything that ends up in the release files, and the README they are tried with.
+    paths: [README.md, 'packages/**', 'skills/**', 'scripts/**', package.json, package-lock.json, .github/workflows/release.yml]
   workflow_dispatch:
 permissions:
   contents: read

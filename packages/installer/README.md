@@ -54,7 +54,7 @@ For tests and portable set-ups: `BBMCP_HOME`, `BBMCP_PORT`, `BBMCP_BLOCKBENCH` (
    machines, and puts them into a **draft** release.
 4. Read the draft on GitHub and press *Publish*. Only then do the addresses in the README work, and everyone gets the new version.
 
-Every push that touches the installer or the README builds and tests the same way, without a release.
+A push to `main`, or to a branch with `install` in its name, builds and tests the same way, without a release.
 
 ## Why not a plugin for Claude Code or Codex, or npx
 
