@@ -33,7 +33,7 @@ export function ring({ at: [x, y], r, hole }: Round): Slab[] {
 	return Array.from({ length: sides }, (_, i) => { const a = (i * 2 * Math.PI) / sides, mid = apothem - deep / 2; return { x: x + mid * Math.cos(a), y: y + mid * Math.sin(a), ...upright((i * 360) / sides, deep, side), gain: deep * side }; });
 }
 /** The same box with an angle between -45 and 45. */
-function upright(angle: number, w: number, h: number): Pick<Slab, 'w' | 'h' | 'angle'> {
+export function upright(angle: number, w: number, h: number): Pick<Slab, 'w' | 'h' | 'angle'> {
 	const turns = Math.round(angle / 90), rest = angle - turns * 90;
 	return turns % 2 ? { w: h, h: w, angle: rest } : { w, h, angle: rest };
 }

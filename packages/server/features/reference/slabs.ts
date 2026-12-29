@@ -1,7 +1,7 @@
 import { toPicture } from './grid.ts';
 import { fitting, type Box } from './fit.ts';
 import { horn } from './horn.ts';
-import { ring, roundOf, type Round } from './round.ts';
+import { ring, roundOf, upright, type Round } from './round.ts';
 import { holds } from './picture.ts';
 import type { Body, Side } from './relief.ts';
 import type { PartInput, Role } from './schema.ts';
@@ -150,7 +150,7 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 			// Slits between the boxes, once it is known which boxes there are.
 			const again = (open: (k: number) => boolean) => {
 				const room = Uint8Array.from(own, (on, k) => Number((on && free[k] > 0.5) || under?.[k])), v = Float32Array.from(own, (on, k) => ((on || (room[k] && beside[k] < 0.5)) && open(k) ? (free[k] > 0.4 ? 4 : 0.1) : 0));
-				return v.some((worth) => worth > 1) ? cover({ loops, under: { ...like, v: room }, worth: { ...like, v }, least: 0.8, most: 8, ...(options.step ? { step: options.step, slack: options.slack } : {}) }) : [];
+				return v.some((worth) => worth > 1) ? cover({ loops, under: { ...like, v: room }, worth: { ...like, v }, least: 0.8, most: 8, ...(line === undefined ? {} : { mirror: line }), ...(options.step ? { step: options.step, slack: options.slack } : {}) }) : [];
 			};
 			const disc = level ? rounds[n] && { ...rounds[n]!, r: rounds[n]!.r - inset } : rounds[n];
 			if (disc && (!level || disc.r > 1)) {
@@ -170,8 +170,10 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 
 	// The boxes that add most, wherever they are. Every part has one, and every list is taken from its start.
 	const all = layers.flatMap(({ list, level, whole }, l) => list.map(({ gain }, i) => ({ l, i, gain: whole || (i === 0 && !level) ? Infinity : gain * (level ? 0.7 : 1) }))).sort((a, b) => b.gain - a.gain), taken = layers.map(() => 0);
-	for (const { l, i } of all.slice(0, options.budget)) taken[l] = Math.max(taken[l], i + 1);
-	if (all.length > options.budget) lines.push(`${all.length - options.budget} smaller boxes were left out to stay at ${options.budget} cubes, the largest would have filled ${Math.round(all[options.budget].gain * 10) / 10} px. More: limits.cubes in the brief.`);
+	// A ring or a claw is there as a whole or not at all, so these stay even beyond the budget.
+	const fixed = all.filter(({ gain }) => gain === Infinity).length, room = Math.max(options.budget, fixed + Math.ceil(options.budget / 4)), left = all.slice(room).filter(({ gain }) => gain < Infinity);
+	for (const { l, i } of all.slice(0, room)) taken[l] = Math.max(taken[l], i + 1);
+	if (left.length) lines.push(`${left.length} smaller boxes were left out to stay near ${options.budget} cubes, the largest would have filled ${Math.round(left[0].gain * 10) / 10} px. More: limits.cubes in the brief.`);
 
 	const slabs: DeepSlab[][] = parts.map(() => []), covered = new Uint8Array(size);
 	const chosen = layers.map(({ list }, l) => list.slice(0, taken[l]));
@@ -185,7 +187,7 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 			// A claw is as thin as it is narrow there, and a body as deep as it is wide.
 			const wide = 2 * cellsIn(slab, like).reduce((most, k) => Math.max(most, thickness[part][k] ?? 0), 0), local = item.role === 'spike' ? Math.min(depth, Math.max(1, wide * 0.8)) : item.role === 'body' ? Math.min(depth, (depth / body.depth) * Math.max(wide, 1)) : depth;
 			const whole = (v: number) => (v - Math.floor(v) < 0.03 && v > 1 ? Math.floor(v) : v);
-			slabs[part].push({ ...slab, w: whole(slab.w), h: whole(slab.h), depth: Math.round(local * 10) / 10 });
+			slabs[part].push({ ...slab, ...upright(slab.angle, whole(slab.w), whole(slab.h)), depth: Math.round(local * 10) / 10 });
 		}
 	});
 	parts.forEach(({ item }, n) => {
