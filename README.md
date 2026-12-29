@@ -45,6 +45,8 @@ Start Claude Code or Codex in the folder of your mod and ask:
 
 The *AI Assistant* panel in Blockbench shows what the AI did. There you can pause it, or lock a part it must not touch.
 
+When the model is done, ask the AI to export it into your mod. It uses its own tool for that, `bb_export`, which compares the files with the model before it writes them. The export menus of Blockbench and GeckoLib skip that check.
+
 ## Update, check, uninstall
 
 | | Windows | macOS and Linux |

@@ -185,6 +185,7 @@ const exporter = defineTool({
 		'Writes everything the game needs for the project\'s target into the mod: block or item model, GeckoLib model and animations, or Java model and animation classes, plus the texture and its glow mask. Says which lines of code the mod needs: for a block its properties, its facing and a VoxelShape that fits.',
 		'Before anything is written, the files are read back the way Minecraft or GeckoLib reads them and compared with the model: every face, its piece of the texture, every bone, every animated channel at every tick. If something differs, nothing is written and you are told what.',
 		'Faces on the border of a block get their cullface in the file; one set by hand stays.',
+		'Use this and not GeckoLib\'s own export in Blockbench: that one leaves out the corrections that keep animations smooth in the game.',
 		'Files that someone changed by hand since the last export are left alone unless overwrite is set. check_only does it all except writing.',
 	].join('\n'),
 	scope: 'project',
