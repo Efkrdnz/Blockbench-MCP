@@ -62,7 +62,7 @@ If the model changes between reading and writing, the plugin answers `stale` and
 - **One voice per subject.** The number of cubes and empty names are judged by the quality rules only. A name that Java cannot
   use is changed and reported, never refused.
 - **`from` in bb_edit places a cube like bb_build does.** Its pivot comes along. A turned cube that only grows keeps its pivot.
-- **Entity angles snap to 2.5 degrees**, block angles to what 1.20.1 and 1.21.1 load. More than 11.25 degrees away, or a
+- **Entity angles snap to 0.5 degrees, and a turned cube there keeps a tenth of a pixel**: it lies between the pixels anyway, and two boxes along an edge have to meet. Before it was 2.5 degrees, block angles to what 1.20.1 and 1.21.1 load. More than 11.25 degrees away, or a
   second axis, is refused instead of guessed.
 - **Mirroring again reshapes the twin and keeps the rest of it**, so one deliberate difference survives.
 - **Left is -x.** Names on the wrong side are called out.

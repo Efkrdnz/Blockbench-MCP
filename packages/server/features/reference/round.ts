@@ -29,7 +29,7 @@ export function ring({ at: [x, y], r, hole }: Round): Slab[] {
 	const sides = r < 4.5 ? 8 : 16, half = Math.PI / sides, out = (r * (1 + Math.cos(half))) / 2 / Math.cos(half), side = 2 * out * Math.tan(half), apothem = out;
 	if (!hole) return Array.from({ length: sides / 2 }, (_, i) => ({ x, y, ...upright((i * 360) / sides, 2 * apothem, side), gain: 2 * apothem * side }));
 	// It reaches a little under or over what fills it, so that no slit opens.
-	const deep = Math.min(apothem, apothem - hole * Math.cos(half) + 0.4);
+	const deep = Math.min(apothem, apothem - hole * Math.cos(half) + 0.7);
 	return Array.from({ length: sides }, (_, i) => { const a = (i * 2 * Math.PI) / sides, mid = apothem - deep / 2; return { x: x + mid * Math.cos(a), y: y + mid * Math.sin(a), ...upright((i * 360) / sides, deep, side), gain: deep * side }; });
 }
 /** The same box with an angle between -45 and 45. */

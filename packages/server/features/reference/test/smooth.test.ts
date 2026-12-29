@@ -62,6 +62,32 @@ test('a blade has a thin edge around a thick heart, and no two faces fight', () 
 	}
 });
 
+test('a hand with two claws keeps both, each with its tip', () => {
+	const hand = drawn(500, 500, [{ color: '#6b4f2a', points: [[210, 60], [290, 60], [280, 260], [220, 260]] }, { color: '#6b4f2a', points: sickle([90, 240], 160, 70, 0, 75) }, { color: '#6b4f2a', points: sickle([410, 240], 160, 70, 180, 105) }]);
+	const { model, seen } = trace(gecko(), look(hand, 40), [{ name: 'hand', area: 'rest', role: 'spike' }]), middle = (cube: Cube) => (cube.from[0] + cube.to[0]) / 2;
+	expect(seen.outline).toBeGreaterThan(0.8);
+	expect(seen.loose).toEqual([]);
+	const low = model.cubes.filter((cube) => cube.from[1] < 14).map(middle), centre = (Math.min(...low) + Math.max(...low)) / 2;
+	expect([low.some((x) => x < centre - 5), low.some((x) => x > centre + 5)]).toEqual([true, true]);
+});
+
+test('a rim and a boss come out round, with a board between them', () => {
+	const ring = (r: number) => Array.from({ length: 60 }, (_, i): [number, number] => [300 + r * Math.cos((i * Math.PI) / 30), 300 + r * Math.sin((i * Math.PI) / 30)]), area = (r: number) => ring(r).filter((_, i) => i % 3 === 0).map(([x, y]) => [((x - 20) / 560) * 30, ((y - 20) / 560) * 30] as [number, number]);
+	for (const make of [gecko, block]) {
+		const { model, seen } = trace(make(), look(drawn(600, 600, [{ color: '#56606c', points: ring(280) }, { color: '#7a5230', points: ring(225) }, { color: '#8792a0', points: ring(80) }]), 30), [{ name: 'rim', area: 'rest', role: 'plate', depth: 3 }, { name: 'board', area: area(225), role: 'plate', depth: 2 }, { name: 'boss', area: area(80), role: 'gem', depth: 5 }], { detail: 'standard' });
+		const rim = model.cubes.filter(({ name }) => name.startsWith('rim'));
+		expect(rim).toHaveLength(16);
+		expect(new Set(rim.map((cube) => sizes(cube).map((v) => Math.round(v * 10) / 10).join())).size).toBe(1);
+		expect(seen.outline).toBeGreaterThan(0.95);
+		expect(model.cubes.every(({ rotation }) => Math.abs(rotation[2]) <= 45)).toBe(true);
+	}
+});
+
+test('an area drawn too tight still gets the whole claw', () => {
+	const claw = drawn(400, 500, [{ color: '#4a3b2a', points: [[60, 460], [120, 40], [330, 470]] }]), tight: PartInput[] = [{ name: 'claw', area: [[6, 5], [21, 37], [3, 37]], role: 'spike' }];
+	expect(trace(gecko(), look(claw, 40), tight).seen.outline).toBeGreaterThan(0.85);
+});
+
 test('what is alike on both sides stays alike', () => {
 	const ring = Array.from({ length: 60 }, (_, i): [number, number] => [300 + 260 * Math.cos((i * Math.PI) / 30), 300 + 260 * Math.sin((i * Math.PI) / 30)]);
 	const { model, seen } = trace(gecko(), look(drawn(600, 600, [{ color: '#8792a0', points: ring }]), 30), [{ name: 'disc', area: 'rest', role: 'plate' }], { detail: 'standard' });

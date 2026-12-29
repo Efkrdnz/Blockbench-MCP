@@ -97,7 +97,7 @@ seen along its length (`forms`: flat, square, round, around), and the checks fol
 
 ## Detail levels
 
-The brief says how much form the user wants: `plain`, `standard` (nothing said), `detailed`, `showpiece`. `src/detail.ts` is the one place with the numbers.
+The brief says how much form the user wants: `plain`, `standard` (nothing said), `detailed`, `showpiece`. `src/detail.ts` is the one place with the numbers. A smooth traced picture has its own budget (`SMOOTH_MOST`, up to 145), because long slanted boxes are what makes its edges clean, and its boxes are not reported as crooked or thin.
 Measured in December 2026 on shapes only: 100 vanilla models, 137 creatures and 46 weapons of mods made by hand (MCDoom, HWG, Gigeresque, Bosses of Mass
 Destruction, Enderman Overhaul, Aquamirae), and the block models of Farmer's Delight and Quark.
 

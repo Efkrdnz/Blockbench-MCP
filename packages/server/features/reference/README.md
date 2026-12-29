@@ -19,6 +19,9 @@ only turns files into pixels, because Blockbench is a browser and reads every fo
 | `finish.ts` | how a part is drawn: light and dark of the picture turned into the clear shapes of a blade, claw, plate, scale, wrap; colours of another material inside a part (a glowing crack) |
 | `bolts.ts`, `effects.ts` | lines of light, and the `bb_effect` call that follows from them |
 | `relief.ts` | thickness from outline and role (sharp, round, plate, flat), few boxes from that, the rest one flat drawing in the middle |
+| `smooth.ts`, `slabs.ts` | style smooth: the outline as few straight runs, covered with long turned boxes; who owns which place, layers of thickness, symmetry, no two faces in one plane |
+| `fit.ts`, `horn.ts`, `round.ts` | moves boxes until they lie on the outline as well as they can; claws as one chain from root to tip; discs and rings with 8 or 16 sides |
+| `edges.ts` | stairs and loose bits in an outline, how rich a picture is |
 | `spine.ts` | curved claws as a few straight pieces |
 | `plan.ts` | everything about one trace before anything is changed |
 | `skin.ts`, `wrap.ts` | the picture on sides of cubes |
@@ -27,6 +30,12 @@ only turns files into pixels, because Blockbench is a browser and reads every fo
 
 ## Decisions
 
+- **Smooth is the default for pictures, pixel for sprites.** A greedy cover with boxes inside the outline leaves crumbs at corners and splinters in claws, so its boxes are then settled: each may stick out a little where it lacks a little elsewhere, and one that adds nothing goes. Seen from the front all boxes of a part show one drawing.
+- **An area is drawn roughly.** What lies up to 3 px outside it and belongs to nobody goes to the nearest part, strips left over beside a part go to that part. Otherwise a claw gets the corners of the area instead of its own.
+- **Claws** (role spike) are chains whose neighbours share a point in the middle of the claw. What the first chain leaves over (a hand with several claws) grows out of it as more chains.
+- **Alike on both sides** in the picture means alike in the model, also when areas are drawn a little off.
+- **The shape number of `bb_match`** is the outline less stairs and loose bits: a staircase with 91% of the outline gets about 50, clean slanted edges with the same outline about 90.
+- **Without a word about detail the picture decides**: corners of the outline tell a plank from a clawed sword.
 - **Sprites** keep every pixel from the front and, mirrored, from behind. Only thickness is added.
 - **Thickness** follows the role: a blade is thin at its sharp sides and towards its free end, `over` parts stand out on both sides. On a weapon that cuts (a part with role blade, longer than wide) the numbers come from its length: `slim()` in the quality package, measured on hand-made weapons. Broad in the picture says nothing about depth. Steps are half pixels; the narrow sides show half of a painted pixel then.
 - **Level of detail** decides size on the grid, number of thicknesses, smallest box and budget of cubes. The front outline stays the same whatever the budget is.
@@ -38,7 +47,9 @@ only turns files into pixels, because Blockbench is a browser and reads every fo
 ## Known weak spots, and what was not tested
 
 - A photo needs an outline by hand (`around`). There is no recognition of things, and nothing works out the angle a photo was taken from, so bodies are measured by eye.
-- Claws below 3 px become stubs without `swell`. Curved ones are stairs unless they are turned, and turned pieces show small steps at their joints.
+- Claws below 3 px become stubs without `swell`. A curved edge made of straight boxes keeps small notches at their joints, on Java models (22.5 degrees) visibly so.
+- Inside a smooth part the boxes lie over each other at odd angles. Painted from the front nobody sees it; who paints cube by cube does.
+- For plain things (a pole, planks, a socket) one clean cube by hand looks better than a traced part.
 - The back is a mirror image. What only the side would show has to be built.
 - `bb_skin view` gives each cube its main material; a face with eyes and mouth has to be painted afterwards. It paints whole model pixels, also on a finer texture.
 - Targets with box UV only (vanilla entities) cannot be traced, only skinned.
