@@ -22,6 +22,8 @@ export interface Shape {
 	thick: number;
 	min: Vec3;
 	max: Vec3;
+	/** Middles of its cells, x, y, z. */
+	points: Float64Array;
 }
 
 export function pointOf(volume: Volume, i: number): Vec3 {
@@ -53,7 +55,7 @@ export function shapeOf(volume: Volume, list: ArrayLike<number>): Shape {
 		shadow.add(Math.floor((u - lo[0]) * volume.res) * 65536 + Math.floor((v - lo[1]) * volume.res));
 	}
 	const cubic = list.length / volume.res ** 3;
-	return { mean, axes, extent, volume: cubic, thick: cubic / (shadow.size / volume.res ** 2 || 1), min, max };
+	return { mean, axes, extent, volume: cubic, thick: cubic / (shadow.size / volume.res ** 2 || 1), min, max, points };
 }
 
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

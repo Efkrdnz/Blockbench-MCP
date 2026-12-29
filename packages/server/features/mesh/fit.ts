@@ -312,6 +312,9 @@ function measure(field: Field, box: Box, middle: number | null): { gain: number;
 /** A small thing that sticks out far says more about a shape than a large flat bulge. */
 export const weigh = ({ gain, reach }: Pick<Fitted, 'gain' | 'reach'>) => gain * Math.min(reach, 8) ** 1.5;
 
+/** Pixels of air to the nearest of the others. */
+const gapTo = (box: Box, others: Box[]) => Math.min(...others.map((other) => Math.max(...box.from.map((v, k) => Math.max(other.from[k] - v - box.size[k], v - other.from[k] - other.size[k], 0)))));
+
 /** The best next box for what is still uncovered. */
 export function nextBox(field: Field, options: FitOptions, done: Box[]): (Fitted & { score: number }) | null {
 	const { middle } = options;
@@ -324,7 +327,9 @@ export function nextBox(field: Field, options: FitOptions, done: Box[]): (Fitted
 		if (!found || found.score <= 0) continue;
 		const added = measure(field, found.box, middle);
 		// The first one is the mass of the part. After that whatever sticks out most.
-		const value = first ? found.score : weigh(added) * Math.min(1, found.score / Math.max(added.gain, 1e-6) + 0.25);
+		const loose = first ? 0 : gapTo(found.box, others.slice(0, others.length - (options.beside?.length ?? 0)));
+		if (loose > 2) continue;
+		const value = first ? found.score : (loose > 0.5 ? 0.4 : 1) * weigh(added) * Math.min(1, found.score / Math.max(added.gain, 1e-6) + 0.25);
 		// Flatter than a pixel is paint.
 		if (!first && added.reach < (options.flat ?? 0.95)) continue;
 		if (value > top) (top = value), (best = { ...found.box, ...added, score: found.score });

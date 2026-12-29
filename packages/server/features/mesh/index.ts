@@ -335,7 +335,7 @@ async function colour(ctx: ToolContext, memory: Memory, { label, parts, ramps, r
 		}));
 		const cubes = snapshot.cubes.filter((cube) => !wanted || wanted.has(cube.uuid));
 		if (!cubes.length) throw new ToolError('BAD_INPUT', 'There are no cubes to colour.', 'Make them first with bb_cast shape.');
-		const { pictures, palette, share } = reduce(sample(opened, cloud, snapshot, cubes), { ramps, names: ramp_names });
+		const { pictures, palette, share } = reduce(sample(opened, cloud, snapshot, cubes), { ramps, names: ramp_names, materials: opened.stage.mesh.materials.map(({ name }) => name) });
 		const known = pickTexture(snapshot), uuid = known?.uuid ?? randomUUID();
 		const skins = cubes.flatMap((cube): Skin[] => {
 			const faces = pictures.get(cube.uuid);

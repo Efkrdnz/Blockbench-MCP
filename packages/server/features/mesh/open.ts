@@ -45,7 +45,7 @@ export function openMesh(path: string, mesh: SourceMesh, images: (Bitmap | null)
 	}
 	if (!volume.count) throw new ToolError('BAD_INPUT', 'At this size nothing of the shape is left.', 'Open it with a larger size.');
 	const symmetric = alike > 0.82;
-	const { atoms, atomAt } = atomsOf(volume, sources, { split: true, finest: 0.003 });
+	const { atoms, atomAt } = atomsOf(volume, sources, { split: true, finest: 0.0015, symmetric });
 	if (symmetric) findTwins(volume, atoms, atomAt);
 	const touching = contacts(volume, atomAt, atoms.length);
 	const sets = groupAtoms(volume, atoms, touching, mesh, { ...GROUPING[options.detail], symmetric, turning: options.turning });
@@ -58,9 +58,21 @@ export function openMesh(path: string, mesh: SourceMesh, images: (Bitmap | null)
 			...(top !== undefined ? { pivot: jointAt(stage, top) } : {}),
 		};
 	});
+	if (symmetric) splitPairs(volume, parts, stage.middle);
 	const out: Opened = { path, place, stage, volume, symmetric, alike, parts, at: new Int16Array(volume.solid.length) };
 	relabel(out);
 	return out;
+}
+/** Two horns that only touched each other in passing are two parts. */
+function splitPairs(volume: Volume, parts: Part[], middle: number): void {
+	for (const part of parts.slice()) {
+		if (part.twin !== part.name || !part.parent || part.pivot) continue;
+		const x = (i: number) => ((i % volume.n[0]) + 0.5) / volume.res + volume.lo[0] - middle;
+		if (part.cells.filter((i) => Math.abs(x(i)) < 0.75).length > 0.04 * part.cells.length) continue;
+		const [left, right] = [`left_${part.name}`, `right_${part.name}`];
+		parts.splice(parts.indexOf(part), 1, { ...part, name: left, twin: right, cells: part.cells.filter((i) => x(i) < 0) }, { ...part, name: right, twin: left, cells: part.cells.filter((i) => x(i) >= 0) });
+		for (const other of parts) if (other.parent === part.name) other.parent = other.cells.reduce((sum, i) => sum + x(i), 0) < 0 ? left : right;
+	}
 }
 export const jointAt = (stage: Stage, joint: number): Vec3 => transform(stage.matrix, stage.mesh.joints[joint].rest.subarray(12, 15));
 

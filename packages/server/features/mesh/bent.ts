@@ -10,8 +10,8 @@ export interface Segment {
 	joint: Vec3;
 }
 
-const sub = (a: Vec3, b: Vec3) => a.map((v, k) => v - b[k]) as Vec3;
-const length = (v: Vec3) => Math.hypot(...v);
+const sub = (a: readonly number[], b: readonly number[]) => a.map((v, k) => v - b[k]) as Vec3;
+const length = (v: readonly number[]) => Math.hypot(...v);
 
 /** The middle line of a long part from the end nearest to `root`: points with the size of the cut there. */
 export function middleLine(volume: Volume, cells: ArrayLike<number>, root: Vec3 | null, shape: Shape): { at: Vec3; area: number }[] {
@@ -56,13 +56,14 @@ export function middleLine(volume: Volume, cells: ArrayLike<number>, root: Vec3 
 }
 
 /** Corners of the line so that no point lies further than `off` from it, at most `most` pieces. */
-export function corners(line: Vec3[], off: number, most: number): number[] {
+export function corners(line: number[][], off: number, most: number, short = 0): number[] {
 	const out = [0, line.length - 1];
 	while (out.length <= most) {
 		let far = off, where = -1;
 		for (let k = 0; k + 1 < out.length; k++) {
 			const [a, b] = [line[out[k]], line[out[k + 1]]], ab = sub(b, a), l = length(ab) || 1;
 			for (let i = out[k] + 1; i < out[k + 1]; i++) {
+				if (short && (length(sub(line[i], a)) < short || length(sub(line[i], b)) < short)) continue;
 				const t = Math.max(0, Math.min(1, sub(line[i], a).reduce((s, v, x) => s + v * ab[x], 0) / l ** 2)), d = length(sub(line[i], a.map((v, x) => v + ab[x] * t) as Vec3));
 				if (d > far) (far = d), (where = i);
 			}
@@ -86,7 +87,9 @@ export function bendOf(line: { at: Vec3 }[]): number {
 /** A long, bent part as a row of turned boxes that reach a little into each other at the bends. */
 export function fitBent(volume: Volume, cells: number[], line: { at: Vec3; area: number }[], shape: Shape, options: { most: number; turning: Turning; middle: number | null }): Segment[] {
 	const points = line.map(({ at }) => at), thick = Math.sqrt(Math.max(1, line.reduce((s, { area }) => s + area, 0) / line.length));
-	const cuts = corners(points, Math.max(0.35, thick * 0.18), options.most);
+	// How wide it is counts like a direction: a blade that gets narrower needs a cut there too.
+	const width = line.map(({ at, area }) => [...at, area / (2 * Math.min(Math.max(0.5, shape.thick), Math.sqrt(area) || 1))]);
+	const cuts = corners(width, Math.max(0.45, thick * 0.22), options.most, Math.max(2, thick * 0.9));
 	const groups: number[][] = cuts.slice(1).map(() => []);
 	for (const i of cells) {
 		const p = pointOf(volume, i);
@@ -98,7 +101,7 @@ export function fitBent(volume: Volume, cells: number[], line: { at: Vec3; area:
 		}
 		groups[best].push(i);
 	}
-	const out: Segment[] = [];
+	const out: Segment[] = [], member = new Uint8Array(volume.solid.length);
 	groups.forEach((own, k) => {
 		if (own.length < volume.res ** 3) return;
 		const along = sub(points[cuts[k + 1]], points[cuts[k]]), l = length(along) || 1, unit = along.map((v) => v / l) as Vec3;
@@ -117,13 +120,15 @@ export function fitBent(volume: Volume, cells: number[], line: { at: Vec3; area:
 			rotation = rotation.map((v, i) => (i === k ? v : 0)) as Vec3;
 		}
 		const pivot = part.mean.map((v, a) => (a === 0 && options.middle !== null ? options.middle : Math.round(v * 2) / 2)) as Vec3;
-		const frame: Frame = { pivot, rotation }, member = new Uint8Array(volume.solid.length);
+		const frame: Frame = { pivot, rotation };
 		for (const i of own) member[i] = 1;
 		const field = new Field(volume, member, own, frame);
+		for (const i of own) member[i] = 0;
 		const [box] = fitBoxes(field, { most: 1, least: 0, middle: options.middle });
 		if (box) out.push({ frame, box: { from: box.from, size: box.size }, joint: points[cuts[k]] });
 	});
 	overlap(out);
+	aside(out);
 	return out;
 }
 const nod = (unit: Vec3): Vec3 => {
@@ -151,5 +156,17 @@ function overlap(row: Segment[]): void {
 		if (need < 1) continue;
 		b.box.size[ub.k] += need;
 		if (ub.sign > 0) b.box.from[ub.k] -= need;
+	}
+}
+
+/** Neighbours that are equally wide share a plane where they overlap. Every second one stands a hair to the side. */
+function aside(row: Segment[]): void {
+	for (let k = 1; k < row.length; k += 2) {
+		const { frame, box } = row[k], axes = columnsOf(frame.rotation);
+		for (const other of [row[k - 1], row[k + 1]]) if (other) for (const [p, q] of columnsOf(other.frame.rotation).flatMap((axis, i) => axes.flatMap((own, j) => (Math.abs(axis[0] * own[0] + axis[1] * own[1] + axis[2] * own[2]) > 0.9995 ? [[i, j]] : [])))) {
+			const at = (s: { frame: Frame; box: Box }, axis: number) => s.box.from[axis] - s.frame.pivot[axis] + columnsOf(s.frame.rotation)[axis].reduce((sum, v, i) => sum + v * s.frame.pivot[i], 0);
+			const [a, b] = [at(other, p), at(row[k], q)];
+			if (Math.abs(a - b) < 0.02 || Math.abs(a + other.box.size[p] - b - box.size[q]) < 0.02) box.from[q] += 0.05;
+		}
 	}
 }

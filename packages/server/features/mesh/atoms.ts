@@ -83,7 +83,7 @@ function looseParts(index: Uint32Array, position: Float32Array): Int32Array {
 }
 
 /** Cuts the volume into atoms: along the tags, and where there is only one lump, where something grows out of it. */
-export function atomsOf(volume: Volume, sources: Source[], options: { split: boolean; finest: number }): { atoms: Atom[]; atomAt: Int16Array } {
+export function atomsOf(volume: Volume, sources: Source[], options: { split: boolean; finest: number; symmetric?: boolean }): { atoms: Atom[]; atomAt: Int16Array } {
 	const { solid, tag, n, res } = volume, steps = [1, -1, n[0], -n[0], n[0] * n[1], -n[0] * n[1]];
 	spread(volume, (i) => tag[i] === LOOSE, tag);
 	const least = Math.max(2 * res ** 3, volume.count * options.finest);
@@ -111,34 +111,104 @@ export function atomsOf(volume: Volume, sources: Source[], options: { split: boo
 		for (const lump of lumps) add(lump, tag);
 	}
 	if (!atoms.length) for (const { cells, tag } of groups.sort((a, b) => b.cells.length - a.cells.length).slice(0, 1)) add(cells, tag);
-	// Crumbs go to their neighbours, or stay a piece of their own when they touch nothing.
+	if (options.symmetric && atoms.every(({ joint }) => joint < 0)) {
+		const even = evenOut(volume, atoms);
+		atoms.length = 0;
+		atomAt.fill(-1);
+		for (const { cells, from } of even) {
+			for (const i of cells) atomAt[i] = atoms.length;
+			atoms.push({ id: atoms.length, cells, from, joint: -1, twin: -1 });
+		}
+	}
+	// Crumbs go to their neighbours.
 	spread(volume, (i) => atomAt[i] < 0, atomAt);
 	for (const atom of atoms) atom.cells = [];
 	const lost: number[] = [];
 	for (let i = 0; i < solid.length; i++) if (solid[i]) (atomAt[i] >= 0 ? atoms[atomAt[i]].cells : lost).push(i);
-	if (lost.length > least / 4) add(lost, tag[lost[0]]);
+	// Crumbs that touch nothing belong to whatever is nearest: the tip of a claw, a link of a chain.
+	if (lost.length) for (const [i, id] of nearest(volume, atomAt, lost)) {
+		atomAt[i] = id;
+		atoms[id].cells.push(i);
+	}
 	return { atoms, atomAt };
 }
 
-/** Fills cells without a value from their neighbours, step by step. */
+/** What is the same left and right is cut the same left and right. What only one side has, a sword in a hand, stays as it is. */
+function evenOut(volume: Volume, atoms: Atom[]): { cells: number[]; from: string }[] {
+	const { solid, n } = volume, half = n[0] / 2, owner = new Int16Array(solid.length).fill(-1), from: string[] = [], alone: Atom[] = [];
+	for (const atom of atoms) {
+		const { cells } = atom, left = cells.filter((i) => i % n[0] < half).length, right = cells.length - left;
+		if (cells.filter((i) => solid[across(volume, i)]).length < 0.6 * cells.length) alone.push(atom);
+		// Mostly on the right: its cells take after the left.
+		else if (left >= 0.25 * right) {
+			const own = from.push(atom.from) - 1, other = right < 0.25 * left ? from.push(atom.from) - 1 : own;
+			for (const i of cells) {
+				if (i % n[0] >= half) continue;
+				owner[i] = own;
+				if (solid[across(volume, i)]) owner[across(volume, i)] = other;
+			}
+		}
+	}
+	for (const atom of alone) {
+		const own = from.push(atom.from) - 1;
+		for (const i of atom.cells) owner[i] = own;
+	}
+	const out = from.map((name) => ({ cells: [] as number[], from: name }));
+	for (let i = 0; i < owner.length; i++) if (owner[i] >= 0) out[owner[i]].cells.push(i);
+	return out.filter(({ cells }) => cells.length);
+}
+
+/** For every lost cell the atom that is the fewest steps away through the air. Cells that hang together stay together. */
+function nearest(volume: Volume, atomAt: Int16Array, lost: number[]): [number, number][] {
+	const { n } = volume, total = atomAt.length, reach = atomAt.slice(), steps = [1, -1, n[0], -n[0], n[0] * n[1], -n[0] * n[1]];
+	const piece = new Map<number, number>(), pieces: number[][] = [], open = new Set(lost);
+	for (const start of lost) {
+		if (piece.has(start)) continue;
+		const cells = [start];
+		piece.set(start, pieces.length);
+		for (let k = 0; k < cells.length; k++) for (const s of steps) if (open.has(cells[k] + s) && !piece.has(cells[k] + s)) piece.set(cells[k] + s, pieces.length), cells.push(cells[k] + s);
+		pieces.push(cells);
+	}
+	const found = new Map<number, number>();
+	let front: number[] = [];
+	for (let i = 0; i < total; i++) if (reach[i] >= 0) front.push(i);
+	while (front.length && found.size < pieces.length) {
+		const next: number[] = [];
+		for (const i of front) for (const s of steps) {
+			const j = i + s;
+			if (j < 0 || j >= total || reach[j] >= 0) continue;
+			reach[j] = reach[i];
+			next.push(j);
+			const own = piece.get(j);
+			if (own !== undefined && !found.has(own)) found.set(own, reach[i]);
+		}
+		front = next;
+	}
+	return pieces.flatMap((cells, k) => cells.map((i): [number, number] => [i, found.get(k) ?? 0]));
+}
+
+/** Fills cells without a value from their neighbours, step by step. What most neighbours have wins. */
 function spread(volume: Volume, empty: (i: number) => boolean, value: Int16Array): void {
 	const { solid, n } = volume, steps = [1, -1, n[0], -n[0], n[0] * n[1], -n[0] * n[1]];
-	let front: number[] = [];
-	const blank = new Set<number>();
-	for (let i = 0; i < solid.length; i++) if (solid[i] && empty(i)) blank.add(i);
-	for (const i of blank) if (steps.some((s) => solid[i + s] && !blank.has(i + s))) front.push(i);
+	// 1: no value yet, 2: already waiting in the row.
+	const blank = new Uint8Array(solid.length), open: number[] = [];
+	for (let i = 0; i < solid.length; i++) if (solid[i] && empty(i)) (blank[i] = 1), open.push(i);
+	let front = open.filter((i) => steps.some((s) => solid[i + s] && !blank[i + s]));
+	for (const i of front) blank[i] = 2;
 	while (front.length) {
-		const settled: [number, number][] = [];
-		for (const i of front) {
-			if (!blank.has(i)) continue;
-			const count = new Map<number, number>();
-			for (const s of steps) if (solid[i + s] && !blank.has(i + s)) count.set(value[i + s], (count.get(value[i + s]) ?? 0) + 1);
-			const [best] = [...count].sort((a, b) => b[1] - a[1])[0];
-			settled.push([i, best]);
-		}
+		const found = front.map((i) => {
+			let best = 0, most = 0;
+			for (const s of steps) {
+				if (!solid[i + s] || blank[i + s]) continue;
+				let count = 0;
+				for (const t of steps) if (solid[i + t] && !blank[i + t] && value[i + t] === value[i + s]) count++;
+				if (count > most) (most = count), (best = value[i + s]);
+			}
+			return best;
+		});
+		front.forEach((i, k) => ((blank[i] = 0), (value[i] = found[k])));
 		const next: number[] = [];
-		for (const [i, v] of settled) if (blank.delete(i)) value[i] = v;
-		for (const [i] of settled) for (const s of steps) if (blank.has(i + s)) next.push(i + s);
+		for (const i of front) for (const s of steps) if (blank[i + s] === 1) (blank[i + s] = 2), next.push(i + s);
 		front = next;
 	}
 }

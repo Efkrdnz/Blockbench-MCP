@@ -2,6 +2,7 @@ import { boneTransforms, cubeTransform, faceCorners, FACES, type Cube, type Face
 import type { Picture } from '../flat/drawing.ts';
 import { formatRgb, makeRamp, parseRgb, type Rgb } from '../texture/ramp.ts';
 import { surfaceColor } from './picture.ts';
+import { cleanName } from './group.ts';
 import type { Opened } from './open.ts';
 import { eachPoint } from './volume.ts';
 
@@ -11,6 +12,8 @@ interface Cloud {
 	color: Uint8Array;
 	normal: Float32Array;
 	part: Int16Array;
+	/** Which material of the file. */
+	stuff: Int16Array;
 	lo: Vec3;
 	n: Vec3;
 	starts: Uint32Array;
@@ -18,7 +21,7 @@ interface Cloud {
 }
 export function cloudOf(opened: Opened): Cloud {
 	const { stage, volume, at: parts } = opened, { position, mesh } = stage, triangles = mesh.index.length / 3;
-	const points: number[] = [], colors: number[] = [], normals: number[] = [], owner: number[] = [];
+	const points: number[] = [], colors: number[] = [], normals: number[] = [], owner: number[] = [], stuff: number[] = [];
 	const c = new Float64Array(4);
 	for (let t = 0; t < triangles; t++) {
 		const v = [0, 1, 2].map((k) => {
@@ -42,6 +45,7 @@ export function cloudOf(opened: Opened): Cloud {
 				if (part >= 0) break;
 			}
 			owner.push(part);
+			stuff.push(mesh.material[t]);
 		});
 	}
 	const count = owner.length, lo = stage.min.map((v) => Math.floor(v) - 1) as Vec3, n = stage.max.map((v, k) => Math.ceil(v) + 1 - lo[k]) as Vec3;
@@ -51,7 +55,7 @@ export function cloudOf(opened: Opened): Cloud {
 	for (let i = 0; i + 1 < starts.length; i++) starts[i + 1] += starts[i];
 	const next = starts.slice();
 	for (let i = 0; i < count; i++) order[next[cell(i)]++] = i;
-	return { at: Float32Array.from(points), color: Uint8Array.from(colors), normal: Float32Array.from(normals), part: Int16Array.from(owner), lo, n, starts, order };
+	return { at: Float32Array.from(points), color: Uint8Array.from(colors), normal: Float32Array.from(normals), part: Int16Array.from(owner), stuff: Int16Array.from(stuff), lo, n, starts, order };
 }
 function* around(cloud: Cloud, p: Vec3, r: number): Iterable<number> {
 	const { lo, n, starts, order } = cloud, a = p.map((v, k) => Math.max(0, Math.floor(v - r - lo[k]))), b = p.map((v, k) => Math.min(n[k] - 1, Math.floor(v + r - lo[k])));
@@ -79,6 +83,8 @@ export interface FaceMap {
 	rgb: Float32Array;
 	/** 0 where a plane has a hole. */
 	solid: Uint8Array;
+	/** Material of the file per pixel, -1 when guessed. */
+	stuff: Int16Array;
 }
 
 /** Colour of every texture pixel of these cubes, taken from the surface behind it. */
@@ -97,11 +103,11 @@ export function sample(opened: Opened, cloud: Cloud, snapshot: Snapshot, cubes: 
 			const [a, b, , d] = faceCorners(cube, face, turn), across = b.map((v, k) => (v - a[k]) / w) as Vec3, down = d.map((v, k) => (v - a[k]) / h) as Vec3;
 			const normal: Vec3 = [down[1] * across[2] - down[2] * across[1], down[2] * across[0] - down[0] * across[2], down[0] * across[1] - down[1] * across[0]];
 			const thick = face === 'up' || face === 'down' ? size[1] : face === 'east' || face === 'west' ? size[0] : size[2];
-			const map: FaceMap = { cube, face, w, h, rgb: new Float32Array(w * h * 3), solid: new Uint8Array(w * h).fill(1) }, missing: number[] = [];
+			const map: FaceMap = { cube, face, w, h, rgb: new Float32Array(w * h * 3), solid: new Uint8Array(w * h).fill(1), stuff: new Int16Array(w * h).fill(-1) }, missing: number[] = [];
 			for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
 				const at = y * w + x, p = a.map((v, k) => v + across[k] * (x + 0.5) + down[k] * (y + 0.5)) as Vec3;
-				const color = texel(cloud, p, across, down, normal, own, flat ? 1 : Math.max(1, Math.min(3.5, thick / 2 + 0.5)), flat);
-				if (color) map.rgb.set(color, at * 3);
+				const color = texel(cloud, p, across, down, normal, own, flat ? (own >= 0 ? 7 : 1) : Math.max(1, Math.min(3.5, thick / 2 + 0.5)), flat);
+				if (color) map.rgb.set(color.rgb, at * 3), (map.stuff[at] = color.stuff);
 				else if (flat) map.solid[at] = 0;
 				else missing.push(at);
 			}
@@ -112,7 +118,7 @@ export function sample(opened: Opened, cloud: Cloud, snapshot: Snapshot, cubes: 
 	}
 	return out;
 }
-function texel(cloud: Cloud, p: Vec3, across: Vec3, down: Vec3, normal: Vec3, own: number, deep: number, flat: boolean): number[] | null {
+function texel(cloud: Cloud, p: Vec3, across: Vec3, down: Vec3, normal: Vec3, own: number, deep: number, flat: boolean): { rgb: number[]; stuff: number } | null {
 	for (const [wide, facing, same] of flat ? [[0.55, -2, own >= 0]] as const : [[0.5, 0.35, own >= 0], [0.8, 0.1, own >= 0], [0.6, 0.1, false], [1.3, -0.3, own >= 0]] as const) {
 		const found: { i: number; depth: number }[] = [];
 		let top = -Infinity;
@@ -121,13 +127,13 @@ function texel(cloud: Cloud, p: Vec3, across: Vec3, down: Vec3, normal: Vec3, ow
 			const d = [cloud.at[i * 3] - p[0], cloud.at[i * 3 + 1] - p[1], cloud.at[i * 3 + 2] - p[2]];
 			if (Math.abs(d[0] * across[0] + d[1] * across[1] + d[2] * across[2]) > wide || Math.abs(d[0] * down[0] + d[1] * down[1] + d[2] * down[2]) > wide) continue;
 			const depth = d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2];
-			if (depth > 2.5 || depth < -deep) continue;
+			if (depth > (flat ? deep : 2.5) || depth < -deep) continue;
 			if (cloud.normal[i * 3] * normal[0] + cloud.normal[i * 3 + 1] * normal[1] + cloud.normal[i * 3 + 2] * normal[2] < facing) continue;
 			found.push({ i, depth });
 			top = Math.max(top, depth);
 		}
 		if (found.length < (flat ? 4 : 1)) continue;
-		const seen = found.filter(({ depth }) => depth > top - 0.8).map(({ i }) => i), step = Math.max(1, Math.floor(seen.length / 24)), few = seen.filter((_, k) => k % step === 0);
+		const seen = found.filter(({ depth }) => flat || depth > top - 0.8).map(({ i }) => i), step = Math.max(1, Math.floor(seen.length / 24)), few = seen.filter((_, k) => k % step === 0);
 		// The most typical colour, not the mean: an eye on fur stays an eye, and no colour is made up.
 		let best = few[0], least = Infinity;
 		for (const i of few) {
@@ -136,11 +142,11 @@ function texel(cloud: Cloud, p: Vec3, across: Vec3, down: Vec3, normal: Vec3, ow
 			if (sum < least) (least = sum), (best = i);
 		}
 		const near = few.filter((j) => [0, 1, 2].every((k) => Math.abs(cloud.color[best * 3 + k] - cloud.color[j * 3 + k]) < 28));
-		return [0, 1, 2].map((k) => near.reduce((sum, j) => sum + cloud.color[j * 3 + k], 0) / near.length);
+		return { rgb: [0, 1, 2].map((k) => near.reduce((sum, j) => sum + cloud.color[j * 3 + k], 0) / near.length), stuff: cloud.stuff[best] };
 	}
 	return null;
 }
-function fillGaps({ w, h, rgb }: FaceMap, missing: number[], spare: Vec3 | null): void {
+function fillGaps({ w, h, rgb, stuff }: FaceMap, missing: number[], spare: Vec3 | null): void {
 	let open = new Set(missing);
 	if (open.size === w * h) {
 		for (const i of open) rgb.set(spare ?? [128, 128, 128], i * 3);
@@ -153,6 +159,7 @@ function fillGaps({ w, h, rgb }: FaceMap, missing: number[], spare: Vec3 | null)
 			if (!near.length) continue;
 			const [a, b] = near[0];
 			rgb.copyWithin(i * 3, (b * w + a) * 3, (b * w + a) * 3 + 3);
+			stuff[i] = stuff[b * w + a];
 			done.push(i);
 		}
 		open = new Set([...open].filter((i) => !done.includes(i)));
@@ -167,20 +174,21 @@ export interface Baked {
 }
 
 /** All colours down to a few ramps, in clean patches. */
-export function reduce(maps: FaceMap[], options: { ramps: number; names?: string[] }): Baked {
+export function reduce(maps: FaceMap[], options: { ramps: number; names?: string[]; materials?: string[] }): Baked {
 	// 1. Every pixel as Lab, thinned out into groups of nearly equal colours.
 	const labs = maps.map(({ rgb, w, h }) => Array.from({ length: w * h }, (_, i) => toLab(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2])));
-	const bins = new Map<string, { sum: Lab; count: number }>();
+	const bins = new Map<string, { sum: Lab; count: number; stuff: number }>();
 	labs.forEach((list, m) => list.forEach((lab, i) => {
 		if (!maps[m].solid[i]) return;
-		const key = lab.map((v) => Math.round(v / 0.03)).join(), bin = bins.get(key) ?? { sum: [0, 0, 0] as Lab, count: 0 };
+		const stuff = maps[m].stuff[i], key = `${stuff}:${lab.map((v) => Math.round(v / 0.03)).join()}`, bin = bins.get(key) ?? { sum: [0, 0, 0] as Lab, count: 0, stuff };
 		for (let k = 0; k < 3; k++) bin.sum[k] += lab[k];
 		bin.count++;
 		bins.set(key, bin);
 	}));
-	interface Group { sum: Lab; count: number; low: number; high: number }
-	let groups: Group[] = [...bins.values()].map(({ sum, count }) => ({ sum: [...sum] as Lab, count, low: sum[0] / count, high: sum[0] / count }));
+	interface Group { sum: Lab; count: number; low: number; high: number; stuff: Map<number, number> }
+	let groups: Group[] = [...bins.values()].map(({ sum, count, stuff }) => ({ sum: [...sum] as Lab, count, low: sum[0] / count, high: sum[0] / count, stuff: new Map([[stuff, count]]) }));
 	const mean = (group: Group): Lab => group.sum.map((v) => v / group.count) as Lab;
+	const several = new Set([...bins.values()].map(({ stuff }) => stuff).filter((v) => v >= 0)).size > 1;
 	const total = groups.reduce((sum, { count }) => sum + count, 0);
 	/** Shades of one material differ in lightness; two materials differ in hue or lie far apart. */
 	const different = (a: Group, b: Group) => {
@@ -188,7 +196,11 @@ export function reduce(maps: FaceMap[], options: { ramps: number; names?: string
 		const tint = Math.hypot(p[1] - q[1], p[2] - q[2]), span = Math.max(a.high, b.high) - Math.min(a.low, b.low);
 		// The same hue at another strength is a shadow, not another paint.
 		const hue = cp > 0.03 && cq > 0.03 ? Math.abs(p[1] * q[2] - p[2] * q[1]) / Math.max(cp, cq) : tint;
-		return tint * 0.5 + hue * 1.1 + Math.max(0, span - 0.16) * 0.55 + Math.abs(p[0] - q[0]) * 0.22;
+		// What the file itself keeps apart stays apart a little longer, and one material together.
+		const common = [...a.stuff].reduce((sum, [key, n]) => sum + Math.min(n / a.count, (b.stuff.get(key) ?? 0) / b.count), 0);
+		// The same step in hue shows less in a dark colour, but iron and leather are still two things.
+		const dark = 1 / Math.max(0.4, Math.min(1, (p[0] + q[0]) / 1.4));
+		return (several ? 0.045 - 0.06 * common : 0) + (tint * 0.5 + hue * 1.1) * dark + Math.max(0, span - 0.16) * 0.55 + Math.abs(p[0] - q[0]) * 0.22;
 	};
 	const cache = new Map<Group, Map<Group, number>>();
 	while (groups.length > 1) {
@@ -206,12 +218,16 @@ export function reduce(maps: FaceMap[], options: { ramps: number; names?: string
 		});
 		if (!best || (least > 0.075 && groups.length <= options.ramps)) break;
 		const [a, b] = best as [Group, Group];
-		groups = [...groups.filter((g) => g !== a && g !== b), { sum: a.sum.map((v, k) => v + b.sum[k]) as Lab, count: a.count + b.count, low: Math.min(a.low, b.low), high: Math.max(a.high, b.high) }];
+		groups = [...groups.filter((g) => g !== a && g !== b), { sum: a.sum.map((v, k) => v + b.sum[k]) as Lab, count: a.count + b.count, low: Math.min(a.low, b.low), high: Math.max(a.high, b.high), stuff: new Map([...a.stuff, ...b.stuff].map(([key]) => [key, (a.stuff.get(key) ?? 0) + (b.stuff.get(key) ?? 0)])) }];
 	}
 	groups.sort((a, b) => b.count - a.count);
 
 	// 2. Each group becomes a ramp of close shades.
-	const ofPixel = labs.map((list) => list.map((lab) => groups.reduce((a, b) => (close(lab, b, mean(b)) < close(lab, a, mean(a)) ? b : a))));
+	const strange = (group: Group, stuff: number) => (several && stuff >= 0 && (group.stuff.get(stuff) ?? 0) < 0.05 * group.count ? 0.06 : 0);
+	const ofPixel = labs.map((list, m) => list.map((lab, i) => {
+		const far = (group: Group) => close(lab, group, mean(group)) + strange(group, maps[m].stuff[i]);
+		return groups.reduce((a, b) => (far(b) < far(a) ? b : a));
+	}));
 	const used = new Set<string>(), ramps = groups.map((group, g) => {
 		const own: { lab: Lab; m: number; i: number }[] = [];
 		labs.forEach((list, m) => list.forEach((lab, i) => ofPixel[m][i] === group && maps[m].solid[i] && own.push({ lab, m, i })));
@@ -228,7 +244,9 @@ export function reduce(maps: FaceMap[], options: { ramps: number; names?: string
 		const base = colors[Math.floor((colors.length - 1) / 2)], full = colors.length >= 4 ? colors : makeRamp({ base, shades: 5, contrast: 'low' });
 		const distinct = full.filter((hex, i) => full.indexOf(hex) === i && !used.has(hex));
 		for (const hex of distinct) used.add(hex);
-		return { name: options.names?.[g] ?? '', colors: distinct.length ? distinct : full, pixels: own.length, from: [] as string[] };
+		// Iron is a better word than dark grey, if the file has one.
+		const [main] = [...group.stuff].sort((a, b) => b[1] - a[1])[0], word = several && group.stuff.get(main)! > 0.7 * group.count ? cleanName(options.materials?.[main] ?? '') : '';
+		return { name: options.names?.[g] ?? word, colors: distinct.length ? distinct : full, pixels: own.length, from: [] as string[] };
 	});
 	const names = new Set<string>();
 	for (const ramp of ramps) {

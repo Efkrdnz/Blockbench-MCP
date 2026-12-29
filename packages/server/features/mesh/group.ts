@@ -32,10 +32,12 @@ export function contacts(volume: Volume, atomAt: Int16Array, count: number): Map
 		const a = atomAt[i];
 		if (a < 0) continue;
 		for (const s of [1, n[0], n[0] * n[1]]) {
-			const b = atomAt[i + s];
+			// A hair of air between two pieces, less than half a pixel or a pixel, is still a contact, only a weak one.
+			let b = atomAt[i + s], weight = 1 / res ** 2;
+			if (b < 0) (b = atomAt[i + 2 * s]), (weight *= 0.25);
 			if (b === undefined || b < 0 || b === a) continue;
-			out[a].set(b, (out[a].get(b) ?? 0) + 1 / res ** 2);
-			out[b].set(a, (out[b].get(a) ?? 0) + 1 / res ** 2);
+			out[a].set(b, (out[a].get(b) ?? 0) + weight);
+			out[b].set(a, (out[b].get(a) ?? 0) + weight);
 		}
 	}
 	return out;
@@ -61,6 +63,16 @@ export function groupAtoms(volume: Volume, atoms: Atom[], touching: Map<number, 
 			known.set(key, (found = { error: shape.volume - Math.max(0, best.score), seat: { ...best, field: undefined as never } }));
 		}
 		return found;
+	};
+	const slim = new Map<string, boolean>();
+	/** A limb, not a bulge. */
+	const longOf = (ids: number[]) => {
+		const key = ids.join();
+		if (!slim.has(key)) {
+			const { extent } = shapeOf(volume, list(ids));
+			slim.set(key, extent[0] > 1.6 * extent[1]);
+		}
+		return slim.get(key)!;
 	};
 	const inMiddle = (ids: number[]) => ids.every((id) => atoms[id].twin >= 0 && ids.includes(atoms[id].twin));
 	const above = (joint: number): number[] => {
@@ -99,7 +111,12 @@ export function groupAtoms(volume: Volume, atoms: Atom[], touching: Map<number, 
 			const [ka, kb] = [large, small].map((ids) => familyOf(ids, atoms));
 			if (ka !== kb && volumeOf(small) >= options.least) continue;
 			// A leg is small beside the body, but lost when it disappears in it: what counts is how much of the smaller one still shows.
-			const value = (volumeOf(small) < options.least ? -100 : 0) + outside(volume, list(small), together.seat) + Math.max(0, cost) / (volumeOf(large) + volumeOf(small));
+			// What lies in the middle must not tie a left and a right horn together, and a pair of thighs is seldom belly.
+			const across = options.symmetric && inMiddle(groups[a]) !== inMiddle(groups[b]) && inMiddle(small) ? 50 : options.symmetric && inMiddle(large) && !inMiddle(small) && volumeOf(small) >= 2 * options.least ? (longOf(small) ? 0.35 : 0.15) : 0;
+			const kin = atoms[small[0]].joint < 0 && atoms[small[0]].from && large.some((id) => atoms[id].from === atoms[small[0]].from) ? (volumeOf(small) < 0.05 * volumeOf(large) ? 0.7 : 0.3) : 0;
+			// Another object in the file, or another material: somebody already thought of it as a thing of its own.
+			const own = !kin && atoms[small[0]].joint < 0 && atoms[small[0]].from && volumeOf(small) >= options.least ? 0.2 : 0;
+			const value = across + own - kin + (volumeOf(small) < options.least ? -100 : 0) + outside(volume, list(small), together.seat) + Math.max(0, cost) / (volumeOf(large) + volumeOf(small));
 			if (value < least) (least = value), (best = [a, b]);
 			if (cost < cheap) (cheap = cost), (cheapest = [a, b]);
 		}

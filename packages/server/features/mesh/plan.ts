@@ -53,5 +53,5 @@ export function toBuild(casts: Cast[], snapshot: Snapshot, label: string, again:
 			return { name: own[i], bone: cast.part.name, from: box.from, size: box.size, ...(turned ? { rotation: frame.rotation, pivot: frame.pivot } : {}) };
 		});
 	});
-	return { input: { label, bones, cubes, chain: [], trim: [], replace: again, exact: false }, partOf, sheets };
+	return { input: { label, bones, cubes, chain: [], trim: [], replace: again, exact: true }, partOf, sheets };
 }
