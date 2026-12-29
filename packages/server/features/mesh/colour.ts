@@ -38,7 +38,10 @@ export async function colour(ctx: ToolContext, memory: Memory, { label, parts, r
 			const node = draft.bones.filter((bone) => bone.name === ref).length === 1 ? draft.bone(ref) : draft.part(ref);
 			return draft.subtree(node).map(({ uuid }) => uuid);
 		}));
-		const cubes = snapshot.cubes.filter((cube) => !wanted || wanted.has(cube.uuid));
+		// What somebody drew by hand on a plane stays, unless it is asked for by name.
+		const ours = new Set((snapshot.meta.ext?.meshSheets as string[] | undefined) ?? []);
+		const drawn = snapshot.cubes.filter((cube) => !wanted && !ours.has(cube.name) && cube.to.some((v, k) => v === cube.from[k]) && Object.values(cube.faces).some(({ texture }) => texture));
+		const cubes = snapshot.cubes.filter((cube) => (wanted ? wanted.has(cube.uuid) : !drawn.includes(cube)));
 		if (!cubes.length) throw new ToolError('BAD_INPUT', 'There are no cubes to colour.', 'Make them first with bb_cast shape.');
 		const known = pickTexture(snapshot), uuid = known?.uuid ?? randomUUID(), fine = fineOf(snapshot, known);
 		const { pictures, palette, share } = reduce(sample(opened, cloud, snapshot, cubes, fine), { ramps, names: ramp_names, materials: opened.stage.mesh.materials.map(({ name }) => name) });
@@ -55,7 +58,7 @@ export async function colour(ctx: ToolContext, memory: Memory, { label, parts, r
 		const result = await compared(ctx, opened, undefined, 'colour');
 		return {
 			...result,
-			text: [`${skins.length} cubes coloured on ${value.texture}. Materials: ${share.map(({ name, pixels }) => `${name} ${pixels} px (${palette.ramps.find((ramp) => ramp.name === name)!.colors.join(' ')})`).join('; ')}.`, 'They are the palette now, dark to light. These cubes got new places on the texture, equal faces share one: afterwards no bb_uv pack is needed.', result.text].join('\n'),
+			text: [`${skins.length} cubes coloured on ${value.texture}. Materials: ${share.map(({ name, pixels }) => `${name} ${pixels} px (${palette.ramps.find((ramp) => ramp.name === name)!.colors.join(' ')})`).join('; ')}.`, `They are the palette now, dark to light. These cubes got new places on the texture, equal faces share one: so paint left and right alike, or bb_uv pack with share none first.${drawn.length ? ` ${drawn.length} drawn planes were left alone.` : ''} bb_undo brings the pixels back, not the palette of before.`, result.text].join('\n'),
 			next: `This is the ground. Now by hand: look at it (bb_look), then bb_paint with light "soft" or "hard" on *.all, material steps with from: "${share[0].name}" where a surface should look like fur, wood or metal, and the face or other focal point drawn sharp. Judge it at real size.`,
 		};
 	}

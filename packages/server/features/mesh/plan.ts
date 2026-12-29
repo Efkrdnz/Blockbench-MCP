@@ -43,9 +43,14 @@ export function toBuild(casts: Cast[], snapshot: Snapshot, label: string, again:
 	const half = (v: number) => Math.round(v * 2) / 2;
 	const taken = new Set(again ? [] : snapshot.cubes.map(({ name }) => name));
 	const home = (part: Cast['part']) => (part.inside && names.has(part.inside) ? part.inside : part.name);
-	const bones = order.filter(({ part }) => home(part) === part.name).map(({ part }) => ({
+	/** A leg swings from its upper end, however deep it sits in the body. */
+	const hip = ({ why, cubes }: Cast): Vec3 | null => {
+		const [top] = why === 'built as a limb' ? cubes.filter(({ frame }) => !frame.rotation.some((v) => v)).sort((a, b) => b.box.from[1] + b.box.size[1] - a.box.from[1] - a.box.size[1]) : [];
+		return top ? [half(top.box.from[0] + top.box.size[0] / 2), half(top.box.from[1] + top.box.size[1] - Math.min(2, top.box.size[1] / 4)), half(top.box.from[2] + top.box.size[2] / 2)] : null;
+	};
+	const bones = order.filter(({ part }) => home(part) === part.name).map((cast) => ({ part: cast.part, up: cast.part.pivot ? null : hip(cast) })).map(({ part, up }) => ({
 		name: part.name, parent: part.parent && names.has(part.parent) ? part.parent : null,
-		...(part.pivot ? { pivot: (part.twin === part.name ? [snapshot.project.format === 'java_block' ? 8 : 0, half(part.pivot[1]), half(part.pivot[2])] : part.pivot.map(half)) as Vec3 } : {}),
+		...(up ? { pivot: up } : part.pivot ? { pivot: (part.twin === part.name ? [snapshot.project.format === 'java_block' ? 8 : 0, half(part.pivot[1]), half(part.pivot[2])] : part.pivot.map(half)) as Vec3 } : {}),
 	}));
 	const cubes = order.flatMap((cast) => {
 		const own = cubeNames(cast, taken);

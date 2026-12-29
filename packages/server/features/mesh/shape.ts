@@ -49,7 +49,7 @@ export async function shape(ctx: ToolContext, memory: Memory, { label, cubes }: 
 			texture = value;
 		} else ({ stale } = (await ctx.call<Applied>('modeling.apply', change)).value);
 		if (stale) continue;
-		await keep(ctx, memory, { ext: { ...snapshot.meta.ext, mesh: memory.kept, meshMade: input.bones.map(({ name }) => name) } });
+		await keep(ctx, memory, { ext: { ...snapshot.meta.ext, mesh: memory.kept, meshMade: input.bones.map(({ name }) => name), meshSheets: sheets } });
 		for (const part of opened.parts) part.made = part.name;
 		const told = casts.filter(({ why, form, gap }) => why || form !== 'boxes' || gap).map(({ part, form, why, gap }) => `${part.name}: ${form === 'bent' ? 'a bent row' : form === 'sheet' ? 'a flat plane' : 'boxes'}${why ? `, ${why}` : ''}${gap ? `; does not touch ${part.parent}` : ''}`);
 		const fewer = casts.filter(({ part, cubes: made }) => part.boxes && made.length < part.boxes).map(({ part, cubes: made }) => `${part.name} ${made.length} of ${part.boxes}`);

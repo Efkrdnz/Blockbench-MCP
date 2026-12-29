@@ -23,7 +23,7 @@ export const editsInput = {
 	rename: z.record(z.string(), NAME).optional().describe('Old name to new one. left_ renames right_ along'),
 	parent: z.record(z.string(), z.string().nullable()).optional().describe('Part to the part it hangs on, null for the root'),
 	set: z.record(z.string(), z.strictObject({
-		as: z.enum(FORMS).optional().describe('boxes; bent: a row of turned boxes along a curve (horn, tail, sabre); sheet: a flat plane with holes (wing, leaf, cloth, chain); blade: the blade of a sword, back and edge in two rows with a point; horn: a tapering row, also claws and tusks; tail; limb: a leg or arm with knee and foot; head: skull, snout, jaw and ears become parts of their own; skip: leave it out. auto decides by name and shape'),
+		as: z.enum(FORMS).optional().describe('boxes; bent: a row of turned boxes along a curve (horn, tail, sabre); sheet: a flat plane with holes (wing, leaf, cloth, chain); blade: the blade of a sword, back and edge in two rows with a point; horn: a tapering row, also claws and tusks; tail; limb: a leg or arm as thigh, shank and foot; grip: a core with wraps; pommel: a stepped knob; head: skull, snout, jaw and ears become parts of their own; skip: leave it out. auto decides by name and shape'),
 		cubes: z.number().int().min(1).max(40).optional().describe('How many it should take, instead of what the level gives'),
 		turn: z.union([z.literal('straight'), vec3]).optional().describe('Keep it straight, or the angle its cubes stand at'),
 	})).optional().describe('Part to how it is built'),
@@ -130,8 +130,15 @@ export function edit(opened: Opened, edits: Edits): string[] {
 	}
 	const twice = work.parts.find((p, i) => work.parts.findIndex((q) => q.name === p.name) !== i);
 	if (twice) throw new ToolError('BAD_INPUT', `Two parts would be called ${twice.name}.`, 'Join them, or pick another name.');
-	for (const [name, parent] of Object.entries(edits.parent ?? {})) find(work, name).parent = parent && find(work, parent).name;
+	for (const [name, parent] of Object.entries(edits.parent ?? {})) {
+		const part = find(work, name), above = parent && find(work, parent), twin = symmetric && other(name) !== name && !(other(name) in edits.parent!) ? work.parts.find((p) => p.name === other(name)) : null;
+		part.parent = above ? above.name : null;
+		// What hangs on the left leg hangs on the right one on the other side.
+		if (twin) twin.parent = above ? (work.parts.some((p) => p.name === other(above.name)) ? other(above.name) : above.name) : null;
+	}
 	// Only the tree that comes out counts, not the way there.
+	// Nothing of one side hangs on the other one.
+	if (symmetric) for (const p of work.parts) if (p.parent && opposite(p.name, p.parent) && work.parts.some((q) => q.name === other(p.parent!)) && !(p.name in (edits.parent ?? {}))) p.parent = other(p.parent) === p.name ? work.parts.find((q) => q.name === p.parent)!.parent : other(p.parent);
 	for (const part of work.parts) for (let up = part.parent, k = 0; up; up = work.parts.find((p) => p.name === up)?.parent ?? null) {
 		if (up === part.name || k++ > work.parts.length) throw new ToolError('BAD_INPUT', `${part.name} would hang on itself: ${chain(work, part)}.`, 'Give the parent of one of them, or null for the root.');
 	}
@@ -156,6 +163,12 @@ export function edit(opened: Opened, edits: Edits): string[] {
 	}
 	// A piece of a skinned model moves with the joint that most of it belongs to.
 	const { joints } = stage.mesh;
+	const all = new Map<number, number>();
+	if (stage.mesh.skin) for (const p of work.parts) for (const i of p.cells) {
+		const joint = opened.sources[volume.tag[i]]?.joint ?? -1;
+		if (joint >= 0) all.set(joint, (all.get(joint) ?? 0) + 1);
+	}
+	// An ear or a jaw cut from a head has none of its own.
 	if (stage.mesh.skin) for (const p of work.parts) {
 		if (p.joint !== undefined || !p.cells.length || p.inside) continue;
 		const votes = new Map<number, number>();
@@ -164,7 +177,7 @@ export function edit(opened: Opened, edits: Edits): string[] {
 			if (joint >= 0) votes.set(joint, (votes.get(joint) ?? 0) + 1);
 		}
 		const [best] = [...votes].sort((a, b) => b[1] - a[1]);
-		if (!best || best[1] < 0.4 * p.cells.length) continue;
+		if (!best || best[1] < 0.4 * p.cells.length || best[1] < 0.5 * all.get(best[0])!) continue;
 		let [joint] = best;
 		// From the first of its joints on, unless that one already moves another part.
 		while (joints[joint].parent >= 0 && (votes.get(joints[joint].parent) ?? 0) > 0.15 * p.cells.length && !work.parts.some((q) => q.joint === joints[joint].parent)) joint = joints[joint].parent;

@@ -103,7 +103,7 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 			const made = formOf(volume, part.cells, shape, { role, name: part.name, detail, turning, root: touching(part), middle: own, pieces: part.boxes, floor: leg ? floor : undefined });
 			if (made) {
 				const { missed, air } = errorOf(volume, part.cells, made);
-				if (asked || missed + air * 0.7 < (role === 'grip' ? 3 : role === 'blade' ? 0.95 : 0.75) * shape.volume + 3) return { part, shape, form: 'bent', why: `built as a ${role}`, boxes: [], middle: own, row: made };
+				if (asked || missed + air * 0.7 < (role === 'grip' || role === 'pommel' ? 3 : role === 'blade' ? 0.95 : 0.75) * shape.volume + 3) return { part, shape, form: 'bent', why: `built as a ${role}`, boxes: [], middle: own, row: made };
 			}
 		}
 		const blocks = options.kind === 'entity' && !part.parent && own !== null && part.form === 'auto' && !part.turn && (detail === 'detailed' || detail === 'showpiece') ? torso(volume, part.cells, shape, own, part.boxes ?? (detail === 'showpiece' ? 4 : 3)) : null;
@@ -224,6 +224,19 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 		const { from, size } = ear.box, wide = Math.max(2, size[0]), high = detail === 'plain' ? size[1] : Math.max(size[1], Math.round(shape.max[1] - from[1]));
 		ear.box = { from: [from[0] - (from[0] > middle ? wide - size[0] : 0), from[1], from[2]], size: [wide, high, size[2]] };
 	}
+	// A bow or a guard that is the same left and right sits in the middle, two pixels thick at least.
+	if (options.kind === 'item' && detail !== 'plain') for (const { part, cubes, form, why } of out) {
+		if (form !== 'bent' || why.startsWith('built as') || part.twin !== part.name) continue;
+		for (const cube of cubes) if (!cube.frame.rotation[1] && !cube.frame.rotation[2]) {
+			const wide = Math.max(2, cube.box.size[0]);
+			cube.box = { from: [middle - wide / 2, cube.box.from[1], cube.box.from[2]], size: [wide, cube.box.size[1], cube.box.size[2]] };
+		}
+	}
+	// Turned boxes of one row share the plane of their sides: every other one stands a hair aside.
+	if (!options.turning.singleAxis) for (const { cubes, form, why } of out) if (form === 'bent' && !why.startsWith('built as')) cubes.forEach((cube, k) => {
+		const last = cubes[k - 1];
+		if (last && [cube, last].every(({ frame: { rotation: [, y, z] } }) => !y && !z) && Math.abs(last.box.from[0] - cube.box.from[0]) < 0.03) cube.box = { from: [cube.box.from[0] + 0.05, cube.box.from[1], cube.box.from[2]], size: cube.box.size };
+	});
 	if (options.kind === 'entity' && symmetric && (detail === 'detailed' || detail === 'showpiece')) out.push(...crests(volume, parts, out, middle));
 	for (const cast of out) if (cast.form === 'boxes') trim(cast.cubes);
 	unflush(out.filter(({ form }) => form === 'boxes').map(({ cubes }) => cubes));
@@ -278,6 +291,7 @@ function roleOf(part: Part, shape: Shape, { leg, kind, share }: { leg: boolean; 
 	if (/horn|tusk|fang|claw|spike|spur|antler|talon|thorn/.test(name)) return slender > 1.8 ? 'horn' : null;
 	if (/tail/.test(name)) return slender > 2 ? 'tail' : null;
 	if (kind === 'item' && /grip|handle|hilt|haft/.test(name)) return slender > 1.6 ? 'grip' : null;
+	if (kind === 'item' && /pommel|knob|finial/.test(name)) return 'pommel';
 	if (kind === 'entity' && (leg || /(^|_)(leg|arm|thigh|shin|calf|limb|hand|foot)/.test(name)) && slender > 2) return 'limb';
 	return null;
 }
@@ -299,7 +313,7 @@ function stout(casts: Cast[], floor: number, middle: number, feet: boolean): voi
 		for (const { box } of cubes) for (const k of [0, 2]) if (box.size[k] < 2) (box.from = box.from.map((v, i) => (i === k ? Math.round((v - (2 - box.size[k]) / 2) * 2) / 2 : v)) as Vec3), (box.size = box.size.map((v, i) => (i === k ? 2 : v)) as Vec3);
 		// Not into the leg on the other side.
 		for (const { box, frame } of cubes) if (isStraight(frame) && box.from[0] + box.size[0] > middle - 0.5) box.from = [middle - 0.5 - box.size[0], box.from[1], box.from[2]];
-		if (!feet || shape.min[1] > floor + 0.6 || cubes.some(({ name }) => name?.endsWith('_foot'))) continue;
+		if (!feet || shape.min[1] > floor + 0.6 || cubes.some(({ name, box }) => name?.endsWith('_foot') || (box.from[1] <= floor + 0.1 && box.size[1] <= 2))) continue;
 		const low = cubes.filter(({ frame }) => isStraight(frame)).sort((a, b) => a.box.from[1] - b.box.from[1])[0];
 		if (!low || low.box.size[1] < 4 || low.box.size[2] > 4) continue;
 		const { from, size } = low.box, bottom = Math.min(from[1], floor);
@@ -393,9 +407,10 @@ function evenAbout(volume: Volume, cells: number[], shape: Shape): number | null
 }
 const round = (v: number) => Math.round(v * 10) / 10;
 
-export function flip({ frame, box }: Cast['cubes'][number], middle: number): Cast['cubes'][number] {
+export function flip({ frame, box, name }: Cast['cubes'][number], middle: number): Cast['cubes'][number] {
 	const { pivot: p, rotation: r } = frame;
 	return {
+		...(name ? { name } : {}),
 		frame: { pivot: [2 * middle - p[0], p[1], p[2]], rotation: [r[0], -r[1] || 0, -r[2] || 0] },
 		box: { from: [2 * middle - box.from[0] - box.size[0], box.from[1], box.from[2]], size: box.size },
 	};
