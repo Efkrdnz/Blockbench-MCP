@@ -1,4 +1,4 @@
-import { areaOf, cellsIn, cover, distance, fill, loopsOf, type Point, type Raster, type Slab } from './smooth.ts';
+import { areaOf, cellsIn, cover, distance, fill, loopsOf, plugs, type Point, type Raster, type Slab } from './smooth.ts';
 
 export interface Arm {
 	own: Raster;
@@ -65,7 +65,7 @@ export function arm({ own, root, tolerance, joined, least, step }: Arm): Slab[] 
 	}
 	// What is still open in the middle, with boxes that stay away from the edge.
 	const open = Float32Array.from(inside.v, (v, k) => (v && !covered[k] ? (edge[k] > 0.4 ? 3 : 0.5) : 0));
-	return [...out, ...cover({ loops: [shape], worth: { ...own, v: open }, least: 0.7, most: 4, ...(step ? { step } : {}) })];
+	return [...out, ...plugs(cover({ loops: [shape], worth: { ...own, v: open }, least: 0.5, most: 6, ...(step ? { step } : {}) }), own, (k) => open[k] > 1)];
 }
 
 /** An open line as few runs, each at a multiple of `step` if that is set. */

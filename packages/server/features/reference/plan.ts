@@ -10,7 +10,7 @@ import { checkBounds, limitsOf } from '../modeling/snap.ts';
 import { tidy } from '../modeling/space.ts';
 import { outline, sample, toGrid, toPicture, turned, type Frame } from './grid.ts';
 import { accents, acrossOf, finish, isTall, litSide, type Finish, type Surface } from './finish.ts';
-import { apart, depthInside, hexOf, holds, toLab, toRgb, type Lab } from './picture.ts';
+import { apart, depthInside, groups, hexOf, holds, toLab, toRgb, type Lab } from './picture.ts';
 import { ramp as makeRamp } from './palette.ts';
 import { segments, spine, widerEnd, type Segment } from './spine.ts';
 import { boxes, thickness, type Block, type Body, type Side } from './relief.ts';
@@ -116,6 +116,9 @@ class Tracer {
 	readonly #slanted = new Set<number>();
 	/** The pixels of parts that lie on top of others. */
 	#over: number[][] = [];
+	/** Picture pixels in the area of a small part on top that belong to what it lies on, and those that are its own. */
+	readonly #below = new Set<number>();
+	readonly #above = new Set<number>();
 	/** Pixels that went to a neighbour of their own colour. */
 	readonly #moved = new Map<number, number>();
 	/** Texture pixels per model pixel. */
@@ -188,6 +191,7 @@ class Tracer {
 		}
 		// Slanted parts first: the others have to know where their neighbours leave the grid.
 		this.#over = over;
+		over.forEach((own) => this.#sort(own));
 		const found: Work[][] = [], order = [...this.#parts.keys()].sort((a, b) => Number(this.#leaves(this.#parts[b])) - Number(this.#leaves(this.#parts[a])));
 		for (const n of order) found[n] = this.#shape(n, over[n], owner);
 		return found.flat();
@@ -353,23 +357,25 @@ class Tracer {
 		if (seam) {
 			const other = Uint8Array.from(this.#reading.on, (v, k) => Number(v && !on[k]));
 			this.#over.forEach((list, n) => this.#parts[n] !== item && list.forEach((k) => (other[k] = 1)));
-			const own_ = item.over ? this.#stands(on) : undefined;
-			if (own_) strange = own_;
+			const wrong = item.over ? this.#below : this.#above;
+			if (wrong.size) (strange = new Uint8Array(this.#reading.cut.solid.length)), wrong.forEach((i) => (strange![i] = 1));
 			other.forEach((v, k) => { if (v) for (const near of [k, ...around(k, this.#w, this.#h)]) if (on[near]) seam[near] = 1; });
 		}
 		return this.#work(item, { w: this.#w, h: this.#h, on, joined, tones: tonesOf(this.#reading, sampled, on, item.streaks, seam && ((k) => seam[k] === 1), strange), angle: 0, x: 0, y: 0, about: [0, 0], frame: this.#reading.frame, ...(seam ? { seam } : {}), ...(strange ? { strange } : {}) });
 	}
-	/** Which picture pixels in a small part show what is around it instead of the part. undefined: it does not differ. */
-	#stands(on: Uint8Array): Uint8Array | undefined {
-		const { cut, sampled, ink, strokes } = this.#reading, lab = (i: number): Lab => [cut.lab[i * 3], cut.lab[i * 3 + 1], cut.lab[i * 3 + 2]], count = on.reduce((a, b) => a + b, 0);
-		if (count > 30) return undefined;
-		const beside = new Set([...on.keys()].filter((k) => on[k]).flatMap((k) => around(k, this.#w, this.#h)).filter((k) => !on[k])), seen = (k: number) => sampled.inside[k].filter((i) => !ink[i] && !strokes[i]);
-		const ground = [...beside].flatMap(seen).map(lab), own = [...on.keys()].filter((k) => on[k]).flatMap(seen);
-		if (ground.length < 8 || !own.length) return undefined;
-		const middle = [0, 1, 2].map((n) => ground.map((c) => c[n]).sort((a, b) => a - b)[ground.length >> 1]) as unknown as Lab, out = new Uint8Array(cut.solid.length);
-		let left = own.length;
-		for (const i of own) if (apart(lab(i), middle) < 0.06) (out[i] = 1), left--;
-		return left > own.length * 0.15 && left < own.length ? out : undefined;
+	/** Small things that lie on top, a rivet of 2 px: which picture pixels in their areas show what is around them, and which are theirs. */
+	#sort(own: number[]): void {
+		const { cut, sampled, ink, strokes, on } = this.#reading, lab = (i: number): Lab => [cut.lab[i * 3], cut.lab[i * 3 + 1], cut.lab[i * 3 + 2]], seen = (k: number) => sampled.inside[k].filter((i) => !ink[i] && !strokes[i]), all = new Set(own);
+		for (const list of groups(this.#w, this.#h, (k) => all.has(k))) {
+			if (list.length > 30) continue;
+			const beside = new Set(list.flatMap((k) => around(k, this.#w, this.#h)).filter((k) => on[k] && !all.has(k))), ground = [...beside].flatMap(seen).map(lab), mine = list.flatMap(seen);
+			if (ground.length < 8 || !mine.length) continue;
+			const middle = [0, 1, 2].map((n) => ground.map((c) => c[n]).sort((a, b) => a - b)[ground.length >> 1]) as unknown as Lab, below = mine.filter((i) => apart(lab(i), middle) < 0.06);
+			// All of it alike: then it only stands out, and has no colour of its own.
+			if (below.length > mine.length * 0.9 || !below.length) continue;
+			for (const i of below) this.#below.add(i);
+			for (const k of [...list, ...beside]) for (const i of seen(k)) if (apart(lab(i), middle) >= 0.06) this.#above.add(i);
+		}
 	}
 	/** A stick has straight sides. What sticks out by a pixel here and there comes from the drawn outline and the grid. */
 	#even(on: Uint8Array, owner: Int16Array): void {

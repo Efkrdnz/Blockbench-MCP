@@ -32,13 +32,14 @@ export function ring({ at: [x, y], r, hole }: Round): Slab[] {
 	const deep = Math.max(1, apothem - hole * Math.cos(half) + 0.3);
 	return Array.from({ length: sides }, (_, i) => { const a = (i * 2 * Math.PI) / sides, mid = apothem - deep / 2; return { x: x + mid * Math.cos(a), y: y + mid * Math.sin(a), ...upright((i * 360) / sides, deep, side), gain: deep * side, out: [Math.cos(a), Math.sin(a)] }; });
 }
-/** A board in a frame: upright planks side by side, each as long as the circle is there. Their corners lie under the frame, so `reach` is as far as it covers them. The drawing on them stays straight. */
-export function boards({ at: [x, y], r }: Round, reach: number): Slab[] {
-	const half = Math.min(reach, r + 0.9), out: Slab[] = [], tall = (from: number) => Math.sqrt(Math.max(0, half * half - from * from)), wide = (h: number) => Math.min(half, Math.sqrt(Math.max(0, reach * reach - h * h)));
+/** A board in a frame: upright planks side by side, each as long as the circle is there. Their corners lie under the frame, so `reach` is as far as it covers them, and `edge` where it begins. The drawing on them stays straight. */
+export function boards({ at: [x, y], r }: Round, reach: number, edge: number): Slab[] {
+	const half = Math.min(reach, Math.max(r, edge) + 0.3), out: Slab[] = [], tall = (from: number) => Math.sqrt(Math.max(0, half * half - from * from)), wide = (h: number) => Math.min(half, Math.sqrt(Math.max(0, reach * reach - h * h)));
 	const first = Math.max(1, wide(half));
 	out.push({ x, y, w: 2 * first, h: 2 * half, angle: 0, gain: 4 * first * half });
 	for (let from = first; from < half - 0.2; ) {
-		const h = tall(from), to = Math.max(from + 0.5, wide(h)), w = Math.min(half, to) - from;
+		// No slivers: the last plank takes what would be left of it.
+		const h = tall(from), to = Math.max(from + 1, wide(h)), w = (half - to < 1.5 ? half : to) - from;
 		for (const side of [-1, 1]) out.push({ x: x + side * (from + w / 2), y, w, h: 2 * Math.max(0.5, h), angle: 0, gain: 2 * w * h });
 		from += w;
 	}

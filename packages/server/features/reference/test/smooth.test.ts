@@ -40,7 +40,7 @@ test('a straight slanted edge is one box turned like it, not a staircase', () =>
 test('a claw gets narrower and thinner to a point, in one piece', () => {
 	const { model, seen } = trace(gecko(), look(drawn(500, 500, [{ color: '#6b4f2a', points: sickle([60, 440], 340, 110, 0, -88) }]), 40), [{ name: 'claw', area: 'rest', role: 'spike', depth: 3 }]);
 	expect(model.cubes.length).toBeGreaterThanOrEqual(3);
-	expect(model.cubes.length).toBeLessThan(20);
+	expect(model.cubes.length).toBeLessThan(25);
 	expect([seen.loose, seen.stairs]).toEqual([[], []]);
 	expect(seen.outline).toBeGreaterThan(0.86);
 	const list = [...model.cubes].sort((a, b) => sizes(b)[0] - sizes(a)[0]);

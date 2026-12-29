@@ -143,6 +143,20 @@ export function faceted(corners: readonly Point[], step: number, short = 1.2): P
 	});
 }
 
+/** Boxes that only fill a hole, no larger than the hole: a long strip across the part for one slit would show its end somewhere else. */
+export function plugs(list: readonly Slab[], like: Omit<Raster, 'v'>, open: (k: number) => boolean): Slab[] {
+	const done = new Set<number>();
+	return list.flatMap((slab) => {
+		const cells = cellsIn(slab, like).filter((k) => open(k) && !done.has(k));
+		if (cells.length < 0.15 * like.s * like.s) return [];
+		cells.forEach((k) => done.add(k));
+		const a = rad(slab.angle), [c, s] = [Math.cos(a), Math.sin(a)], local = cells.map((k): Point => { const [x, y] = [like.x0 + ((k % like.w) + 0.5) / like.s - slab.x, like.y0 + (Math.floor(k / like.w) + 0.5) / like.s - slab.y]; return [x * c + y * s, y * c - x * s]; });
+		const [[u1, u2], [v1, v2]] = [slab.w, slab.h].map((size, i) => { const all = local.map((p) => p[i]), low = Math.max(-size / 2, all.reduce((m, v) => Math.min(m, v), Infinity) - 0.5), high = Math.min(size / 2, all.reduce((m, v) => Math.max(m, v), -Infinity) + 0.5); return high - low < 0.8 && size >= 0.8 ? [Math.max(-size / 2, Math.min(size / 2 - 0.8, (low + high) / 2 - 0.4)), Math.max(-size / 2, Math.min(size / 2 - 0.8, (low + high) / 2 - 0.4)) + 0.8] : [low, high]; });
+		const [u, v] = [(u1 + u2) / 2, (v1 + v2) / 2];
+		return [{ ...slab, x: slab.x + u * c - v * s, y: slab.y + u * s + v * c, w: u2 - u1, h: v2 - v1 }];
+	});
+}
+
 /** Distance of every cell to the nearest cell where `edge` is set, in pixels. Two sweeps, exact enough for a few pixels. */
 export function distance({ w, h, s }: Pick<Raster, 'w' | 'h' | 's'>, edge: (k: number) => boolean): Float32Array {
 	const out = Float32Array.from({ length: w * h }, (_, k) => (edge(k) ? 0 : 1e6)), D = Math.SQRT2;

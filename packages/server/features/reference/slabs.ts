@@ -6,7 +6,7 @@ import { boards, ring, roundOf, upright, type Round } from './round.ts';
 import { holds } from './picture.ts';
 import type { Body, Side } from './relief.ts';
 import type { PartInput, Role } from './schema.ts';
-import { areaOf, cellsIn, cover, distance, faceted, fill, loopsOf, runsOf, type Point, type Raster, type Slab } from './smooth.ts';
+import { areaOf, cellsIn, cover, distance, faceted, fill, loopsOf, runsOf, plugs, type Point, type Raster, type Slab } from './smooth.ts';
 import type { Reading } from './state.ts';
 
 /** Cells per model pixel. A quarter of a pixel is less than anybody sees on an edge. */
@@ -100,17 +100,18 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 
 	/** How far a thicker part around a disc hides its corners, or 0. */
 	const framed = (n: number, { at: [x, y], r }: Round) => {
-		let reach = Infinity;
+		let [reach, edge] = [Infinity, 0];
 		for (let a = 0; a < 48; a++) {
 			const [c, s] = [Math.cos((a * Math.PI) / 24), Math.sin((a * Math.PI) / 24)];
 			let d = r;
 			for (; d < r + 12; d += 0.25) {
 				const v = owner[Math.floor((y + d * s - like.y0) * S) * like.w + Math.floor((x + d * c - like.x0) * S)] ?? -1;
 				if (v !== n && (v < 0 || parts[v].body.depth <= parts[n].body.depth)) break;
+				if (v === n) edge = Math.max(edge, d);
 			}
 			reach = Math.min(reach, d);
 		}
-		return reach > r + 1 ? reach - 0.5 : 0;
+		return reach > r + 1 ? { reach: reach - 0.5, edge: Math.min(edge, r + 1) } : undefined;
 	};
 	interface Layer { part: number; level: number; depth: number; list: Slab[]; whole?: boolean; again?: (open: (k: number) => boolean) => Slab[]; tidy?: (list: Slab[]) => Slab[] }
 	const middle = mirrorOf(filled, like), layers: Layer[] = [], arms: { own: Uint8Array; list: Slab[] }[] = [], thickness: Float32Array[] = parts.map(() => new Float32Array(0)), rounds: (Round | undefined)[] = [];
@@ -178,7 +179,7 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 			// Slits between the boxes, once it is known which boxes there are.
 			const again = (open: (k: number) => boolean) => {
 				const room = Uint8Array.from(own, (on, k) => Number((on && free[k] > 0.5) || under?.[k])), v = Float32Array.from(own, (on, k) => ((on || (room[k] && beside[k] < 0.5)) && open(k) ? (free[k] > 0.4 ? 4 : 0.1) : 0));
-				return v.some((worth) => worth > 1) ? cover({ loops, under: { ...like, v: room }, worth: { ...like, v }, least: 0.8, most: 8, ...(line === undefined ? {} : { mirror: line }), ...(options.step ? { step: options.step, slack: options.slack } : {}) }) : [];
+				return v.some((worth) => worth > 1) ? plugs(cover({ loops, under: { ...like, v: room }, worth: { ...like, v }, least: edged ? 0.3 : 0.8, most: 8, ...(line === undefined ? {} : { mirror: line }), ...(options.step ? { step: options.step, slack: options.slack } : {}) }), like, (k) => v[k] > 1) : [];
 			};
 			if (edged && !level) {
 				layers.push({ part: n, level, depth, list: facets(), whole: true, again });
@@ -186,8 +187,8 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 			}
 			const disc = level ? rounds[n] && { ...rounds[n]!, r: rounds[n]!.r - inset } : rounds[n];
 			if (disc && (!level || disc.r > 1)) {
-				const reach = !level && !disc.hole && framed(n, disc);
-				layers.push({ part: n, level, depth, list: reach ? boards(disc, reach) : ring(disc), whole: true, ...(level ? {} : { again }) });
+				const frame = level || disc.hole ? undefined : framed(n, disc);
+				layers.push({ part: n, level, depth, list: frame ? boards(disc, frame.reach, frame.edge) : ring(disc), whole: true, ...(level ? {} : { again }) });
 				continue;
 			}
 			// Then as a hand would: a little out here for a little in there, and what adds nothing goes.
@@ -211,6 +212,8 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 	const slabs: DeepSlab[][] = parts.map(() => []), covered = new Uint8Array(size);
 	const chosen = layers.map(({ list }, l) => list.slice(0, taken[l]));
 	layers.forEach(({ tidy }, l) => tidy && (chosen[l] = tidy(chosen[l])));
+	// Where a part ends at a thicker one it runs a little into it: no hair of light between a shaft and its socket.
+	layers.forEach(({ part, level, whole }, l) => { if (!level && !whole && !tops[part]) for (const slab of chosen[l]) reachInto(slab, (x, y) => { const v = owner[Math.floor((y - like.y0) * S) * like.w + Math.floor((x - like.x0) * S)] ?? -1; return v >= 0 && v !== part && parts[v].body.depth >= parts[part].body.depth; }); });
 	parts.forEach((_, n) => loose(chosen.filter((_list, l) => layers[l].part === n), like));
 	for (const slab of chosen.flat()) for (const k of cellsIn(slab, like, 0.02)) covered[k] = 1;
 	layers.forEach(({ again }, l) => again && chosen[l].push(...again((k) => !covered[k])));
@@ -340,6 +343,18 @@ function mirrorOf(own: ArrayLike<number> & { forEach(see: (v: number, k: number)
 		if (same > most) [most, line] = [same, sum];
 	}
 	return most / (2 * count - most) < 0.9 ? undefined : x0 + (line + 1) / 2 / s;
+}
+/** Every end of a box that lies at another part, or just before it, goes on into that one. */
+function reachInto(slab: Slab, other: (x: number, y: number) => boolean, by = 0.4): void {
+	const a = (slab.angle * Math.PI) / 180, [c, s] = [Math.cos(a), Math.sin(a)];
+	for (const [u, v] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+		const long = u ? slab.w / 2 : slab.h / 2, wide = u ? slab.h : slab.w;
+		if (![-0.4, -0.2, 0, 0.2, 0.4].every((t) => { const [i, j] = u ? [u * (long + by), t * wide] : [t * wide, v * (long + by)]; return other(slab.x + i * c - j * s, slab.y + i * s + j * c); })) continue;
+		if (u) slab.w += by;
+		else slab.h += by;
+		slab.x += ((u * c - v * s) * by) / 2;
+		slab.y += ((u * s + v * c) * by) / 2;
+	}
 }
 /** Symmetric across, and much wider than it is high in its middle: two arms that meet there. */
 function bowed(own: Uint8Array, { w, s, x0 }: Omit<Raster, 'v'>, line: number): boolean {
