@@ -180,6 +180,17 @@ test('the brief is merged, shown and asked for', async () => {
 	expect((await run('bb_brief', { idea: 'x' })).error!.code).toBe('BAD_INPUT');
 });
 
+test('the level of detail comes with what it asks for, by stage and kind', async () => {
+	const { run, bridge } = bench(toad());
+	expect((await run('bb_brief', { idea: 'A toad under a lantern', stage: 'form' })).text).toMatch(/Detail standard: As few cubes[^]*12 to 30 cubes, checks speak up above 40/);
+	const boss = await run('bb_brief', { detail: 'showpiece' });
+	expect(bridge.snapshot.meta.brief).toMatchObject({ detail: 'showpiece' });
+	expect(boss.text).toMatch(/Detail showpiece:[^]*one region per call[^]*above 220/);
+	expect(boss.next).not.toContain('ramps');
+	expect((await run('bb_brief', { limits: { cubes: 120 } })).text).toContain('above 120');
+	expect((await run('bb_brief', { detail: 'epic' })).error!.code).toBe('BAD_INPUT');
+});
+
 test('a review can be narrowed down and says what remains to judge', async () => {
 	const { run } = bench(withDefect('geo.floating'));
 	expect((await run('bb_review', { rules: ['tex'] })).text).not.toContain('geo.');
@@ -188,6 +199,6 @@ test('a review can be narrowed down and says what remains to judge', async () =>
 	expect((await run('bb_review', { parts: ['nose'] })).error!.code).toBe('NOT_FOUND');
 	expect((await run('bb_review', { rules: ['taste'] })).error!.code).toBe('BAD_INPUT');
 	const clean = await bench(toad()).run('bb_review', { stage: 'final' });
-	expect(clean.text).toMatch(/44 checks: 0 errors, 0 tells, 0 notes/);
+	expect(clean.text).toMatch(/46 checks: 0 errors, 0 tells, 0 notes/);
 	expect(clean.next).toContain('judge by eye');
 });

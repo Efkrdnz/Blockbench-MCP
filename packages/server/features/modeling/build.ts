@@ -6,6 +6,7 @@ import { apart, findJoint, pickSupport, type Joint, type JointHint, type Part } 
 import { mirrorPart, sideOf, twinOf } from './mirror.ts';
 import { isCore, plainName, sided } from './names.ts';
 import { boneAngles, checkBounds, cubeAngles, limitsOf, onGrid, Snaps, wholeSize, type Limits } from './snap.ts';
+import { spreadChains, spreadCubes, trimNames, trimPiece } from './rows.ts';
 import type { BuildInput } from './schema.ts';
 import { add, centreOf, map3, round, same, SIDE, sizeOf, subtract, tidy, TOUCH } from './space.ts';
 
@@ -23,21 +24,26 @@ export function planBuild(snapshot: Snapshot, asked: BuildInput): Plan {
 	const snaps = new Snaps();
 	const lines: string[] = [];
 	const { exact, replace } = asked;
-	if (!asked.bones.length && !asked.cubes.length && !asked.chain.length) throw new ToolError('BAD_INPUT', 'Nothing to build: bones, cubes and chain are empty.');
-	const input = exact ? asked : plainNames(asked, snaps);
+	if (!asked.bones.length && !asked.cubes.length && !asked.chain.length && !asked.trim.length) throw new ToolError('BAD_INPUT', 'Nothing to build: bones, cubes, chain and trim are empty.');
+	const named = exact ? asked : plainNames(asked, snaps);
+	const { cubes: rows, aside } = spreadCubes(named.cubes);
+	const input = { ...named, cubes: rows, chain: spreadChains(named.chain) };
 	const chains = input.chain.map((item) => planChain(item, limits, snapshot.project.eulerOrder, snaps));
-	const bones = [...input.bones, ...chains.flatMap((chain) => chain.bones)], cubes = [...input.cubes, ...chains.flatMap((chain) => chain.cubes)];
+	const bones = [...input.bones, ...chains.flatMap((chain) => chain.bones)], cubes = inOrder([...input.cubes, ...chains.flatMap((chain) => chain.cubes)]);
 	/** Worked out here, so nothing about it may be rounded. */
-	const worked = new Set<object>([...bones.slice(input.bones.length), ...cubes.slice(input.cubes.length)]);
-	lines.push(...chains.flatMap((chain) => chain.lines));
+	const worked = new Set<object>(chains.flatMap((chain) => [...chain.bones, ...chain.cubes]));
+	// The copies of a row have the same to say as the first one.
+	const row = (name: string) => named.chain.find((item) => item.repeat && name.startsWith(`${item.name}_`) && !input.chain.some((own) => own === item))?.name ?? name;
+	const speaking = chains.filter((_chain, i) => input.chain.findIndex(({ name }) => row(name) === row(input.chain[i].name)) === i);
+	lines.push(...speaking.flatMap((chain) => chain.lines));
 
 	// 1. bones, still without joints
 	const places: { node: DraftNode; index: number }[] = [];
-	const named: DraftBone[] = [];
+	const built: DraftBone[] = [];
 	const joints: { bone: DraftBone; hint: JointHint }[] = [];
 	const mirrors: (DraftBone | DraftCube)[] = [];
 	for (const item of bones) {
-		if (named.some((bone) => bone.name === item.name)) throw new ToolError('BAD_INPUT', `Two bones are called "${item.name}".`, 'Every bone needs its own name.');
+		if (built.some((bone) => bone.name === item.name)) throw new ToolError('BAD_INPUT', `Two bones are called "${item.name}".`, 'Every bone needs its own name.');
 		const old = draft.taken('bone', item.name) as DraftBone | undefined;
 		if (old && !replace) throw new ToolError('BAD_INPUT', `There already is a bone ${draft.ref(old)}.`, 'To add cubes put its handle in `bone`. To rebuild it pass replace: true. To change it use bb_edit.');
 		const parent = parentFor(draft, item.parent, old);
@@ -53,20 +59,22 @@ export function planBuild(snapshot: Snapshot, asked: BuildInput): Plan {
 		if (!item.pivot || item.joint) joints.push({ bone, hint: item.joint ?? 'auto' });
 		if (item.mirror) mirrors.push(bone);
 		if (item.index !== undefined) places.push({ node: bone, index: item.index });
-		named.push(bone);
+		built.push(bone);
 	}
 
 	// 2. cubes
 	const listed = new Set<string>(), unknown = new Map<string, string[]>();
-	for (const item of cubes) {
-		const given = exact || worked.has(item);
+	// A border is measured on the cube it belongs to, so it comes when that one stands.
+	const borders = input.trim.flatMap((item) => trimNames(item).map((_name, i) => () => trimPiece(draft, item, i)));
+	for (const next of [...cubes.map((item) => () => item), ...borders]) {
+		const item = next(), given = exact || worked.has(item) || !cubes.includes(item);
 		const old = draft.taken('cube', item.name) as DraftCube | undefined;
 		if (old && (listed.has(old.uuid) || !replace) && !exact) {
 			throw new ToolError('BAD_INPUT', `There already is a cube ${draft.ref(old)}.`, listed.has(old.uuid) ? 'Every cube needs its own name.' : 'Change it with bb_edit, or rebuild it with replace: true.');
 		}
 		const reuse = replace ? candidate(draft, item, listed, exact) : undefined;
 		const parent = parentFor(draft, item.bone, reuse);
-		const { from, size } = placeCube(draft, item, snaps, given);
+		const placed = placeCube(draft, item, snaps, given), { size } = placed, from = add(placed.from, aside.get(item) ?? [0, 0, 0]);
 		const to = tidy(add(from, size));
 		const cube = reuse ?? draft.insert(draft.newCube({ name: item.name, parent, from, to }));
 		if (reuse) {
@@ -97,8 +105,9 @@ export function planBuild(snapshot: Snapshot, asked: BuildInput): Plan {
 	if (replace) {
 		// The other side is made again further down. Its cubes stay, so that they keep their place on the texture.
 		const twins = new Set(mirrors.flatMap((node) => sided(node.name).twin ?? []));
-		for (const { name, mirror } of input.chain) for (const own of mirror ? [name, sided(name).twin ?? name] : [name]) dropOldChain(draft, own, new Set([...bones, ...cubes].map((item) => (own === name ? item.name : (sided(item.name).twin ?? '')))));
-		for (const bone of named) for (const child of draft.childrenOf(bone.uuid)) if (child.kind === 'cube' && !listed.has(child.uuid) && !twins.has(child.name)) draft.remove(child);
+		const families = [...input.chain, ...named.chain.filter((item) => item.repeat), ...named.cubes.filter((item) => item.repeat), ...input.trim], now = new Set([...bones, ...cubes, ...input.trim.flatMap((item) => trimNames(item).map((name) => ({ name })))].map(({ name }) => name));
+		for (const { name, mirror } of families) for (const own of mirror ? [name, sided(name).twin ?? name] : [name]) dropOldRow(draft, own, own === name ? now : new Set([...now].map((part) => sided(part).twin ?? '')));
+		for (const bone of built) for (const child of draft.childrenOf(bone.uuid)) if (child.kind === 'cube' && !listed.has(child.uuid) && !twins.has(child.name)) draft.remove(child);
 	}
 
 	lines.push(...chains.flatMap(({ roots }) => peeking(draft, roots)));
@@ -107,7 +116,7 @@ export function planBuild(snapshot: Snapshot, asked: BuildInput): Plan {
 	lines.push(...settleJoints(draft, joints));
 
 	// 4. the other side
-	lines.push(...sideMistakes(draft, limits, [...named, ...draft.cubes.filter((cube) => listed.has(cube.uuid))]));
+	lines.push(...sideMistakes(draft, limits, [...built, ...draft.cubes.filter((cube) => listed.has(cube.uuid))]));
 	for (const part of mirrors) {
 		if (mirrors.some((outer) => outer !== part && draft.inside(part, outer.uuid))) continue;
 		const { overlap, kept } = mirrorPart(draft, part, { snaps, mayRename: true });
@@ -119,9 +128,18 @@ export function planBuild(snapshot: Snapshot, asked: BuildInput): Plan {
 	const folders = bones.length && !limits.bones ? ['Bones are only folders in this format: they group cubes in the outliner and never turn.'] : [];
 	const change = draft.change(input.label);
 	if (replace) lines.push(...rebuilt(draft, change));
-	return { change, snaps, lines, once: [...folders, ...outerFaces(draft), ...chains.flatMap(({ hints }) => hints)] };
+	return { change, snaps, lines, once: [...folders, ...outerFaces(draft), ...speaking.flatMap(({ hints }) => hints)] };
 }
 
+/** As listed, except that a cube waits for the one it stands on, which may be part of a chain. */
+function inOrder(cubes: BuildInput['cubes']): BuildInput['cubes'] {
+	const waiting = [...cubes], out: BuildInput['cubes'] = [];
+	while (waiting.length) {
+		const names = new Set(waiting.map(({ name }) => name)), next = waiting.findIndex(({ name, on }) => !on || on.cube === name || !names.has(on.cube));
+		out.push(...waiting.splice(Math.max(0, next), 1));
+	}
+	return out;
+}
 /** Names as Java and the outliner like them, wherever this call mentions them. */
 function plainNames(input: BuildInput, snaps: Snaps): BuildInput {
 	const plain = new Map<string, string>();
@@ -130,16 +148,17 @@ function plainNames(input: BuildInput, snaps: Snaps): BuildInput {
 		plain.set(item.name, name);
 		return { ...item, name };
 	};
-	const out = { ...input, bones: input.bones.map(rename('bone')), cubes: input.cubes.map(rename('cube')), chain: input.chain.map(rename('cube')) };
+	const out = { ...input, bones: input.bones.map(rename('bone')), cubes: input.cubes.map(rename('cube')), chain: input.chain.map(rename('cube')), trim: input.trim.map(rename('cube')) };
 	const known = <T extends string | null | undefined>(ref: T) => (ref && plain.has(ref) ? (plain.get(ref) as T) : ref);
 	for (const item of out.bones) item.parent = known(item.parent);
-	for (const item of [...out.cubes, ...out.chain]) item.bone = known(item.bone);
+	for (const item of [...out.cubes, ...out.chain, ...out.trim]) item.bone = known(item.bone);
 	for (const item of out.cubes) if (item.on) item.on = { ...item.on, cube: known(item.on.cube) };
+	for (const item of out.trim) item.cube = known(item.cube);
 	return out;
 }
-/** A chain that is built again with fewer cubes, or as a blade, loses the rest. */
-function dropOldChain(draft: Draft, name: string, now: Set<string>): void {
-	const own = new RegExp(`^${name.replace(/[^\w]/g, '\\$&')}_(edge_)?\\d+$`);
+/** A chain or a row that is built again with fewer cubes, or as a blade, loses the rest. */
+function dropOldRow(draft: Draft, name: string, now: Set<string>): void {
+	const own = new RegExp(`^${name.replace(/[^\w]/g, '\\$&')}(_(edge_)?\\d+)+$`);
 	for (const node of [...draft.nodes.values()]) if (own.test(node.name) && !now.has(node.name) && !node.fresh && draft.nodes.has(node.uuid)) draft.remove(node);
 }
 /** The list of single changes is long and may be cut. This says that nothing got lost. */

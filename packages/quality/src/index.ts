@@ -8,6 +8,7 @@ import type { Area, Report, ReviewOptions, Rule } from './types.ts';
 
 export type { Area, Report, ReviewOptions, Rule } from './types.ts';
 export { gatherFacts, type Facts } from './facts.ts';
+export { DETAIL, detailOf, LEVELS, type Detail, type Level } from './detail.ts';
 
 export const RULES: readonly Rule[] = [...geometryRules, ...uvRules, ...textureRules, ...animationRules];
 export const AREAS: readonly Area[] = ['geometry', 'uv', 'texture', 'animation'];

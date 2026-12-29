@@ -18,12 +18,20 @@ export const boneInput = z.strictObject({
 	parent: z.string().nullable().optional().describe('Handle, or name of a bone in this call. Leave out for the top level'),
 	pivot: vec3.optional().describe('Leave out: the joint is found where the part meets its parent'),
 	joint: joint.optional().describe('Which edge of that place is the hinge, e.g. back for a jaw. Default auto'),
-	rotation: vec3.optional().describe('Resting angle in degrees'),
+	rotation: vec3.optional().describe('Resting angle in degrees. +x lifts the front, +y turns to its own left, +z lowers its own left side'),
 	mirror: z.boolean().optional().describe('Also make the other side, with everything in this bone'),
 	index: z.number().int().min(0).optional().describe('Position in the outliner'),
 	visible: hidden,
 	export: hidden,
 });
+const repeat = z.strictObject({
+	count: z.number().int().min(2).max(32),
+	step: vec3.optional().describe('From one copy to the next'),
+	around: z.strictObject({ center: vec3, axis: z.enum(['x', 'y', 'z']), degrees: z.number().min(-360).max(360).default(360) }).optional().describe('Cubes, instead of `step`: a ring or an arch. The first copy stands where it is, the others turn around that point, 360 all the way round, less for an arch from the first to the last'),
+	longer: z.array(z.number().int().min(0).max(16)).min(1).max(32).optional().describe('Pixels added per copy, used in turn: [0, 1, 0, 2]. Grows away from what it stands on. Teeth, spines and fingers are never all equal'),
+	turn: vec3.optional().describe('Cubes: degrees from one copy to the next, the middle one keeps `rotation`: a fan'),
+	skip: z.array(z.number().int().min(1)).optional().describe('Copies left out, counted from 1: a missing tooth'),
+}).optional().describe('A row of the same thing, called name_1, name_2, ... With `on` the whole row is centred there');
 export const cubeInput = z.strictObject({
 	name: z.string().min(1).describe('What it is: snout, left_ear, lid'),
 	bone: z.string().nullable().optional().describe('Bone it belongs to: handle, or name from this call'),
@@ -33,10 +41,11 @@ export const cubeInput = z.strictObject({
 		.strictObject({ cube: z.string(), side: z.enum(SIDES), shift: vec3.optional() })
 		.optional()
 		.describe('Instead of `from`: centred on that side of another cube, then moved by `shift`'),
-	rotation: vec3.optional(),
+	rotation: vec3.optional().describe('As for bones'),
 	pivot: vec3.optional().describe('Point the cube itself turns around. Default: its centre'),
 	inflate: z.number().optional().describe('Grows it on all sides without changing its UV, e.g. 0.25 for a second skin. Not against flicker: it moves the outline too'),
 	mirror: z.boolean().optional().describe('Also make the other side, e.g. eyes inside one head bone'),
+	repeat,
 	uv: vec2.optional().describe('Box UV offset. Leave out: bb_uv lays everything out'),
 	index: z.number().int().min(0).optional(),
 	// The rest only appears in exported specs.
@@ -74,6 +83,17 @@ export const chainInput = z.strictObject({
 	edge: z.enum(['outer', 'center', 'inner']).optional().describe('What runs on without a step while it gets thinner. Default outer (away from `toward`), center with bones'),
 	bones: z.boolean().optional().describe('A bone per segment, each inside the one before: for tails and tentacles that move'),
 	mirror: hidden,
+	repeat,
+});
+export const trimInput = z.strictObject({
+	name: z.string().min(1).describe('What it is: shoulder_rim, lid_band'),
+	cube: z.string().describe('The plate, lid or panel it borders: handle, or name from this call'),
+	side: z.enum(SIDES).describe('Which side of that cube'),
+	edges: z.array(z.enum(SIDES)).min(1).max(4).optional().describe('Only along these edges, e.g. ["bottom"]. Default: all four'),
+	width: z.number().int().min(1).max(8).default(1),
+	proud: z.number().int().min(1).max(8).default(1).describe('How far it stands in front'),
+	bone: z.string().nullable().optional().describe('Default: that of the cube'),
+	mirror: hidden,
 });
 
 export const buildInput = {
@@ -81,6 +101,7 @@ export const buildInput = {
 	bones: z.array(boneInput).default([]).describe('Parents before children'),
 	cubes: z.array(cubeInput).default([]),
 	chain: z.array(chainInput).default([]).describe('Bent, tapering rows of cubes: horn, fang, tusk, tail, claw, branch. Each needs `segments` or `blade`'),
+	trim: z.array(trimInput).default([]).describe('Raised borders on one side of a cube: rim of an armour plate, frame of a door, band of a lid. Follows the angle of the cube'),
 	replace: z.boolean().default(false).describe('Bones and cubes that already exist under these names are reshaped in place, keeping animations and textures. Cubes of those bones that are not listed are removed.'),
 	exact,
 };

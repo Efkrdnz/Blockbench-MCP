@@ -1,6 +1,6 @@
-import { stageIndex, STAGES, type Brief, type StageId } from '@bbmcp/contract';
+import { stageIndex, STAGES, type Brief, type Snapshot, type StageId } from '@bbmcp/contract';
 import { stage as stageSchema } from '@bbmcp/contract/schemas';
-import { review } from '@bbmcp/quality';
+import { DETAIL, detailOf, gatherFacts, LEVELS, review } from '@bbmcp/quality';
 import { defineTool, z } from '../../core/api.ts';
 import { isPainting, requireOutline } from './gates.ts';
 
@@ -33,6 +33,7 @@ export const brief = defineTool({
 	description: [
 		'Writes down what is being made before the first cube, and says which stage the work is in. Fill it in from what the user asked for; ask them only about what changes the design. Fields you leave out stay as they are. Without arguments it shows the brief.',
 		`stage moves the work on (or back, always allowed): ${STAGES.join(', ')}. Checks depend on it: nobody complains about a missing texture during blockout. Moving to colour_block or later needs a look at the silhouette of the current shape first.`,
+		'detail follows the user\'s words and moves the whole work with it: how much form to build, when checks speak up, what the texture needs. Nothing said means standard.',
 		'limits records exceptions you agreed on, so that checks respect them.',
 	].join('\n'),
 	scope: 'project',
@@ -40,6 +41,7 @@ export const brief = defineTool({
 	input: {
 		idea: line(300, 'One sentence: what it is, and what makes it this one. "A toad that wears a broken lantern as a hat"'),
 		scale: line(120, 'Size next to a player or block, e.g. "waist high, 1.5 blocks long"'),
+		detail: z.enum(DETAIL).optional().describe('How much form the user wants, from their words in any language. plain: "simple", "vanilla style", many of them at once. standard: nothing said. detailed: "detailed", "more detail", or they list parts such as armour, fingers, teeth. showpiece: a boss, a hero item, "as detailed as possible". Do not raise it by yourself'),
 		shapes: z.array(z.string().min(2).max(80)).min(1).max(4).optional().describe('The one or two forms that carry the silhouette'),
 		focal_point: line(120, 'Where the eye goes first, e.g. "the lantern flame"'),
 		asymmetry: line(160, 'What use or story left on one side, or "none". No moss, cracks or odd boards by reflex'),
@@ -57,9 +59,9 @@ export const brief = defineTool({
 		stage: stageSchema.optional().describe('Move the work to this stage'),
 	},
 	async run({ stage, focal_point, ...rest }, ctx) {
-		const { meta, cubes } = await ctx.snapshot();
+		const snapshot = await ctx.snapshot(), { meta, cubes } = snapshot;
 		const given = Object.fromEntries(Object.entries({ ...rest, focalPoint: focal_point }).filter(([, value]) => value !== undefined)) as Partial<Brief>;
-		if (!Object.keys(given).length && !stage) return { text: show(meta.brief, meta.stage), next: meta.brief ? undefined : 'Write the brief before you build.' };
+		if (!Object.keys(given).length && !stage) return { text: show(snapshot, meta.brief, meta.stage), next: meta.brief ? undefined : 'Write the brief before you build.' };
 
 		const next: Brief = { ...meta.brief, ...given, idea: given.idea ?? meta.brief?.idea ?? '' };
 		if (given.limits) next.limits = { ...meta.brief?.limits, ...given.limits };
@@ -82,20 +84,29 @@ export const brief = defineTool({
 		else if (!meta.stage && next.idea && !cubes.length) patch.stage = 'brief';
 		await ctx.call('core.meta', { label: stage ? `Stage: ${stage}` : 'Brief', patch });
 
-		const text = [show(next, (patch.stage as StageId | undefined) ?? meta.stage)];
+		const text = [show(snapshot, next, (patch.stage as StageId | undefined) ?? meta.stage)];
 		if (open.length) text.push(`Still open from ${meta.stage}: ${[...new Set(open.map((f) => f.rule))].join(', ')}. See bb_review.`);
-		const missing = WANTED.filter(([key]) => !next[key]?.length).map(([, what]) => what);
+		// Colours can wait until the shape stands.
+		const early = stageIndex((patch.stage as StageId | undefined) ?? meta.stage) < stageIndex('uv');
+		const missing = WANTED.filter(([key]) => !next[key]?.length && !(early && key === 'ramps')).map(([, what]) => what);
 		return { text: text.join('\n'), next: missing.length ? `Worth deciding now: ${missing.slice(0, 3).join('; ')}.` : undefined };
 	},
 });
 
-function show(brief: Brief | undefined, stage: StageId | undefined): string {
+/** What the level of detail means for the work at hand. */
+function detailLine(snapshot: Snapshot, brief: Brief, stage: StageId | undefined): string {
+	const level = detailOf(brief), { form, pass, texture, usual, most } = LEVELS[level], { kind } = gatherFacts(snapshot, { stage: 'brief', brief });
+	const words = stage && stageIndex(stage) >= stageIndex('uv') ? [texture] : [form, ...(stage === 'form' && pass ? [pass] : []), `${kind === 'block' ? 'A block' : kind === 'item' ? 'An item' : 'A creature'} like this usually has ${usual[kind].join(' to ')} cubes, checks speak up above ${typeof brief.limits?.cubes === 'number' ? brief.limits.cubes : most[kind]}. That is no target.`];
+	return `Detail ${level}: ${words.join(' ')}`;
+}
+function show(snapshot: Snapshot, brief: Brief | undefined, stage: StageId | undefined): string {
 	const lines: string[] = [];
 	if (stage) lines.push(`Stage ${stage}: ${STAGE_GOAL[stage]}`);
 	if (!brief) return [...lines, 'There is no brief yet.'].join('\n');
 	const add = (label: string, value: string | undefined) => value && lines.push(`${label}: ${value}`);
 	add('Idea', brief.idea);
 	add('Scale', brief.scale);
+	lines.push(detailLine(snapshot, brief, stage));
 	add('Shapes', brief.shapes?.join(' / '));
 	add('Focal point', brief.focalPoint);
 	add('Asymmetry', brief.asymmetry);
