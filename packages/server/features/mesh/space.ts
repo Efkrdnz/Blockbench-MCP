@@ -98,10 +98,15 @@ export function trim(cubes: Placed[]): void {
 		const low = (c: Placed, x: number) => c.box.from[x], high = (c: Placed, x: number) => c.box.from[x] + c.box.size[x];
 		const deep = [0, 1, 2].map((x) => Math.min(high(a, x), high(b, x)) - Math.max(low(a, x), low(b, x)));
 		if (deep.some((v) => v <= 0.01)) continue;
-		if (![0, 1, 2].some((x) => Math.abs(low(a, x) - low(b, x)) < 0.01 || Math.abs(high(a, x) - high(b, x)) < 0.01)) continue;
+		const flush = [0, 1, 2].filter((x) => Math.abs(low(a, x) - low(b, x)) < 0.01 || Math.abs(high(a, x) - high(b, x)) < 0.01);
+		if (!flush.length) continue;
 		// Only where it sticks out to one side and keeps a whole pixel.
-		const ways = [0, 1, 2].filter((x) => b.box.size[x] - deep[x] >= 1 && (low(b, x) >= low(a, x) - 0.01 || high(b, x) <= high(a, x) + 0.01));
-		if (!ways.length) continue;
+		const ways = [0, 1, 2].filter((x) => Number.isInteger(deep[x]) && b.box.size[x] - deep[x] >= 1 && (low(b, x) >= low(a, x) - 0.01 || high(b, x) <= high(a, x) + 0.01));
+		if (!ways.length) {
+			// Half pixels cannot be cut off. A hair to the side does as well.
+			cubes[i] = { ...b, box: { from: b.box.from.map((v, x) => (flush.includes(x) ? v + 0.05 : v)) as Vec3, size: b.box.size } };
+			continue;
+		}
 		const x = ways.reduce((p, q) => (deep[q] < deep[p] ? q : p)), box = { from: [...b.box.from] as Vec3, size: [...b.box.size] as Vec3 };
 		if (high(b, x) > high(a, x)) box.from[x] += deep[x];
 		box.size[x] -= deep[x];

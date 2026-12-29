@@ -92,7 +92,12 @@ export function besides(opened: Opened, snapshot: Snapshot, meshes: Mesh[], view
 		return image;
 	});
 	const below = cams.map((camera, i) => drawView(scene, { ...camera, name: `model, ${camera.name}` }, { show, width: cell, height: heights[i], background: show === 'silhouette' ? PAPER : LIGHT, clashes: false }).image);
-	return { image: sheet([above, below]), close: closeness(opened, scene) };
+	return { image: sheet([above, below]), close: closeness(opened, whole(scene, snapshot)) };
+}
+/** A cube that is not painted yet is still there. Only planes have holes. */
+function whole(scene: Scene, { cubes }: Snapshot): Scene {
+	const planes = new Set(cubes.filter(({ from, to }) => to.some((v, k) => v === from[k])).map(({ ref }) => ref));
+	return { ...scene, faces: scene.faces.map((face) => (planes.has(scene.parts[face.part].ref) ? face : { ...face, bitmap: null })) };
 }
 function closeness(opened: Opened, scene: Scene): Closeness[] {
 	const views = ['front', 'left', 'top'], { cameras: cams, heights } = cameras(opened, views, 200, 3, [...scenePoints(scene)]);

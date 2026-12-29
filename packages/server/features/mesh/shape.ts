@@ -57,7 +57,7 @@ export async function shape(ctx: ToolContext, memory: Memory, { label, cubes }: 
 			...result,
 			text: [`${count} cubes in ${casts.length} bones, level ${detail} (usual ${LEVELS[detail].usual[kind].join(' to ')}).`, ...(told.length ? [`Not plain boxes: ${told.join('; ')}.`] : []), ...plan.lines, result.text].join('\n'),
 			snapped: plan.snaps.list,
-			next: `Judge the lower row as an art director: does it read at once, does every cube earn its place, does something stick out oddly? Too few or too many: detail in bb_brief, or cubes per part with bb_mesh parts, set. ${texture ? '' : `${snapshot.project.format === 'java_block' ? 'Then bb_uv trim, ' : 'Then '}bb_cast colour.`}`,
+			next: `Judge the lower row as an art director: does it read at once, does every cube earn its place, does something stick out oddly? Too few or too many: detail in bb_brief, or cubes per part with bb_mesh parts, set. ${snapshot.project.format === 'java_block' && !texture ? 'Then bb_uv trim, ' : 'Then '}bb_cast colour${texture ? ': only the planes have their picture so far, the rest is not painted yet, whatever the findings say' : ''}.`,
 		};
 	}
 	throw new ToolError('USER_BUSY', 'The model kept changing while this was being prepared. Nothing was changed.', 'Wait a few seconds and call again.');

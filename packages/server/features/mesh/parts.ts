@@ -59,6 +59,11 @@ export function edit(opened: Opened, edits: Edits): string[] {
 			const mirror = new Set(pool.flatMap((p) => p.cells)), twins = inside.map((i) => across(volume, i)).filter((i) => mirror.has(i));
 			if (twins.length) take(other(name), twins, pool);
 		}
+		// Horns go with the head that was cut from the neck they hung on.
+		for (const p of work.parts) {
+			const old = pool.find((one) => one.name === p.parent && one.cells.length), fresh = [name, ...(both ? [other(name)] : [])].filter((one) => one !== p.name && work.parts.some((q) => q.name === one));
+			if (old && p.name !== name && !fresh.includes(p.name) && p !== old) p.parent = nearest(work, p, [old.name, ...fresh], volume) ?? p.parent;
+		}
 	}
 	for (const { part, lines } of edits.split ?? []) {
 		const source = find(work, part), sources = symmetric && other(part) !== part ? [source, ...work.parts.filter((p) => p.name === other(part))] : [source];
