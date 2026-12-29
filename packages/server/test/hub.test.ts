@@ -110,3 +110,13 @@ test('without Blockbench the message says why', async () => {
 	await until(() => client.refused !== undefined);
 	await expect(client.ready()).rejects.toMatchObject({ message: expect.stringContaining('not paired') });
 });
+
+test('a call that takes long is told to wait, not to repeat the change or to look for a dialog first', async () => {
+	const client = link('ai');
+	await until(() => client.hosting);
+	await raw(plugin());
+	await client.ready();
+	await expect(client.request({ instance: 'window-1', method: 'x.slow', params: {} }, 40)).rejects.toMatchObject({
+		code: 'NO_BLOCKBENCH', message: expect.stringContaining('still working'), next: expect.stringMatching(/^Do not send it again.*bb_context/),
+	});
+});

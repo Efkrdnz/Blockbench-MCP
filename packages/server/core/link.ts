@@ -166,7 +166,7 @@ export class Link implements Bridge {
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				this.#pending.delete(id);
-				reject(new ToolError('NO_BLOCKBENCH', `Blockbench did not answer within ${Math.round(timeout / 1000)} seconds.`, 'It may be showing a dialog that blocks it: ask the user to look. Then call bb_context before repeating a change.'));
+				reject(new ToolError('NO_BLOCKBENCH', `Blockbench did not answer within ${Math.round(timeout / 1000)} seconds. It is probably still working on this call, and the change will still be made.`, 'Do not send it again. Wait a moment, then call bb_context: it shows whether the change has arrived. Only if that gets no answer either, something in Blockbench may be blocking it: ask the user to look.'));
 			}, timeout);
 			this.#pending.set(id, { resolve, reject, timer });
 			socket.send(encode({ ...request, t: 'req', id }));
