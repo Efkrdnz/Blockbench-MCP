@@ -95,7 +95,7 @@ export const CUTOUTS: Record<string, Material> = {
 			'Gaps start in the lower half. A gap between every hair makes a broom.',
 		].join('\n'),
 	},
-	foliage: {
+	leaves: {
 		ramp: ['#1d3b2a', '#2c5531', '#437338', '#649142', '#90b356'],
 		good: [
 			'......dd........',
