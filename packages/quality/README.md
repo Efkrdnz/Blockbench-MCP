@@ -7,7 +7,7 @@ The judge. Pure rules over a snapshot: same model, same answer, no Blockbench im
 - **tell**: looks generated. Fix it, or waive it with a reason that the user can read.
 - **note**: worth knowing, never pushed at the AI after a change, listed by `bb_review`.
 
-`RULES` in `src/index.ts` holds all 49 with an `about` line each. A rule never rewards quantity: no minimum of cubes, colours or keys.
+`RULES` in `src/index.ts` holds all 50 with an `about` line each. A rule never rewards quantity: no minimum of cubes, colours or keys.
 
 | File | Holds |
 |---|---|
@@ -50,6 +50,22 @@ Later changes to the shape rules, measured again on 67 vanilla mobs and the same
 - `geo.subpixel` lets turned cubes and those that touch one sit between the pixels. It also finds box UV cubes a hair under a whole size, which GeckoLib rounds down.
 - Cubes that continue each other in a curve (turned, touching, one axis in common) may have crooked and many angles.
 - `geo.zfight` counts no face that lies inside another cube, even if that cube has its hidden side switched off.
+
+## Thickness
+
+`geo.thick` compares weapons and thin body parts with hand-made ones (`src/slim.ts`). Measured in December 2026, numbers only, as a share of the
+length: 22 weapons with a blade or point from Soulslike Weaponry (CC0), cut into 48 slices.
+
+| Seen from the edge | Middle | Most |
+|---|---|---|
+| Blade, usual thickness of the slices | 3 to 4% | 6% on small ones of 17 px, where it is 1 px |
+| Thickest place, usually the guard | 5 to 8% | 12% on small ones |
+
+Two of the 22 are above the limits, a saw blade and a mace. The first purple swords of our own trials had guards of 11 to 14%. `slim()` gives a usual and
+a highest thickness for blade, guard, grip and claw, the usual one with half of what goes beyond 48 px; `bb_trace` builds the usual one. The round guard of a katana is as deep as wide, so only a lump of five
+slices counts. Hammers, staffs, guns and shields are left out, and so is what bosses hold: 5 of 9 of those are slabs by hand too.
+In vanilla ears are 1 px, fins 0 to 1, wing skin 0, capes 0 to 1; none of 168 creature and entity models made by hand is above the limit for thin parts. Rods inside a wing may be thicker. Whether names can be read decides what is judged: a sword
+whose project, bones and brief never say so is not looked at.
 
 ## Detail levels
 

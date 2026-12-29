@@ -11,6 +11,8 @@ export type { Area, Report, ReviewOptions, Rule } from './types.ts';
 export { buried, gatherFacts, type Facts } from './facts.ts';
 export { DETAIL, detailOf, LEVELS, type Detail, type Level } from './detail.ts';
 
+export { slices, slim, SLIM, type SlimPart } from './slim.ts';
+
 export const RULES: readonly Rule[] = [...geometryRules, ...uvRules, ...textureRules, ...flatRules, ...animationRules];
 export const AREAS: readonly Area[] = ['geometry', 'uv', 'texture', 'animation'];
 const WEIGHT = { error: 0, tell: 1, note: 2 };

@@ -3,6 +3,7 @@ import { apply, boneTransforms, FACES, rotation } from './contract.ts';
 import { DETAIL, detailOf, LEVELS } from './detail.ts';
 import { contains, dot, pointOn, type CubeFacts, type FaceFacts, type Facts } from './facts.ts';
 import { boxOf, outlines, overlapDepth, sharedPlanes, type Clash } from './space.ts';
+import { thickRule } from './slim.ts';
 import type { Finding, Rule, Severity } from './types.ts';
 
 export const num = (value: number, digits = 2) => String(Number(value.toFixed(digits)));
@@ -551,4 +552,4 @@ const naming: Rule = {
 	},
 };
 
-export const geometryRules: Rule[] = [bounds, zfight, angles, budget, useless, subpixel, manyAngles, floating, sameSize, bareSides, thinLimb, slabLimb, smallHead, pivots, naming, symmetry];
+export const geometryRules: Rule[] = [bounds, zfight, angles, budget, useless, subpixel, manyAngles, floating, sameSize, bareSides, thickRule, thinLimb, slabLimb, smallHead, pivots, naming, symmetry];

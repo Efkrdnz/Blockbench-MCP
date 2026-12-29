@@ -47,6 +47,12 @@ const figure = (head: [number, number, number], legs: number, arm = 4): ModelSpe
 });
 /** The same model with a wish for more or less detail in its brief. */
 const atLevel = (detail: string, make: () => Snapshot) => after(make, (s) => void (s.meta.brief = { idea: 'x', ...s.meta.brief, detail } as Brief));
+/** 44 px long: thickness of the blade, the guard and its claw. */
+const sword = (blade: number, guard: number, claw: number): ModelSpec => {
+	const part = (name: string, x: number, y: number, w: number, h: number, d: number) => ({ name, bone: 'sword', from: [x, y, -d / 2] as [number, number, number], size: [w, h, d] as [number, number, number] });
+	return { target: 'geckolib4.item', bones: [{ name: 'sword', pivot: [0, 0, 0] }], parts: [part('grip', -1, 0, 2, 10, 2), part('guard', -6, 10, 12, 5, guard), part('left_claw', -9, 8, 3, 6, claw), part('blade', -3, 15, 6, 29, blade)] };
+};
+export const goodSword = () => build(sword(2, 3, 2));
 export const goodFigure = () => build(figure([8, 8, 8], 12));
 
 /** A fin on the back of the toad, drawn: its tip leans back, and from behind it is the mirror image. `x` counts from the front edge. */
@@ -103,6 +109,8 @@ export const DEFECTS: Defect[] = [
 	{ rule: 'geo.bare_sides', what: 'four big boxes that were meant to be detailed', on: [], severity: 'tell', make: atLevel('detailed', goodFigure) },
 	{ rule: 'geo.slab_limb', what: 'a thigh that lies on the flank', on: ['left_back_leg'], severity: 'tell', make: toadWith((s) => void Object.assign(part(s, 'left_back_leg'), { from: [-6, 1, 0], size: [4, 8, 8] })) },
 	{ rule: 'geo.silhouette_useless', what: 'warts instead of detail', on: ['wart_0', 'wart_9'], severity: 'tell', make: atLevel('showpiece', toadWith((s) => { for (let i = 0; i < 10; i++) s.parts.push({ name: `wart_${i}`, bone: 'body', from: [4.3, 7 + (i % 2) * 2, -3 + Math.floor(i / 2) * 2], size: [1, 1, 1] }); })) },
+	{ rule: 'geo.thick', what: 'a sword like a plank', on: ['blade', 'guard', 'left_claw'], severity: 'tell', make: () => build(sword(4, 8, 4)) },
+	{ rule: 'geo.thick', what: 'ears like bricks', on: ['left_ear'], severity: 'tell', make: toadWith((s) => void s.parts.push({ name: 'left_ear', bone: 'head', from: [-6, 12, -6], size: [4, 6, 3] })) },
 	{ rule: 'geo.small_head', what: 'a head like a real person', on: ['head'], severity: 'tell', make: () => build(figure([5, 5, 5], 18)) },
 	{ rule: 'rig.pivot', what: 'a pivot that was never set', on: ['tail'], severity: 'tell', make: toadWith((s) => void (s.bones!.find((b) => b.name === 'tail')!.pivot = [0, 0, 0])) },
 	{ rule: 'rig.pivot', what: 'a leg that turns around its middle', on: ['left_arm'], severity: 'tell', make: () => { const spec = figure([8, 8, 8], 12); spec.bones!.find((b) => b.name === 'left_arm')!.pivot = [-6, 18, 0]; part(spec, 'torso').from = [-4, 20, -2]; part(spec, 'torso').size = [8, 4, 4]; return build(spec); } },

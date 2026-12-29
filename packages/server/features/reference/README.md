@@ -28,7 +28,7 @@ only turns files into pixels, because Blockbench is a browser and reads every fo
 ## Decisions
 
 - **Sprites** keep every pixel from the front and, mirrored, from behind. Only thickness is added.
-- **Thickness** follows the role: a blade is thin at its sharp sides and towards its free end, a grip is as deep as wide, `over` parts stand out on both sides.
+- **Thickness** follows the role: a blade is thin at its sharp sides and towards its free end, `over` parts stand out on both sides. On a weapon that cuts (a part with role blade, longer than wide) the numbers come from its length: `slim()` in the quality package, measured on hand-made weapons. Broad in the picture says nothing about depth. Steps are half pixels; the narrow sides show half of a painted pixel then.
 - **Level of detail** decides size on the grid, number of thicknesses, smallest box and budget of cubes. The front outline stays the same whatever the budget is.
 - **`pixels: 2`** (or `pixels` in the brief) samples the picture twice as finely for the texture. Shape and boxes stay. For this `flat.apply` and `flat/sheet.ts` know patches with several pixels per model pixel.
 - **Every part is redrawn** (`finish`). Sampled pixels look like a photo that was scaled down. Kuwahara's filter makes calm patches, small ones join their neighbours, and form comes from what the part is. `finish: picture` keeps the samples.

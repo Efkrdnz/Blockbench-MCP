@@ -164,6 +164,24 @@ test('a long blade is thinner at its free end than at the guard, whichever way u
 	expect([...down].reverse()).toEqual([...up]);
 });
 
+test('a weapon is as thin as hand-made ones, however broad the picture is, and half pixels keep the colours of their part', () => {
+	// 11 x 48: a red blade, a green guard as wide as everything, a blue grip.
+	const rows = Array.from({ length: 48 }, (_, y) => (y < 28 ? '..rrrrrrr..' : y < 36 ? 'ggggggggggg' : '....bbb....')), colors = { r: '#c03030', g: '#30a040', b: '#3050c0' };
+	const parts: PartInput[] = [{ name: 'blade', area: [[0, 0], [11, 0], [11, 28], [0, 28]], role: 'blade' }, { name: 'guard', area: [[0, 28], [11, 28], [11, 36], [0, 36]], role: 'mass' }, { name: 'grip', area: 'rest', role: 'grip' }];
+	const reading = read(fromRows(rows, colors), note, { size: 48 });
+	for (const pixels of [1, 2]) {
+		const { plan, model } = trace(gecko(), reading, parts, { detail: 'detailed', pixels }), deep = (name: string) => Math.max(...model.cubes.filter((c) => c.name.startsWith(name)).map((c) => c.to[2] - c.from[2]));
+		expect([deep('blade'), deep('guard'), deep('grip')]).toEqual([2, 3, 2.5]);
+		expect(plan.lines.join()).not.toContain('Thicker than');
+		for (const [name, i] of [['blade', 0], ['guard', 1], ['grip', 2]] as const) for (const cube of model.cubes.filter((c) => c.name.startsWith(name))) for (const face of FACES) for (const { color } of painted(model, cube, face)) {
+			const rgb = color.split(',').slice(0, 3).map(Number);
+			expect(rgb.indexOf(Math.max(...rgb)), `${cube.name} ${face} ${color}`).toBe(i);
+		}
+	}
+	const thick = trace(gecko(), reading, [{ ...parts[0], depth: 5 }, ...parts.slice(1)]);
+	expect(thick.plan.lines.join()).toContain('Thicker than on hand-made weapons of this length: blade 5 (usual 2, at most 2)');
+});
+
 test('a bent claw becomes a few straight pieces that get thinner and end at its tip', () => {
 	const w = 200, pixels: number[] = [], roots: number[] = [];
 	for (let i = 0; i < w * 200; i++) {
