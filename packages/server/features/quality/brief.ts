@@ -18,6 +18,7 @@ const STAGE_GOAL: Record<StageId, string> = {
 	anim_polish: 'Offsets, holds, overshoot and weight.',
 	final: 'Take away what nobody would miss, look at it in real size, and run a last bb_review.',
 };
+const has = (value: Brief[keyof Brief]) => (typeof value === 'string' || Array.isArray(value) ? value.length > 0 : value !== undefined);
 const WANTED: [keyof Brief, string][] = [
 	['idea', 'idea: one sentence on what it is and what makes it this one and no other'],
 	['scale', 'scale: how big next to a player'],
@@ -88,7 +89,7 @@ export const brief = defineTool({
 		if (open.length) text.push(`Still open from ${meta.stage}: ${[...new Set(open.map((f) => f.rule))].join(', ')}. See bb_review.`);
 		// Colours can wait until the shape stands.
 		const early = stageIndex((patch.stage as StageId | undefined) ?? meta.stage) < stageIndex('uv');
-		const missing = WANTED.filter(([key]) => !next[key]?.length && !(early && key === 'ramps')).map(([, what]) => what);
+		const missing = WANTED.filter(([key]) => !has(next[key]) && !(early && key === 'ramps')).map(([, what]) => what);
 		return { text: text.join('\n'), next: missing.length ? `Worth deciding now: ${missing.slice(0, 3).join('; ')}.` : undefined };
 	},
 });
