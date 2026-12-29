@@ -210,7 +210,7 @@ export function marksOf(plot: Plot, options: MaterialOptions): Marks {
 		case 'horn':
 		case 'blade': {
 			const place = options.limb().on(plot), marks = options.kind === 'horn' ? hornMarks : bladeMarks;
-			return (x, y) => marks(place(x, y), options.shift * 7);
+			return (x, y) => marks(place(x, y), options.shift * 7, options.amount === 'calm');
 		}
 		case 'bark': return tiled('bark', plot, options, flow ?? longest(sizeOf(plot.cube)));
 		case 'fur':

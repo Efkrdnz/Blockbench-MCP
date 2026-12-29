@@ -105,6 +105,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 			const plot = ctx.plot(surface);
 			return plot ? ctx.form().turn(plot) : 0;
 		};
+		let swapped = false;
 		let limb: Limb | undefined;
 		let foot: [number, number] | undefined;
 		let extent: ReturnType<typeof extentOf> | undefined;
@@ -272,9 +273,11 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 							if (at < 0 || !sameColor(readPixel(bitmap, at), from)) continue;
 							write(at, to);
 							hits++;
+							swapped = true;
 						}
 					});
-					if (!hits) ctx.notes.push(`Step ${index + 1}: ${surface.label} has no ${op.from} (${toHex(from)}).`);
+					// Twins that share pixels were already done with the first of them.
+					if (!hits && !swapped) ctx.notes.push(`Step ${index + 1}: ${surface.label} has no ${op.from} (${toHex(from)}).`);
 					break;
 				}
 				case 'copy': {

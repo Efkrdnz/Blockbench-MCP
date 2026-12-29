@@ -55,7 +55,7 @@ export function makeRamp({ base, shades = 5, contrast = 'low', hueShift, coldLig
 	let middle = Math.floor((shades - 1) / 2);
 	while (middle > 0 && l - middle * step < 0.17) middle--;
 	while (middle < shades - 1 && l + (shades - 1 - middle) * step > 0.96) middle++;
-	const grey = c < 0.025;
+	const grey = c < 0.025, bony = l > 0.75 && c < 0.1;
 	// Hue on a line from purple (-75) over red and yellow (100) to blue and purple (285).
 	const hue = ((h + 75 + 720) % 360) - 75;
 	return Array.from({ length: shades }, (_, i) => {
@@ -73,9 +73,9 @@ export function makeRamp({ base, shades = 5, contrast = 'low', hueShift, coldLig
 		let to: number;
 		// Gold gets brown shadows, not olive ones.
 		if (toYellow) to = hue < YELLOW ? Math.max(hue, Math.min(GOLD, hue + away * turn)) : Math.min(hue, Math.max(LEAF, hue - away * turn));
-		else to = hue <= YELLOW ? Math.max(PURPLE - 360, hue - away * turn * (hue > 60 && c > 0.1 ? 1.7 : 1)) : Math.min(PURPLE, hue + away * turn);
-		// Pale colours such as bone and sand gain colour in the shadow, or it turns to ash.
-		const pale = k < 0 && l > 0.75 && c < 0.1 ? 1 + 0.18 * away : 1;
+		else to = hue <= YELLOW ? Math.max(PURPLE - 360, hue - away * turn * (hue > 60 && c > 0.1 ? 1.7 : bony ? 0.6 : 1)) : Math.min(PURPLE, hue + away * turn);
+		// Pale colours such as bone and sand keep their colour in the shadow, or it turns to ash. Much more, and it is orange leather.
+		const pale = k < 0 && bony ? 1 + 0.08 * away : 1;
 		return formatRgb(fromLch(L, c * pale * STRENGTH[k > 0 ? 'lighter' : 'darker'][Math.min(away, 4)], to));
 	});
 }
@@ -101,7 +101,7 @@ export function rampNotes(colors: readonly string[]): string[] {
 	const span = toLch(rgb.at(-1)!).l - toLch(rgb[0]).l;
 	if (chromatic.length > 2 && span > 0.2 && arc(chromatic[0].h, chromatic.at(-1)!.h) < 3) notes.push('only the brightness changes: let shadows drift towards blue or purple and lights towards yellow');
 	if (colors.includes('#000000') || colors.includes('#ffffff')) notes.push('pure black or white looks cut out: use a very dark or very light shade of the colour');
-	if (rgb.length > 6) notes.push(`${rgb.length} shades are more than a small texture can use, 3 to 5 are normal`);
+	if (rgb.length > 6) notes.push(`${rgb.length} shades are more than a small texture can use, 4 to 6 are normal`);
 	return notes;
 }
 

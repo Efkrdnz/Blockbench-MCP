@@ -92,7 +92,7 @@ const RUNS = '1111111001111111111011111000011111111';
 const runs = (at: number) => pick(RUNS, Math.floor(at)) === '1';
 
 /** Tooth, tusk, claw, horn: stained root with a ragged border, light edge, shaded back, growth lines that follow the bend. */
-export function hornMarks({ root, t, edge, back, on }: Place, seed: number): number {
+export function hornMarks({ root, t, edge, back, on }: Place, seed: number, calm = false): number {
 	// A stub such as a pommel has no room for a root: only the seam is stained.
 	const short = t > 0 && root / t < 8;
 	if (short) return root < 1 ? -1 : 0;
@@ -108,8 +108,8 @@ export function hornMarks({ root, t, edge, back, on }: Place, seed: number): num
 	else if (width > 1) {
 		if (edge === 0) step = 1;
 		else if (back === 0) step = -1;
-		else if (width > 3 && back === Math.round(width * 0.4) && runs(root + seed + 4)) step = -1;
-		else if (width > 5 && back === Math.round(width * 0.7) && !runs(root + seed)) step = -1;
+		else if (!calm && width > 3 && back === Math.round(width * 0.4) && runs(root + seed + 4)) step = -1;
+		else if (!calm && width > 5 && back === Math.round(width * 0.7) && !runs(root + seed)) step = -1;
 	}
 	if (t > 0.86 && step >= 0) step += 1;
 	return dark + (dark < -1 ? Math.min(0, step) : step);
