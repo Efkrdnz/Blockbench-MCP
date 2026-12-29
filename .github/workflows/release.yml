@@ -1,6 +1,6 @@
 name: release
-# Builds the files of a release and follows the README with them on clean machines. Only a tag like v0.2.0 goes further,
-# and only to a draft: a release is public once a person presses Publish on GitHub.
+# Builds the files of a release and follows the README with them on clean machines. Only a tag like v0.2.0 goes further:
+# to a draft, or into the release a person has already published on GitHub under that tag.
 on:
   push:
     branches: [main, '*install*']
@@ -25,7 +25,7 @@ jobs:
           cache: npm
       - name: The tag is the version in package.json
         if: github.ref_type == 'tag'
-        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")" && test -s "docs/releases/$GITHUB_REF_NAME.md"
       - run: npm ci
       - run: npm run check
       - run: npm test
@@ -82,18 +82,28 @@ jobs:
       - name: Follow the README on an invisible screen
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1600x1000x24" node packages/installer/test/stranger.mjs release-files
-  draft:
+  files:
     if: github.ref_type == 'tag'
     needs: stranger
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: release-files
           path: release-files
-      - run: gh release create "$GITHUB_REF_NAME" release-files/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Blockbench MCP ${GITHUB_REF_NAME#v}" --generate-notes
-        env:
-          GH_TOKEN: ${{ github.token }}
+      # A tag alone leads to a draft. A release a person made on GitHub gets its text and files here.
+      - run: |
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release-files/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" release-files/* --draft --verify-tag --title "Blockbench MCP ${GITHUB_REF_NAME#v}" --notes-file "$notes"
+          fi

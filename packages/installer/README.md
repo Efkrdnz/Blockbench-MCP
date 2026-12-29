@@ -48,11 +48,10 @@ For tests and portable set-ups: `BBMCP_HOME`, `BBMCP_PORT`, `BBMCP_BLOCKBENCH` (
 
 ## A release
 
-1. Set the version in the root `package.json` and commit.
-2. Push the tag with the same number, for example `v0.2.0`.
+1. Set the version in the root `package.json`, write `docs/releases/v0.2.0.md`, commit.
+2. On GitHub: *Releases*, *Draft a new release*, type the tag `v0.2.0`, *Publish release*. Or push the tag: that makes a draft first.
 3. `.github/workflows/release.yml` builds the files, follows the README with them on clean Windows, macOS and Linux
-   machines, and puts them into a **draft** release.
-4. Read the draft on GitHub and press *Publish*. Only then do the addresses in the README work, and everyone gets the new version.
+   machines, and only then puts them and the text into the release.
 
 A push to `main`, or to a branch with `install` in its name, builds and tests the same way, without a release.
 
