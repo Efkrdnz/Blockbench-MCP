@@ -7,15 +7,16 @@ The judge. Pure rules over a snapshot: same model, same answer, no Blockbench im
 - **tell**: looks generated. Fix it, or waive it with a reason that the user can read.
 - **note**: worth knowing, never pushed at the AI after a change, listed by `bb_review`.
 
-`RULES` in `src/index.ts` holds all 52 with an `about` line each. A rule never rewards quantity: no minimum of cubes, colours or keys.
+`RULES` in `src/index.ts` holds all 53 with an `about` line each. A rule never rewards quantity: no minimum of cubes, colours or keys.
 
 | File | Holds |
 |---|---|
 | `src/facts.ts` | What all rules share: cubes in world space, faces with their pixels as seen from outside, what is visible, colours in use |
 | `src/space.ts`, `pixels.ts`, `motion.ts` | Overlap and outlines, order and light in pixels, timing of clips |
+| `src/joined.ts` | Cubes that form one bent surface, and what the paint does at their borders |
 | `src/geometry.ts`, `texture.ts`, `animation.ts` | The rules |
 | `src/detail.ts` | The four levels of detail: usual and most cubes per kind, what the form is for, texture advice |
-| `test/defects.ts` | 66 planted defects. Each must be found, on the right parts, and its clean pair must stay silent |
+| `test/defects.ts` | 67 planted defects. Each must be found, on the right parts, and its clean pair must stay silent |
 | `test/slop.ts` | Models built with the habits of generated work: dice noise, airbrush, stick limbs, everything keyed at once |
 | `test/calibration/` | How often each rule complains about models that people made |
 
@@ -50,6 +51,22 @@ Later changes to the shape rules, measured again on 67 vanilla mobs and the same
 - `geo.subpixel` lets turned cubes and those that touch one sit between the pixels. It also finds box UV cubes a hair under a whole size, which GeckoLib rounds down.
 - Cubes that continue each other in a curve (turned, touching, one axis in common) may have crooked and many angles.
 - `geo.zfight` counts no face that lies inside another cube, even if that cube has its hidden side switched off.
+
+## One surface over several cubes
+
+`tex.broken_surface` looks at bent chains: at least 4 cubes laid end to end, half of the joints or more turned, each touching at most three others, longer than
+broad. It compares the lightness step between neighbouring pixels over a border with the step inside the cubes. Measured in December 2026:
+
+| Chain | Over the border | Inside |
+|---|---|---|
+| Horns of painted MCDoom creatures (cacodemon, baron, cyberdemon, pain elemental) | 0.01 to 0.03 | 0.03 |
+| The same mod, wings and jaws of overlapping plates | 0.15 to 0.19 | 0.04 to 0.06 |
+| A generated ring of twelve pieces, each drawn by itself | 0.13 | 0.02 |
+| The same ring painted with `surface` | 0.08 | 0.03 |
+
+It speaks from three broken borders on, when they are at least half of all and the usual step is 0.08 or more. That hits none of the 66 painted MCDoom models (28 of them have such a
+chain) and none of 160 vanilla skins. Straight stacks are left out: at 0 to 70% of their borders people leave a step too, so it says nothing about who
+made the model. Cubes painted with `surface: "apart"` are never named.
 
 ## Thickness
 

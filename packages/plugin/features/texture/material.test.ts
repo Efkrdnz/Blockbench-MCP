@@ -49,7 +49,7 @@ function painter(snapshot: Snapshot, sheet: Sheet = SHEET, fresh?: Map<number, M
 		notes, seenFrom,
 		seams: () => snapshot.cubes.forEach((part) => closeSeams(part, { face: (c, side) => surfaceOf(`${c.name}.${side}`)[0] ?? null, plot, form: () => form, colors, bitmap }, (at, color) => void bitmap.data.set(color, at * 4))),
 		paint: (...steps: PaintOp[]) =>
-			applyOps(steps, { bitmap, colors, notes, fresh, touched: new Set(), surfaces: (on, side) => (side ? [seenFrom(side, on)] : on.flatMap(surfaceOf)), form: () => form, plot, face: (part, side) => surfaceOf(`${part.name}.${side}`)[0] ?? null }),
+			applyOps(steps, { bitmap, colors, notes, fresh, touched: new Set(), surfaces: (on, side) => (side && side !== 'along' ? [seenFrom(side, on)] : on.flatMap(surfaceOf)), form: () => form, plot, face: (part, side) => surfaceOf(`${part.name}.${side}`)[0] ?? null }),
 		/** Shade numbers from 1, 0 for empty. */
 		rows: (target: string) => {
 			const [surface] = surfaceOf(target);

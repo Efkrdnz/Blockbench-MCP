@@ -14,8 +14,26 @@ export interface Surface {
 	spots?(x: number, y: number): readonly number[];
 	/** The same with the back and the rim of thin parts, for cutting them out. */
 	through?(x: number, y: number): readonly number[];
+	/** Pictures of several cubes: where the middle of every pixel really lies. Lines go by that, not by the raster of the picture. */
+	field?: readonly Placed[];
 	/** The faces a picture of a whole side is made of. */
 	faces?: string[];
+	/** Rolled out ring: the right end runs on into the left one. */
+	/** Where the upper left corner of a side picture is in the model. */
+	origin?: string;
+	/** A place in the model, across and up as on the picture, as a place on the picture. */
+	fromModel?(at: [number, number]): [number, number];
+	loop?: boolean;
+	/** Rolled out: rows of the outer rim, rows of the front. */
+	zones?: [number, number];
+}
+
+export interface Placed {
+	at: number;
+	x: number;
+	y: number;
+	/** Its raster is turned or shifted against that of the picture. */
+	off: boolean;
 }
 
 export interface Sheet {

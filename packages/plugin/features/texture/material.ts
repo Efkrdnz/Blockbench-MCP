@@ -2,6 +2,7 @@ import type { Cube, Vec3 } from '@bbmcp/contract';
 import { FINE_TILES } from './fine.ts';
 import { fineness, pick, strokeAt, type Plot } from './form.ts';
 import { bladeMarks, hornMarks, type Limb } from './limb.ts';
+import type { Run } from './run.ts';
 import { TILES, type Tile, type TileName } from './tiles.ts';
 
 export const MATERIALS = ['wood', 'bark', 'stone', 'boulder', 'cobble', 'bricks', 'metal', 'blade', 'fitting', 'bone', 'horn', 'fur', 'coat', 'feathers', 'scales', 'skin', 'leather', 'cloth', 'wrap', 'moss', 'leaves'] as const;
@@ -18,6 +19,8 @@ export interface MaterialOptions {
 	shift: number;
 	/** All cubes of this step as one long part, for `horn` and `blade`. */
 	limb: () => Limb;
+	/** These cubes are one surface: every drawing runs along it. */
+	run?: Run;
 	/** Axis from head to tail of the whole model. */
 	length: 0 | 2;
 	/** Extent of everything painted in this step, in editor coordinates: a tusk made of four cubes is one bone. */
@@ -299,7 +302,57 @@ function coat(plot: Plot, options: MaterialOptions): Marks {
 	};
 }
 
+/** On a run: the same drawings, but their places are measured along the bend and across it, over all cubes. */
+const RUN_TILE: Partial<Record<MaterialName, TileName>> = { wood: 'grain', bark: 'bark', stone: 'stone', cobble: 'cobble', fur: 'fur', coat: 'fur', feathers: 'feathers', scales: 'scales', skin: 'skin', leather: 'leather', cloth: 'cloth', moss: 'moss', leaves: 'leaves' };
+function runMarks(plot: Plot, options: MaterialOptions, run: Run): Marks {
+	const at = run.on(plot), fine = fineness(plot), { density } = plot, name = RUN_TILE[options.kind];
+	const thin = run.width * density < 4 * fine;
+	if (options.kind === 'blade') return (x, y) => {
+		const spot = at(x, y), [edge, back] = [spot.out * density, spot.in * density], width = edge + back;
+		if (spot.on !== 'front') return spot.on === 'outer' ? 2 : -1;
+		const bevel = Math.max(1, width * 0.28);
+		if (edge < fine) return 2;
+		if (width > 3 * fine && back < fine) return -1;
+		return edge < bevel ? 1 : edge < bevel + 1 && width > 4 * fine && strokeAt(Math.floor(spot.u * density * 0.7) + options.shift) ? -1 : 0;
+	};
+	if (options.kind === 'wrap') {
+		const band = options.size ?? (fine > 1 ? 4 : 3);
+		return (x, y) => {
+			const { u, v } = at(x, y), k = wrap(Math.floor(u * density + (thin ? 0 : v * density * 0.35)) + options.shift, band);
+			return k === band - 1 ? -2 : k === 0 && band > 2 ? 1 : k === band - 2 && band > 3 ? -1 : 0;
+		};
+	}
+	if (options.kind === 'bricks') {
+		const tall = options.size ?? 4 * fine, long = tall * 2;
+		return (x, y) => {
+			const { u, out } = at(x, y), row = Math.floor((out * density) / tall), along = Math.floor(u * density) + (row % 2 ? tall : 0) + options.shift, inRow = wrap(Math.floor(out * density), tall);
+			if (inRow === tall - 1 || wrap(along, long) === long - 1) return -2;
+			return inRow === 0 && strokeAt(along + row * 5) ? 1 : pick([0, 0, 1, 0, -1, 0, 0, 0, -1, 1, 0], Math.floor(along / long) * 3 + row * 5);
+		};
+	}
+	if (options.kind === 'horn') return (x, y) => {
+		// Growth lines follow the bend and end at different heights. The root is stained, the tip light.
+		const { u, s, out } = at(x, y), t = u / run.length, root = u * density - strokeRow(out * density, options.shift) * 2;
+		const dark = t < 0.5 && root < 2 * fine ? -2 : t < 0.5 && root < 4 * fine ? -1 : 0;
+		if (options.amount === 'calm' || thin || dark) return dark;
+		const lane = Math.floor(((1 - s) / 2) * run.width * density), first = Math.round(run.width * density * 0.4), second = Math.round(run.width * density * 0.68);
+		return (lane === first && t > 0.12 && t < 0.72) || (lane === second && t > 0.3 && t < 0.55) ? -1 : 0;
+	};
+	// Metal and fittings live from the light alone.
+	if (!name) return () => 0;
+	const tile = (fine > 1 ? FINE_TILES : TILES)[name === 'grain' && thin ? 'streak' : name], { rows } = tile, amount = thin ? 'calm' : options.amount;
+	return (x, y) => {
+		const { u, out, on, deep } = at(x, y), long = Math.floor(u * density + 1e-4) + options.shift * 5;
+		// Around the corner the drawing goes on over the rim.
+		const down = on === 'outer' ? -1 - Math.floor(deep * density + 1e-4) : Math.floor(out * density + 1e-4) + (on === 'inner' ? 1 + Math.floor(deep * density + 1e-4) : 0);
+		const [a, b] = tile.run === 'across' ? [down, long] : [long, down];
+		return mark(rows[wrap(a + options.shift * 3, rows.length)][wrap(b, rows[0].length)], amount);
+	};
+}
+const strokeRow = (at: number, shift: number) => pick([0, 1, 1, 2, 0, 1, 0, 0, 2, 1], Math.floor(at) + shift);
+
 export function marksOf(plot: Plot, options: MaterialOptions): Marks {
+	if (options.run) return runMarks(plot, options, options.run);
 	const flow = options.along && axisIndex(options.along);
 	switch (options.kind) {
 		case 'wood': return wood(plot, options);
