@@ -4,8 +4,8 @@ import {
 import { createTexture, defineFeature, defineMethod, type MethodContext } from '../../core/api.ts';
 import { hasFraction, sharedIslands, uvProblems, type UvProblem } from './check.ts';
 import { CLEAR, Colors, keyOf, parseHex, toHex, type Rgba } from './color.ts';
-import { Form, type Plot } from './form.ts';
-import { applyOps, readPixel, type Bitmap, type PaintOp } from './ops.ts';
+import { Form, type Edges, type Plot } from './form.ts';
+import { applyOps, lightFace, readPixel, type Bitmap, type PaintOp } from './ops.ts';
 import { mirrorPairs, pack, projectedUv, type CubeUv } from './pack.ts';
 import { sideSurface, type Side } from './side.ts';
 import { netPicture, palettePicture, surfacePicture } from './picture.ts';
@@ -118,6 +118,7 @@ interface Scene {
 	surfaces(targets: readonly string[], side?: Side): Surface[];
 	plot(surface: Surface): Plot | undefined;
 	form(): Form;
+	face(cube: Cube, face: FaceName): Surface | null;
 	/** Cubes named by any target so far. */
 	cubes: Set<Cube>;
 }
@@ -150,6 +151,11 @@ function openScene(ctx: MethodContext, targets: readonly string[], options: { te
 	};
 	return {
 		snapshot, picture: picture!, texture, sheet, frame, uses, cubes, form,
+		face(cube, face) {
+			const surface = uses(cube, face) ? faceSurface(cube, face, sheet, frame) : null;
+			if (surface) places.set(surface, { cube, face });
+			return surface;
+		},
 		plot,
 		surfaces(names, side) {
 			if (side) {
@@ -435,6 +441,8 @@ interface PaintParams {
 	frame?: number;
 	translucent?: boolean;
 	show?: boolean;
+	/** Put the light of the model on everything this call paints. */
+	light?: Edges;
 }
 export interface PaintReport {
 	texture: string;
@@ -473,14 +481,22 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 	ctx.transact({ label: params.label, textures: [texture] }, () => {
 		const bitmap = readBitmap(texture, layer);
 		const original: Bitmap = { ...bitmap, data: bitmap.data.slice() };
+		const fresh = new Map<number, 'ground' | 'hand'>();
 		applyOps(params.steps, {
-			bitmap, colors, touched, notes, legend: params.legend, plot: scene.plot, form: scene.form,
+			bitmap, colors, touched, fresh, notes, legend: params.legend, plot: scene.plot, form: scene.form, face: scene.face,
 			surfaces: (on, side) => {
 				const found = scene.surfaces(on, side);
 				for (const surface of found) for (const label of surface.faces ?? [surface.label]) named.add(label);
 				return found;
 			},
 		});
+		if (params.light) {
+			const done = new Set<number>();
+			for (const cube of snapshot.cubes) for (const face of FACES) {
+				const surface = scene.face(cube, face);
+				if (surface) lightFace(surface, scene.plot(surface)!, params.light, { form: scene.form, colors, bitmap }, done, (at, color) => void bitmap.data.set(color, at * 4), fresh);
+			}
+		}
 		for (const at of [...touched]) if (keyOf(readPixel(bitmap, at)) === keyOf(readPixel(original, at))) touched.delete(at);
 		if (!touched.size) return;
 		const visible = layer && readBitmap(texture);

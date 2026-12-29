@@ -67,11 +67,15 @@ test('material and light: one undo step, the same result every time, and a pictu
 	const before = await pixels();
 	const index = await rig.bb.eval(() => Undo.index);
 	await rig.tool('bb_palette', { ramps: [{ name: 'coat', base: '#8a6242', shades: 6 }] });
-	const paint = { label: 'coat', steps: [{ op: 'material', on: '*.all', kind: 'fur', ramp: 'coat', level: 3 }, { op: 'light', on: '*.all', edges: 'soft' }] };
+	const paint = { label: 'coat', steps: [{ op: 'material', on: '*.all', kind: 'fur', ramp: 'coat', level: 3 }], light: 'soft' };
 	const { images, text } = await rig.tool('bb_paint', paint);
 	images.forEach((image, i) => writeFileSync(`.cache/texture/coat-${i}.png`, image.data));
 	expect(text).not.toContain('Not in the palette');
-	expect(images).toHaveLength(2);
+	// The model, the same in three tones, the faces laid flat.
+	expect(images).toHaveLength(3);
+	const shares = text.match(/(\d+)% is dark, (\d+)% middle, (\d+)% light/)!.slice(1).map(Number);
+	expect(Math.abs(shares[0] + shares[1] + shares[2] - 100)).toBeLessThanOrEqual(1);
+	expect(Math.max(...shares)).toBeLessThan(100);
 	const after = await pixels();
 	expect(after).not.toBe(before);
 	expect(await rig.bb.eval(() => Undo.index)).toBe(index + 1);
@@ -93,4 +97,34 @@ test('light goes by where turned bones really are', async () => {
 	const [one, two] = [await rows('one.north'), await rows('two.north')];
 	expect([one[0], one[11]]).toEqual(['cccccccc', 'bbbbbbbb']);
 	expect([two[0], two[11]]).toEqual(['bbbbbbbb', 'cccccccc']);
+});
+
+test('a torn shell: fringe opens it below and shades the body behind it, in one undo step', async () => {
+	await rig.tool('bb_project', { action: 'new', name: 'shell', target: 'geckolib4.entity', texture_size: [128, 128] });
+	await rig.tool('bb_build', { label: 'body', cubes: [{ name: 'body', from: [-6, 0, -6], size: [12, 12, 12] }, { name: 'moss', from: [-6, 5, -6], size: [12, 7, 12], inflate: 0.5 }] });
+	await rig.tool('bb_uv', { action: 'pack' });
+	await rig.tool('bb_palette', { ramps: [{ name: 'hide', base: '#7c5b46', shades: 6 }, { name: 'moss', base: '#5f8036', shades: 6 }] });
+	await rig.tool('bb_texture', { action: 'create', name: 'shell' });
+	await rig.tool('bb_paint', { label: 'ground', steps: [{ op: 'fill', on: 'body.all', color: 'hide.4' }, { op: 'fill', on: 'moss.all', color: 'moss.4' }] });
+	const before = await pixels();
+	await rig.tool('bb_paint', { label: 'torn', steps: [{ op: 'fringe', on: 'moss.all', size: 4 }] });
+	const { text } = await rig.tool('bb_texture', { action: 'view', parts: ['moss.north', 'moss.down', 'body.north'], grid: true });
+	expect(text).toMatch(/_/);
+	const { text: body } = await rig.tool('bb_texture', { action: 'view', parts: ['body.north'] });
+	expect(body).toMatch(/hide\.[23] \d+/);
+	await rig.tool('bb_undo');
+	expect(await pixels()).toBe(before);
+});
+
+test('two texture pixels per model pixel: faces, material and light follow the finer grid', async () => {
+	await rig.tool('bb_project', { action: 'new', name: 'fine', target: 'geckolib4.entity', texture_size: [64, 64] });
+	await rig.tool('bb_build', { label: 'body', cubes: [{ name: 'body', from: [-6, 0, -4], size: [12, 10, 8] }] });
+	await rig.tool('bb_uv', { action: 'pack', size: [64, 64] });
+	await rig.tool('bb_palette', { ramps: [{ name: 'hide', base: '#7c5b46', shades: 6 }] });
+	await rig.tool('bb_texture', { action: 'create', name: 'fine', size: [128, 128] });
+	await rig.tool('bb_paint', { label: 'coat', light: 'soft', steps: [{ op: 'material', on: 'body.all', kind: 'fur', ramp: 'hide', level: 4 }] });
+	const { text } = await rig.tool('bb_texture', { action: 'view', parts: ['body.north'], grid: true });
+	const rows = text.split('\n').filter((line) => /^\s+[a-z]{24}$/.test(line));
+	expect(rows).toHaveLength(20);
+	expect((await rig.tool('bb_uv', { action: 'view' })).text).toContain('2 texture pixels per unit');
 });

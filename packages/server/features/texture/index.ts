@@ -1,4 +1,4 @@
-import { ToolError, type Palette } from '@bbmcp/contract';
+import { FACES, ToolError, type Palette } from '@bbmcp/contract';
 import { vec2, vec4 } from '@bbmcp/contract/schemas';
 import { gatherFacts } from '@bbmcp/quality';
 import { basename } from 'node:path';
@@ -174,9 +174,9 @@ const paint = defineTool({
 	title: 'Paint pixels',
 	description: [
 		'Paints cube faces. Each face is upright as seen from outside, 0,0 top left; UV mirroring is handled. A call is one undo step.',
-		'Each stage over the whole model before the next: 1. material: lays the ground of a material on many cubes at once; boards, hair and folds run on from cube to cube. 2. light, once, on everything: shadows where parts meet, worn edges, darker undersides. 3. By hand with grid, line, shade: large forms first (pale belly, dark legs, torn moss edge, a crack; with side they run over several cubes), then what makes this thing itself: a face, nails, dirt where it stands. Stage 3 decides whether somebody made it. bb_guide has a recipe per material.',
+		'Work over the whole model, stage by stage: 1. Which large part is light, which middle, which dark? That order comes first, marks second. 2. material steps lay the ground on many cubes at once, with light: "hard" or "soft" for the call: shadows where parts meet, worn edges, dark undersides. 3. By hand with grid, line, shade the things that show somebody made it: a face, a sign, a split board, a scar, dirt where it stands. Keep light on in those calls too, it reaches only pixels painted in the call; without it new paint covers the shadows. bb_guide has a recipe per material.',
 		'Two materials on a face: sketch both areas in their ramps, then material with from. Do not repeat a mark on every cube, frame every face or scatter single pixels.',
-		'Returns the model from two sides and the painted faces laid flat: look at both. More marks are not better: what looks grainy from 16 blocks (bb_look show game) needs fewer, first of all the face or emblem.',
+		'Returns the model from two sides, a view in three tones and the painted faces laid flat: look at all. More marks are not better: what looks grainy from 16 blocks (bb_look show game) needs fewer.',
 	].join('\n'),
 	scope: 'project',
 	effect: 'write',
@@ -184,16 +184,18 @@ const paint = defineTool({
 		label: z.string().min(1).max(60).describe('What you paint, for the undo history, e.g. "face and brow"'),
 		steps: z
 			.array(z.object({
-				op: z.enum(['material', 'light', 'planes', 'fill', 'grid', 'stamp', 'line', 'dots', 'shade', 'swap', 'copy']).describe('material: kind, ramp, level, amount, along, size, shift, from, rows. light: edges. planes: ramp, level. fill: color, rect. grid: rows, at. stamp: rows, points. line: points, color. dots: points, color. shade: by, and rect, points or rows. swap: from, color. copy: from (a face), flip'),
+				op: z.enum(['material', 'light', 'fringe', 'planes', 'fill', 'grid', 'stamp', 'line', 'dots', 'shade', 'swap', 'copy']).describe('material: kind, ramp, level, amount, along, size, shift, fade, edge, from, rows. light: edges, on what is there already. fringe: size; tears the lower edge of a shell (inflated cube of moss, hair, cloth, snow) into locks, erases its underside and throws its shadow on what lies behind. planes: ramp, level. fill: color, rect. grid: rows, at. stamp: rows, points. line: points, color. dots: points, color. shade: by, and rect, points or rows. swap: from, color. copy: from (a face), flip'),
 				on: z.union([z.string(), z.array(z.string()).min(1)]).describe('cube.north / east / south / west / up / down, cube.sides, cube.around (east, north, west, south as one strip), cube.all, or "texture". * matches several cubes: leg*.all'),
 				color: z.string().optional().describe('bark.2 (1 is the darkest) or its palette letter, #rrggbb, or none to erase'),
 				ramp: z.string().optional().describe('material, planes: ramp name. A material needs 5 or 6 close shades'),
 				level: z.number().int().min(1).optional().describe('material, planes: base shade of the sides, default the middle one. Tops get one lighter, undersides one darker'),
-				kind: z.enum(MATERIALS).optional().describe('material: what it is made of. wrap = cord or strips wound around, cobble = round stones, moss also for grass and algae, skin also for slime and smooth hide'),
+				kind: z.enum(MATERIALS).optional().describe('material: what it is made of. horn = tusk, tooth, claw, horn; blade = ground metal edge: both take all cubes of one piece in one step and draw its form along the bend. wrap = cord or strips wound around, boulder = raw rock in two or three chipped planes, stone = one worked surface, cobble = round stones, moss also for grass and algae, skin also for slime and smooth hide'),
 				amount: z.enum(['calm', 'normal', 'rich']).optional().describe('material: calm = fewer and weaker marks, for areas beside the focal point'),
 				along: z.enum(['x', 'y', 'z']).optional().describe('material: model axis that grain, hair or folds follow. Default: wood, bark and bone their length (a box gets level boards on every wall, so leave it out there), hair and cloth down the sides and along the back, wrap around y'),
-				size: z.number().int().min(2).max(16).optional().describe('material: width of a board (4), height of a brick (4), turn of a wrap (3) in pixels'),
+				size: z.number().int().min(2).max(16).optional().describe('material: width of a board (4), height of a brick (4), turn of a wrap (3) in pixels. fringe: how far it hangs, default 60% of the face'),
 				shift: z.number().int().min(0).max(31).optional().describe('material: another part of the drawing, for a part that looks like its neighbour'),
+				edge: z.enum(SIDES).optional().describe('material horn, blade: the side its light ridge or sharp edge points to, e.g. front. The root is where it meets other parts'),
+				fade: z.number().int().min(0).max(3).optional().describe('material: shades darker towards the feet of everything in this step. Default 2 for fur, 1 for skin, scales, feathers, else 0'),
 				holes: z.boolean().optional().describe('material leaves: with gaps to look through'),
 				side: z.enum(SIDES).optional().describe('grid, stamp, line, dots, shade, fill, swap: draw on all cubes in "on" together, as one picture seen straight from this side of the model (left = its own left). A stripe, crack or border then runs over several and turned cubes. bb_texture view with parts and side shows that picture with its size. Erasing here cuts thin parts right through'),
 				edges: z.enum(['hard', 'soft', 'none']).optional().describe('light: hard = worn lit edges (wood, stone, metal, bone), soft = rounded (fur, skin, cloth, leaves), none = only shadows'),
@@ -209,6 +211,7 @@ const paint = defineTool({
 			.min(1)
 			.max(200),
 		legend: z.record(z.string(), z.string()).optional().describe('Characters for all grids: {"o":"#d96a1c"}, or a whole ramp dark to light: {"1234":"bark"}. The palette letters always work'),
+		light: z.enum(['hard', 'soft', 'none']).optional().describe('Light everything this call paints, after its last step. hard = worn lit edges (wood, stone, metal, bone), soft = rounded (fur, skin, cloth, leaves), none = only shadows. Pixels you draw by hand (grid, line, dots) at most fall into shadow by one shade'),
 		texture,
 		layer: z.string().optional().describe('Layer name. Default: the active layer'),
 		frame: z.number().int().min(1).optional().describe('Animated texture: which frame, from 1'),
@@ -225,8 +228,9 @@ const paint = defineTool({
 		const own = Object.keys(input.legend ?? {}).join('');
 		if (own && /[a-z]/i.test(own)) lines.push(`Your legend letters ${own} went before palette letters of the same name.`);
 		lines.push(...value.notes.slice(0, 8));
-		const model = input.show ? await portrait(ctx, [...new Set(steps.flatMap((step) => step.on))]) : [];
-		return { text: lines.join('\n'), images: [...model, ...files] };
+		const model = input.show ? await portrait(ctx, [...new Set(steps.flatMap((step) => step.on))]) : { images: [], values: undefined };
+		if (model.values) lines.push(model.values);
+		return { text: lines.join('\n'), images: [...model.images, ...files] };
 	},
 });
 
@@ -304,7 +308,10 @@ const manage = defineTool({
 		switch (action) {
 			case 'create': {
 				const done = await edit({});
-				return { text: `Created ${done.ref}, ${done.width}x${done.height}${done.assigned ? `, on ${done.assigned} faces` : ''}.`, next: color ? undefined : 'It is empty. Start with bb_paint: one material step per ramp, then light.' };
+				const { cubes } = await ctx.snapshot();
+				const off = cubes.filter((cube) => FACES.every((face) => !cube.faces[face].enabled));
+				if (off.length) return { text: `Created ${done.ref}, ${done.width}x${done.height}.`, next: `Every face of ${list(off.map((cube) => cube.name))} is switched off, so nothing can be seen or painted there. Switch them on: bb_uv, action set, items [{"part":"${off[0].name}.all","enabled":true}, ...].` };
+				return { text: `Created ${done.ref}, ${done.width}x${done.height}${done.assigned ? `, on ${done.assigned} faces` : ''}.`, next: color ? undefined : 'It is empty. Start with bb_paint: one material step per ramp, with light.' };
 			}
 			case 'assign': {
 				const done = await edit({});

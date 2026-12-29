@@ -47,7 +47,7 @@ function painter(snapshot: Snapshot) {
 	return {
 		notes, seenFrom,
 		paint: (...steps: PaintOp[]) =>
-			applyOps(steps, { bitmap, colors, notes, touched: new Set(), surfaces: (on, side) => (side ? [seenFrom(side, on)] : on.flatMap(surfaceOf)), form: () => form, plot }),
+			applyOps(steps, { bitmap, colors, notes, touched: new Set(), surfaces: (on, side) => (side ? [seenFrom(side, on)] : on.flatMap(surfaceOf)), form: () => form, plot, face: (part, side) => surfaceOf(`${part.name}.${side}`)[0] ?? null }),
 		/** Shade numbers from 1, 0 for empty. */
 		rows: (target: string) => {
 			const [surface] = surfaceOf(target);
@@ -141,7 +141,7 @@ describe('material', () => {
 	});
 	test('it refuses strips', () => {
 		const surface: Surface = { label: 'c1.around', width: 4, height: 4, at: () => 0 };
-		const run = (op: 'material' | 'light') => () => applyOps([{ op, on: ['c1.around'], kind: 'fur', ramp: 'hide' }], { bitmap: { width: 4, height: 4, data: new Uint8ClampedArray(64) }, colors: new Colors(PALETTE), touched: new Set(), notes: [], surfaces: () => [surface], plot: () => undefined, form: () => new Form(model()) });
+		const run = (op: 'material' | 'light') => () => applyOps([{ op, on: ['c1.around'], kind: 'fur', ramp: 'hide' }], { bitmap: { width: 4, height: 4, data: new Uint8ClampedArray(64) }, colors: new Colors(PALETTE), touched: new Set(), notes: [], surfaces: () => [surface], plot: () => undefined, form: () => new Form(model()), face: () => null });
 		expect(run('material')).toThrow(/needs faces of cubes, not c1.around/);
 		expect(run('light')).toThrow(/needs faces of cubes/);
 	});
@@ -212,7 +212,7 @@ describe('light', () => {
 		// The ring next to the wall is dark, the outer one is not. What the wall covers is dark, so that no sliver shines.
 		expect(rows('c3.up')[1].slice(2, 14)).toEqual(Array(12).fill(3));
 		expect(rows('c3.up')[0]).toEqual(Array(16).fill(4));
-		expect(rows('c3.up')[8][8]).toBe(2);
+		expect(rows('c3.up')[8][8]).toBe(3);
 	});
 	test('turned parts are judged by where they really are, cut-outs cast no shadow', () => {
 		const down = lit(model({ from: [0, 0, 0], to: [8, 8, 8], rotation: [180, 0, 0] }), 'soft')('c1.north');
@@ -227,5 +227,70 @@ describe('light', () => {
 		expect(Math.max(...FACES.flatMap((face) => rows(`c1.${face}`).flat()))).toBe(5);
 		paint({ op: 'fill', on: ['c1.all'], color: '#123456' }, { op: 'light', on: ['c1.all'] });
 		expect(new Set(rows('c1.north').flat())).toEqual(new Set([-1]));
+	});
+});
+
+describe('drawn form', () => {
+	/** A tusk of three pieces that grows out of a block. */
+	const tusk = () => model({ from: [-4, 0, -4], to: [4, 6, 4] }, { from: [-2, 6, -2], to: [2, 12, 2] }, { from: [-2, 12, -2], to: [2, 18, 2] }, { from: [-1, 18, -2], to: [1, 24, 0] });
+	const pieces = ['c2.all', 'c3.all', 'c4.all'];
+	const mean = (rows: number[][]) => rows.flat().reduce((a, b) => a + b, 0) / rows.flat().length;
+
+	test('horn: dark root where it meets the body, light ridge to the named side, light tip', () => {
+		const p = painter(tusk());
+		p.paint({ op: 'material', kind: 'horn', on: pieces, ramp: 'hide', level: 4, edge: 'front' });
+		expect(mean(p.rows('c2.north').slice(-2))).toBeLessThan(mean(p.rows('c2.north').slice(0, 2)));
+		expect(mean(p.rows('c4.north'))).toBeGreaterThan(mean(p.rows('c2.north')));
+		expect(mean(p.rows('c3.north'))).toBeGreaterThan(mean(p.rows('c3.south')));
+		// The flank: its front column is lighter than its back column, on both sides.
+		const left = p.rows('c3.west'), right = p.rows('c3.east');
+		const column = (rows: number[][], x: number) => mean(rows.map((row) => [row.at(x)!]));
+		const [front, back] = [column(right, -1), column(right, 0)].sort((a, b) => b - a);
+		expect(front - back).toBeGreaterThanOrEqual(1);
+		expect([column(left, 0), column(left, -1)].sort((a, b) => b - a)).toEqual([front, back]);
+	});
+	test('blade: a bright edge with one nick', () => {
+		const p = painter(tusk());
+		p.paint({ op: 'material', kind: 'blade', on: pieces, ramp: 'hide', level: 3, edge: 'front' });
+		expect(p.rows('c3.north').flat().filter((step) => step === 5).length).toBeGreaterThan(18);
+	});
+	test('fur gets darker to the feet, and fade 0 leaves it out', () => {
+		const animal = model({ from: [-6, 10, -10], to: [6, 22, 10] }, { from: [-6, 0, -10], to: [-1, 10, -5] });
+		const legOf = (fade?: number) => {
+			const p = painter(animal);
+			p.paint({ op: 'material', kind: 'fur', on: everything(animal), ramp: 'hide', level: 5, fade });
+			return mean(p.rows('c1.north')) - mean(p.rows('c2.north'));
+		};
+		expect(legOf()).toBeGreaterThan(1);
+		expect(Math.abs(legOf(0))).toBeLessThan(0.5);
+	});
+	test('fringe tears a shell, opens its underside and shades what lies behind', () => {
+		const body = model({ from: [-6, 0, -6], to: [6, 14, 6] }, { from: [-7, 6, -7], to: [7, 15, 7] });
+		const p = painter(body);
+		p.paint({ op: 'fill', on: ['c1.all'], color: 'hide.4' }, { op: 'fill', on: ['c2.all'], color: 'moss.4' });
+		p.paint({ op: 'fringe', on: ['c2.all'], size: 5 });
+		const side = p.rows('c2.north'), lengths = side[0].map((_, x) => side.filter((row) => row[x] > 0).length);
+		expect(new Set(lengths).size).toBeGreaterThan(3);
+		expect(lengths.every((n) => n >= 1)).toBe(true);
+		expect(p.rows('c2.down').flat().every((step) => step === 0)).toBe(true);
+		expect(p.rows('c2.up').flat().every((step) => step === 4)).toBe(true);
+		expect(p.rows('c1.north').flat().some((step) => step < 4)).toBe(true);
+	});
+	test('boulder: large planes, no spots', () => {
+		const rock = model({ from: [0, 0, 0], to: [14, 14, 14] }), p = painter(rock);
+		p.paint({ op: 'material', kind: 'boulder', on: everything(rock), ramp: 'hide', level: 4 });
+		for (const face of ['north', 'east', 'up'] as const) {
+			const rows = p.rows(`c1.${face}`);
+			const alone = rows.flatMap((row, y) => row.filter((step, x) => [rows[y - 1]?.[x], rows[y + 1]?.[x], row[x - 1], row[x + 1]].every((other) => other !== step)));
+			expect(alone.length, face).toBeLessThan(12);
+			expect(new Set(rows.flat()).size, face).toBeGreaterThan(1);
+		}
+	});
+	test('a lashing of two rows is light above and dark below, wherever it sits', () => {
+		for (const low of [3, 4, 5]) {
+			const cord = model({ from: [0, low, 0], to: [6, low + 2, 6] }), p = painter(cord);
+			p.paint({ op: 'material', kind: 'wrap', on: ['c1.north'], ramp: 'hide', level: 4 });
+			expect(p.rows('c1.north')).toEqual([[4, 4, 4, 4, 4, 4], [2, 2, 2, 2, 2, 2]]);
+		}
 	});
 });

@@ -99,7 +99,7 @@ describe('ops', () => {
 		if (options.start) for (let i = 0; i < w * h; i++) bitmap.data.set(options.start, i * 4);
 		const colors = new Colors(PALETTE), touched = new Set<number>(), notes: string[] = [];
 		const surface: Surface = sheetSurface('s', sheet(w, h));
-		applyOps(steps.map((step) => ({ on: ['s'], ...step }) as PaintOp), { bitmap, colors, touched, notes, surfaces: () => [surface], plot: () => ({}) as Plot, form: () => ({ turn: () => 1 }) as unknown as Form });
+		applyOps(steps.map((step) => ({ on: ['s'], ...step }) as PaintOp), { bitmap, colors, touched, notes, surfaces: () => [surface], plot: () => ({}) as Plot, form: () => ({ turn: () => 1 }) as unknown as Form, face: () => null });
 		const writer = colors.writer();
 		return { notes, touched, rows: Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => writer.char(readPixel(bitmap, y * w + x))).join('')) };
 	};
