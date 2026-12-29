@@ -1,4 +1,5 @@
 import { apply, ToolError, type Ref } from '@bbmcp/contract';
+import { spine, trunkOf } from './body.ts';
 import { flatFoot, legOf, plant, tiltOf, type Knee, type Leg } from './feet.ts';
 import type { Curve } from './keys.ts';
 import { round } from './keys.ts';
@@ -21,6 +22,12 @@ export interface WalkPlan {
 	arms: { bone: Ref; amount: number }[];
 	uneven?: number;
 	backwards?: boolean;
+	/** Pixels the body rides lower than the stride asks for. */
+	crouch?: number;
+	/** Bones of the trunk above the hips. Left out: found by their names. */
+	spine?: Ref[];
+	/** Bones with a movement of their own, which the trunk's wave leaves alone. */
+	taken?: Set<Ref>;
 }
 
 const TAU = Math.PI * 2;
@@ -47,6 +54,10 @@ export interface WalkReport {
 	pulled: { bone: Ref; by: number }[];
 	legs: Leg[];
 	body: Ref;
+	/** Bones of the trunk that move with the steps. */
+	trunk: Ref[];
+	/** Puts the feet back in their places after something above them has changed. */
+	replant(): void;
 }
 
 /**
@@ -70,6 +81,12 @@ export function steps(legs: Leg[], plan: Pick<WalkPlan, 'gait' | 'stride' | 'spe
 	return { gait, natural, stride: round(perTick * ticks, 2), ticks };
 }
 
+/** Share of a leg's length that a body with knees rides lower. */
+const KNEES = 0.05;
+/** Share of the swing after which a foot only sinks and moves with the ground. */
+const SET_DOWN = 0.86;
+/** Height of a foot in the air: up quickly, highest before the middle, set down softly. A foot that drops at full speed kicks the knee straight. */
+export const rise = (w: number) => Math.sin(Math.PI * w ** 0.8) ** 1.9;
 const ease = (x: number) => (1 - Math.cos(Math.PI * Math.min(1, Math.max(0, x)))) / 2;
 /** From the ankle to the toes. */
 const forefoot = (leg: Leg) => Math.max(1, leg.tip[2] - (leg.ground[2] - leg.depth / 2));
@@ -87,8 +104,8 @@ function footRoll(leg: Leg, stride: number, duty: number): (u: number) => number
 }
 
 /** Lowest common parent of the legs: moving it moves everything the legs carry. */
-function carrier(stage: Stage, legs: Leg[]): Ref {
-	const chains = legs.map((leg) => stage.rig.ancestors(leg.bone));
+export function carrier(rig: Rig, legs: Pick<Leg, 'bone'>[]): Ref {
+	const chains = legs.map((leg) => rig.ancestors(leg.bone));
 	const shared = chains[0].find((ref) => chains.every((chain) => chain.includes(ref)));
 	if (!shared) throw new ToolError('BAD_INPUT', 'The legs have no common parent bone, so nothing can carry the weight.', 'Pass walk.body, or put the legs under one root bone.');
 	return shared;
@@ -144,10 +161,11 @@ export function walk(stage: Stage, plan: WalkPlan): WalkReport {
 			const u = cycleAt(leg, i, t);
 			if (u < duty) return [0, 0, way * stride * (u / duty - 0.5)];
 			const w = (u - duty) / (1 - duty);
-			// Leaves and meets the ground at the speed of the ground, so the foot never brakes against it.
-			const slope = (stride * (1 - duty)) / duty;
-			const at = (2 * w ** 3 - 3 * w * w + 1) * 0.5 * stride + (w ** 3 - 2 * w * w + w) * slope - (3 * w * w - 2 * w ** 3) * 0.5 * stride + (w ** 3 - w * w) * slope;
-			const high = lift * weak * Math.sin(Math.PI * w ** 0.82);
+			// Leaves the ground at the speed of the ground and has that speed again a little before it lands, so it neither brakes against the floor nor stamps.
+			const slope = (stride * (1 - duty)) / duty, x = Math.min(1, w / SET_DOWN);
+			const [from, to, pull] = [0.5 * stride, -0.5 * stride - slope * (1 - SET_DOWN), slope * SET_DOWN];
+			const at = w < SET_DOWN ? (2 * x ** 3 - 3 * x * x + 1) * from + (x ** 3 - 2 * x * x + x) * pull + (3 * x * x - 2 * x ** 3) * to + (x ** 3 - x * x) * pull : to + slope * (w - SET_DOWN);
+			const high = lift * weak * rise(w);
 			// Toes that hang down have the ankle up already.
 			const hangs = leg.ankle ? forefoot(leg) * Math.sin(Math.max(0, -pitches[i](t)) / 57.3) : 0;
 			return [0, Math.max(0.35 * high, high - hangs), way * at];
@@ -162,7 +180,7 @@ export function walk(stage: Stage, plan: WalkPlan): WalkReport {
 		};
 	});
 
-	const body = plan.body ?? carrier(stage, legs);
+	const body = plan.body ?? carrier(rig, legs);
 	const first = phases[legs.findIndex((leg) => x(leg) <= 0)] ?? phases[0];
 	const beats = gait === 'bound' ? 1 : 2;
 	const bob = plan.bob ?? Math.min(0.9, Math.max(0.3, reach * 0.06));
@@ -189,18 +207,23 @@ export function walk(stage: Stage, plan: WalkPlan): WalkReport {
 		});
 	}
 
+	const trunk = trunkOf(rig, body), bones = plan.spine ?? trunk.torso;
+	const moved = plan.spine && !plan.spine.length ? [] : spine(stage, { bones, neck: plan.spine ? undefined : trunk.neck, amount: 1, taken: plan.taken ?? new Set() }, { upright, yaw, roll, middle, beat: (t) => t / ticks - first, sink });
+
 	const solve = () => legs.map((leg, i) => plant(stage, leg, paths[i], tilts[i]).reduce((most, pull, s) => (frac(s / SUB / ticks - phases[i]) < duty ? Math.max(most, pull) : most), 0));
 	let pulls = solve();
 	const carried = legs.every((leg) => rig.ancestors(leg.bone).includes(body));
-	if (carried && Math.max(...pulls) > 0.1) {
-		// The stride is longer than the legs reach from this height: real bodies ride lower then.
-		drop = Math.min(Math.max(...pulls), reach * 0.2);
+	// Nobody walks on straight knees: with a little bend in reserve they never snap. A long foot without an ankle would tip with every bend.
+	const spare = plan.crouch ?? Math.max(0, ...legs.map((leg) => (leg.lower && (leg.ankle || !flatFoot(leg)) ? KNEES * leg.span : 0)));
+	if (carried && Math.max(...pulls) + spare > 0.1) {
+		// The stride may also be longer than the legs reach from this height: real bodies ride lower then.
+		drop = Math.min(Math.max(0, ...pulls) + spare, reach * (plan.crouch ? 0.5 : 0.2));
 		const offsets = stage.at(body);
 		for (const offset of offsets) offset.position[1] -= drop;
 		pulls = solve();
 	}
 	return {
-		gait, stride, natural, body, legs,
+		gait, stride, natural, body, legs, trunk: moved, replant: () => void solve(),
 		blocks: round(stride / duty / 16, 3),
 		lands: legs.map((leg, i) => ({ bone: leg.bone, tick: Math.round(frac(phases[i]) * ticks) % ticks, lifts: Math.round(frac(phases[i] + duty) * ticks) % ticks })),
 		dropped: round(drop, 2),

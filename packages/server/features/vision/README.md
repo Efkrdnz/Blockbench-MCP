@@ -16,7 +16,7 @@ an old revision or any pose can be drawn from any side.
 | `look.ts` `atlas.ts` `rig.ts` | `bb_look` and its uv and rig modes |
 | `compare.ts` | two revisions, difference in colour |
 | `filmstrip.ts` `motion.ts` | poses, arcs, speed chart, laid out as large as 1568 x 1176 allows |
-| `gif.ts` | the clip as a moving picture for people: 5 hundredths of a second per tick, 255 colours, only what changed |
+| `gif.ts` | the clip as a moving picture for people: 50 pictures per second between the ticks as well, 255 colours, only what changed |
 | `packages/plugin/features/vision` | keeps old revisions, reads the user's camera and selection, hands over mesh triangles |
 
 ## For other features

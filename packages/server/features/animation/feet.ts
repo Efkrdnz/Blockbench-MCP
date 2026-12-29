@@ -4,7 +4,7 @@ import { around, between, direction, invert, length, turnOnly, type Pose, type R
 import { SUB, type Stage } from './stage.ts';
 
 /** Pixels over which a straight knee softens. */
-const SOFT = 1.2;
+const SOFT = 1;
 
 export type Knee = 'forward' | 'back';
 export interface Leg {
@@ -77,11 +77,22 @@ export const soleAt = (rig: Rig, leg: Leg, pose?: Pose): Vec3[] => {
 	const worlds = new Map([...new Set(leg.foot.map((cube) => cube.parent!))].map((ref) => [ref, rig.world(ref, pose)]));
 	return leg.foot.flatMap((cube) => rig.corners(cube).map((p) => apply(worlds.get(cube.parent!)!, p)));
 };
-/** The way of nature: on four legs the front knees point forward and the hocks behind them back, as on a horse or a dog. Every other body has knees that point forward. */
+/**
+ * Which way each knee points. A leg that is bent at rest says so itself. Otherwise nature does: every body on two legs has knees that point forward. On four
+ * legs a joint high in the leg is an elbow in front, which points back, and a knee behind, which points forward. One low in the leg is a wrist or a hock.
+ */
 export function kneesOf(rig: Rig, legs: Ref[]): Map<Ref, Knee> {
 	const at = legs.map((bone) => ({ bone, z: apply(rig.world(bone), rig.bone(bone).pivot)[2] })).sort((a, b) => a.z - b.z);
 	const four = at.length === 4 && at[2].z - at[1].z > 1;
-	return new Map(at.map(({ bone }, i) => [bone, four && i > 1 ? 'back' : 'forward']));
+	return new Map(at.map(({ bone }, i): [Ref, Knee] => {
+		const leg = legOf(rig, bone);
+		if (!leg?.lower) return [bone, 'forward'];
+		const hip = apply(rig.world(bone), rig.bone(bone).pivot), knee = apply(rig.world(bone), rig.bone(leg.lower).pivot), share = (hip[1] - knee[1]) / (hip[1] - leg.tip[1] || 1);
+		const off = knee[2] - (hip[2] + (leg.tip[2] - hip[2]) * share);
+		if (Math.abs(off) > Math.max(0.4, 0.05 * leg.reach)) return [bone, off < 0 ? 'forward' : 'back'];
+		const high = (knee[1] - leg.floor) / (hip[1] - leg.floor || 1) > 0.55;
+		return [bone, four && high === i < 2 ? 'back' : 'forward'];
+	}));
 }
 function lowest(points: Vec3[], world: Matrix): number {
 	return Math.min(...points.map((p) => apply(world, p)[1]));
@@ -132,7 +143,7 @@ export function plant(stage: Stage, leg: Leg, path: Curve, tilt: Curve = tiltOf(
 			const a = length(subtract(joint.pivot, pivot)), b = length(subtract(end, joint.pivot));
 			const straight = length(add(subtract(joint.pivot, pivot), direction(rig.turn(lower, undefined), subtract(end, joint.pivot)))), short = Math.max(0, straight - length(way));
 			// A straight knee snaps by 15 degrees when the hip drops a tenth of a pixel. The first bit slides into the hip instead.
-			const bent = (short * short) / (short + SOFT);
+			const bent = short ** 4 / (short ** 3 + SOFT ** 3 || 1);
 			const angle = (d: number) => Math.acos(Math.min(1, Math.max(-1, (a * a + b * b - d * d) / (2 * a * b))));
 			const bend = angle(straight) - angle(Math.max(straight - bent, Math.abs(a - b) + 0.05));
 			const turn = multiply(around([1, 0, 0], -knee * bend), rotation(joint.rotation, rig.order));

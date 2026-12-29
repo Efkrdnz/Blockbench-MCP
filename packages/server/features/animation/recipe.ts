@@ -4,7 +4,7 @@ import type { Plan } from './analyse.ts';
 import type { ClipInput, Composed, PoseInput } from './compose.ts';
 
 /** What the AI wrote, without the parts it left out. */
-export type Recipe = Partial<Omit<ClipInput, 'poses' | 'walk'>> & { poses?: PoseChange[]; walk?: ClipInput['walk'] | null };
+export type Recipe = Partial<Omit<ClipInput, 'poses' | 'walk' | 'idle' | 'start' | 'end'>> & { poses?: PoseChange[] } & { [layer in 'walk' | 'idle' | 'start' | 'end']?: ClipInput[layer] | null };
 /** A pose of an update: merged into the pose on the same tick. */
 export type PoseChange = Omit<PoseInput, 'bones' | 'feet'> & {
 	bones?: Record<string, NonNullable<PoseInput['bones']>[string] | null>;
@@ -24,11 +24,12 @@ export async function recipesOf(ctx: ToolContext): Promise<Record<Ref, Stored>> 
 	const { instance } = ctx.project();
 	if (!ctx.peers.some((peer) => peer.instance === instance && peer.methods.includes('animation.recipes'))) return {};
 	const { recipes } = (await ctx.call<{ recipes: Record<Ref, Stored> }>('animation.recipes')).value;
-	return Object.fromEntries(Object.entries(recipes).map(([ref, stored]) => [ref, { ...stored, walk: !!stored.input.walk }]));
+	return Object.fromEntries(Object.entries(recipes).map(([ref, stored]) => [ref, { ...stored, walk: !!stored.input.walk, joined: joinedOf(stored.input) }]));
 }
 
-export function complete({ poses = [], walk, ...rest }: Recipe, clip: Pick<ClipInput, 'name' | 'length' | 'loop'>): ClipInput {
-	return { overlap: 1, lag: {}, waves: [], plant: [], steady: [], drag: [], ...rest, ...clip, poses: poses as PoseInput[], walk: walk ?? undefined };
+export const joinedOf = ({ start, end }: Pick<Recipe, 'start' | 'end'>) => (start || end ? { start: !!start, end: !!end } : undefined);
+export function complete({ poses = [], walk, idle, start, end, ...rest }: Recipe, clip: Pick<ClipInput, 'name' | 'length' | 'loop'>): ClipInput {
+	return { overlap: 1, lag: {}, waves: [], plant: [], steady: [], drag: [], ...rest, ...clip, poses: poses as PoseInput[], walk: walk ?? undefined, idle: idle ?? undefined, start: start ?? undefined, end: end ?? undefined };
 }
 
 /** Poses are merged by tick and bone, lag and walk by name. Every other layer that is given takes the place of the old one. */
@@ -59,7 +60,7 @@ export function merge(old: Recipe, change: Recipe, refOf: (bone: string) => Ref)
 		said.push(!was ? `pose t${pose.t} is new (the others: ${known})` : move_to === undefined ? `pose t${pose.t} changed` : `pose t${pose.t} moved to t${move_to}`);
 	}
 	const recipe: Recipe = { ...old, poses: [...poses, ...moved].sort((a, b) => a.t - b.t) };
-	for (const layer of ['waves', 'plant', 'steady', 'drag', 'overlap'] as const) {
+	for (const layer of ['waves', 'plant', 'steady', 'drag', 'overlap', 'smooth', 'idle', 'start', 'end'] as const) {
 		if (change[layer] === undefined) continue;
 		Object.assign(recipe, { [layer]: change[layer] });
 		said.push(`${layer} replaced`);
@@ -80,13 +81,13 @@ export function merge(old: Recipe, change: Recipe, refOf: (bone: string) => Ref)
 /** Names become handles, so that the recipe survives a renamed bone. */
 export function withHandles({ poses, lag, knees, waves, walk, plant, steady, drag, ...rest }: Recipe, refOf: (bone: string) => Ref): Recipe {
 	const keys = <T>(list: Record<string, T>) => Object.fromEntries(Object.entries(list).map(([name, value]) => [refOf(name), value]));
-	const on = <T extends { bone: string }>(list: T[]) => list.map((item) => ({ ...item, bone: refOf(item.bone) }));
+	const on = <T extends { bone?: string; bones?: string[] }>(list: T[]): T[] => list.map((item) => ({ ...item, ...(item.bone && { bone: refOf(item.bone) }), ...(item.bones && { bones: item.bones.map(refOf) }) }));
 	return {
 		...rest,
 		...(poses && { poses: poses.map(({ bones, feet, ...pose }) => ({ ...pose, ...(typeof pose.hit === 'string' && { hit: refOf(pose.hit) }), ...(bones && Object.keys(bones).length && { bones: keys(bones) }), ...(feet && Object.keys(feet).length && { feet: keys(feet) }) })) }),
 		...(lag && { lag: keys(lag) }), ...(knees && { knees: keys(knees) }), ...(waves && { waves: on(waves) }), ...(plant && { plant: plant.map(refOf) }), ...(steady && { steady: on(steady) }),
-		...(drag && { drag: drag.map((chain) => ({ ...chain, bones: chain.bones.map(refOf) })) }),
-		...(walk && { walk: { ...walk, ...(walk.legs && { legs: on(walk.legs) }), ...(walk.body && { body: refOf(walk.body) }), ...(walk.arms && { arms: on(walk.arms) }) } }),
+		...(drag && { drag: drag.map((chain) => ({ ...chain, bones: chain.bones.map(refOf), ...(chain.avoid && { avoid: chain.avoid.map(refOf) }) })) }),
+		...(walk && { walk: { ...walk, ...(walk.legs && { legs: on(walk.legs) }), ...(walk.body && { body: refOf(walk.body) }), ...(walk.arms && { arms: on(walk.arms) }), ...(walk.spine && { spine: walk.spine.map(refOf) }) } }),
 	};
 }
 
@@ -107,7 +108,7 @@ export function keepEdits(snapshot: Snapshot, clip: Ref, made: Track[], before: 
 			'Call again with edits: "keep" to leave these tracks exactly as they are, or edits: "drop" to write them from the recipe.',
 		);
 	}
-	const lost = choice === 'drop' ? clash : [];
+	const lost = choice === 'drop' ? edited : [];
 	const kept = edited.filter((track) => !lost.includes(track));
 	const own = kept.flatMap((track) => find(now, track) ?? []);
 	return { tracks: [...made.filter((track) => !find(kept, track)), ...own], kept, lost };

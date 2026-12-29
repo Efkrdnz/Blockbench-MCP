@@ -187,7 +187,9 @@ const smooth = each('anim.all_smooth', 'attacks made of soft curves only', 'note
 	if (kind !== 'attack') return null;
 	const keys = clip.tracks.flatMap((track) => track.keys);
 	const soft = keys.filter((key) => key.interp === 'catmullrom').length;
-	return keys.length >= 6 && soft / keys.length > 0.8 && find('anim.all_smooth', 'note', [clip.ref], `${short(clip)}: ${num((soft / keys.length) * 100, 0)}% of the keys are smooth curves, so the strike has no hard edge.`, { limit: '80%', fix: 'Make the keys into and out of the strike linear.' });
+	// Smooth keys are fine as long as something stops hard: a straight key in the middle of a track that moves.
+	if (clip.tracks.some((track) => track.keys.length > 2 && track.keys.slice(1, -1).some((key) => key.interp !== 'catmullrom'))) return null;
+	return keys.length >= 6 && soft / keys.length > 0.8 && find('anim.all_smooth', 'note', [clip.ref], `${short(clip)}: ${num((soft / keys.length) * 100, 0)}% of the keys are smooth curves, so the strike has no hard edge.`, { limit: '80%', fix: 'Name the blow with hit in bb_animate, or make the keys into and out of the strike linear.' });
 });
 
 const FOOT = /leg|foot|feet|paw|hoof|shin|toe|calf/i;

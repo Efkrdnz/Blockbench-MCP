@@ -1,6 +1,7 @@
 import { ToolError, type Animation, type Channel, type KeyValue, type Vec3 } from '@bbmcp/contract';
 import { spline, type GameKey, type GameTrack, type Player } from './curves.ts';
 import type { MinecraftVersion } from './mod.ts';
+import { flipLine, lineIn } from './spline.ts';
 
 export interface GeoAnimationJson {
 	format_version: string;
@@ -21,7 +22,7 @@ const SIGNS: Record<Channel, Vec3> = { rotation: [-1, -1, 1], position: [-1, 1, 
 const signed = (value: KeyValue, sign: number): KeyValue => {
 	if (sign === 1) return value;
 	if (typeof value === 'number') return value === 0 ? 0 : -value;
-	return `-(${value})`;
+	return flipLine(value) ?? `-(${value})`;
 };
 const round = (value: KeyValue): KeyValue => (typeof value === 'number' ? Math.round(value * 1e4) / 1e4 || 0 : value);
 /** Always with a point: JavaScript would sort a key called "2" before "0.5", and GeckoLib reads keys in file order. */
@@ -63,10 +64,12 @@ const refuse = (what: string) => new ToolError('TARGET_LIMIT', `GeckoLib would n
 
 /** Plays the file as GeckoLib 4 does. The two game versions treat catmullrom differently. */
 export function playGeoAnimations(file: GeoAnimationJson, version: MinecraftVersion): Player {
+	/** Value at a tick: a number, or one of our own lines. */
+	type At = (tick: number) => Vec3;
 	interface Frame {
 		length: number;
-		from: Vec3;
-		to: Vec3;
+		from: At;
+		to: At;
 		easing: string;
 		args?: number[];
 	}
@@ -74,14 +77,14 @@ export function playGeoAnimations(file: GeoAnimationJson, version: MinecraftVers
 	for (const [name, clip] of Object.entries(file.animations)) {
 		for (const [bone, channels] of Object.entries(clip.bones ?? {})) {
 			for (const [channel, keys] of Object.entries(channels) as [Channel, Record<string, KeyJson>][]) {
-				let last: { t: number; v: Vec3 } | undefined;
+				let last: { t: number; v: At } | undefined;
 				const frames: Frame[] = [];
 				for (const [stamp, key] of Object.entries(keys)) {
 					const t = Number(stamp) * 20;
 					if (!Number.isFinite(t)) throw refuse(`${name} ${bone} has a key at "${stamp}"`);
 					if (last && t <= last.t) throw refuse(`${name} ${bone} ${channel} has keys out of order at ${stamp}`);
 					const curved = 'lerp_mode' in key;
-					const v = (curved ? key.post : key.vector).map((value, i) => (typeof value === 'number' ? value * SIGNS[channel][i] : NaN)) as Vec3;
+					const lines = (curved ? key.post : key.vector).map(lineIn), v: At = (tick) => lines.map((line, i) => (line ? line.at(tick) * SIGNS[channel][i] : NaN)) as Vec3;
 					frames.push({ length: t - (last?.t ?? 0), from: last?.v ?? v, to: v, easing: (curved ? key.lerp_mode : (key.easing ?? 'linear')).toLowerCase(), args: curved ? undefined : key.easingArgs });
 					last = { t, v };
 				}
@@ -94,15 +97,16 @@ export function playGeoAnimations(file: GeoAnimationJson, version: MinecraftVers
 		if (!frames?.length) return null;
 		let end = 0;
 		let index = frames.findIndex((frame) => (end += frame.length) > tick);
-		if (index < 0) return frames.at(-1)!.to;
+		if (index < 0) return frames.at(-1)!.to(tick);
 		const frame = frames[index];
 		const part = (tick - (end - frame.length)) / frame.length;
+		const [starts, ends] = [frame.from(tick), frame.to(tick)];
 		return [0, 1, 2].map((axis) => {
-			const [from, to] = [frame.from[axis], frame.to[axis]];
+			const [from, to] = [starts[axis], ends[axis]];
 			if (frame.easing === 'catmullrom') {
 				// 1.20.1 takes the start of the segment itself as its left neighbour.
-				const left = version === '1.20.1' ? from : index < 2 ? from : frames[index - 2].to[axis];
-				const right = index + 1 < frames.length ? frames[index + 1].to[axis] : to;
+				const left = version === '1.20.1' ? from : index < 2 ? from : frames[index - 2].to(tick)[axis];
+				const right = index + 1 < frames.length ? frames[index + 1].to(tick)[axis] : to;
 				return spline(part, left, from, to, right);
 			}
 			return from + (to - from) * ease(frame.easing, part, frame.args?.[0]);

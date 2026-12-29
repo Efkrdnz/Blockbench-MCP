@@ -1,4 +1,4 @@
-import { resolveRef, ToolError, type Vec3 } from '@bbmcp/contract';
+import { resolveRef, ToolError, type Motion, type MotionFrame, type Ref, type Vec3 } from '@bbmcp/contract';
 import { defineTool, z, type ToolContext, type ToolOutput } from '../../core/api.ts';
 import { project, type Camera, type Direction } from './camera.ts';
 import { encodeGif } from './gif.ts';
@@ -47,7 +47,7 @@ export const filmstrip = defineTool({
 				overwrite: z.boolean().default(false).describe('Replace a file that is already there'),
 			})
 			.optional()
-			.describe('Also save the clip, or the range, as an animated GIF at the speed of the game: 20 pictures per second, repeating. show and focus apply to it too'),
+			.describe('Also save the clip, or the range, as an animated GIF at the speed of the game: 50 pictures per second (25 from 8 seconds on), as smooth as a GIF plays, repeating. show and focus apply to it too'),
 	},
 	async run(input, ctx): Promise<ToolOutput> {
 		const { snapshot: rest } = await current(ctx);
@@ -128,7 +128,11 @@ export const filmstrip = defineTool({
 		if (input.size && plan.smaller) text.push(`Poses were drawn ${Math.max(...cells.map(({ width }) => width))} px wide so that the sheet fits. Fewer ticks or one view make them larger.`);
 		text.push(high - deep < 0.05 ? `Lowest point stays at y ${num(deep)}.` : `Lowest point: y ${num(deep)} at tick ${num(times[low.indexOf(deep)])}, up to y ${num(high)} at tick ${num(times[low.indexOf(high)])}.`);
 		if (loop && times.length > 2) text.push(`Last frame against first: ${num(gap(snapshot, motion.frames[0], motion.frames.at(-1)!))} px apart at most.`);
-		if (input.gif) text.push(await saveGif(ctx, input.gif, scenes, times, framed, { bounds, background, show: input.show, loop }));
+		if (input.gif) {
+			const fine = (await finer(ctx, clip.ref, first, last)) ?? motion.frames;
+			const pictures = fine === motion.frames ? scenes : fine.map((frame) => buildScene(snapshot, { frame, meshes }));
+			text.push(await saveGif(ctx, input.gif, pictures, fine.map(({ t }) => t), input.focus ? framed : [...framed, ...scenePoints(...pictures)], { bounds, background, show: input.show, loop, length: clip.length }));
+		}
 		remember(ctx, { snapshot }, 'filmstrip', [clip.ref, ...names]);
 		return { text: text.join('\n'), images: [png(picture, `${clip.name}: ${names.join(' and ')}`)] };
 	},
@@ -203,7 +207,17 @@ interface GifWish {
 	size: number;
 	overwrite: boolean;
 }
-async function saveGif(ctx: ToolContext, wish: GifWish, scenes: Scene[], times: number[], points: readonly Vec3[], look: { bounds: Bounds; background: Rgb; show: Show; loop: boolean }): Promise<string> {
+/** The game draws many pictures between two ticks, and 50 per second is the most that every program plays from a GIF. A long clip gets fewer. */
+async function finer(ctx: ToolContext, clip: Ref, first: number, last: number): Promise<MotionFrame[] | undefined> {
+	const rate = [50, 25].find((perSecond) => ((last - first) / 20) * perSecond < MOST_FRAMES);
+	if (!rate) return undefined;
+	const { motion } = (await ctx.call<{ motion: Motion[] }>('core.motion', { animations: [clip], step: 20 / rate }, { timeout: 60_000 })).value;
+	const frames = motion.find(({ animation }) => animation === clip)?.frames.filter(({ t }) => t >= first - 1e-6 && t <= last + 1e-6) ?? [];
+	// A clip whose length is no multiple of the step still has to reach its last pose.
+	return frames.length > 1 ? frames : undefined;
+}
+
+async function saveGif(ctx: ToolContext, wish: GifWish, scenes: Scene[], times: number[], points: readonly Vec3[], look: { bounds: Bounds; background: Rgb; show: Show; loop: boolean; length: number }): Promise<string> {
 	if (scenes.length > MOST_FRAMES) throw new ToolError('BAD_INPUT', `${scenes.length} pictures are too many for one GIF.`, `Pass a range of at most ${MOST_FRAMES} ticks.`);
 	// Better to hear it before the work than after.
 	if (!wish.overwrite && (await ctx.files.exists(wish.path))) throw new ToolError('BAD_INPUT', `${wish.path} already exists.`, 'Pick another name, or pass overwrite: true in gif.');
@@ -213,16 +227,17 @@ async function saveGif(ctx: ToolContext, wish: GifWish, scenes: Scene[], times: 
 	const camera = cameraFor(d, extent, scale);
 	camera.cx += Math.round((wish.size - cellOf(extent, scale).width) / 2);
 	// The last picture of a loop is the first one again. A clip that ends stays for a moment, so that one sees where.
-	const last = look.loop && scenes.length > 2 ? scenes.length - 1 : scenes.length;
+	const closed = look.loop && scenes.length > 2 && Math.abs(times[times.length - 1] - look.length) < 1e-3;
+	const last = closed ? scenes.length - 1 : scenes.length;
 	const frames = scenes.slice(0, last).map((scene) => drawView(scene, camera, { show: look.show, ...cell, background: look.background, guides: look.bounds, label: false, samples: 2, clashes: false }).image);
 	const at = (t: number) => Math.round((t - times[0]) * 5);
-	const delays = frames.map((_frame, i) => (i + 1 < times.length ? Math.max(2, at(times[i + 1]) - at(times[i])) : 5));
+	const delays = frames.map((_frame, i) => (i + 1 < times.length ? Math.max(2, at(times[i + 1]) - at(times[i])) : Math.max(2, at(look.length) - at(times[i]) || 5)));
 	if (!look.loop) delays[delays.length - 1] = 60;
 	const data = encodeGif(frames, delays);
 	const path = await ctx.files.write(wish.path, data, { overwrite: wish.overwrite });
 	const told = toldOf(ctx), first = !told.gif;
 	told.gif = true;
-	return `Saved a GIF of ${frames.length} pictures at 20 per second, ${cell.width} x ${cell.height}, ${Math.ceil(data.length / 1024)} kB: ${path}.${first ? ' Any browser plays it. Tell the user where it is.' : ''}`;
+	return `Saved a GIF of ${frames.length} pictures at ${Math.round(100 / Math.min(...delays))} per second, ${cell.width} x ${cell.height}, ${Math.ceil(data.length / 1024)} kB: ${path}.${first ? ' Any browser plays it. Tell the user where it is.' : ''}`;
 }
 
 /** Outline of the pose shown before, where the current one does not cover it. */

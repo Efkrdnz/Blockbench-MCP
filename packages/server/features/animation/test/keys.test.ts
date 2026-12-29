@@ -25,16 +25,39 @@ test('easings run from 0 to 1 and unknown names are refused', () => {
 });
 
 describe('fitting', () => {
-	test('a slow sine needs few keys with easings and more without, and both stay close', () => {
-		const wave = sine(60, 10);
-		const [soft, hard] = [fitTrack(wave, 60, 'rotation', gecko), fitTrack(wave, 60, 'rotation', vanilla)];
-		expect(soft.length).toBeLessThanOrEqual(6);
-		expect(hard.length).toBeGreaterThan(soft.length);
-		expect(hard.every((k) => !k.easing)).toBe(true);
-		for (const keys of [soft, hard]) expect(worst(curveOf(keys), wave, 0, 60)).toBeLessThan(0.4);
+	/** Largest change of pace at a key, per tick. */
+	const jolts = (keys: Key[], from: number, to: number, loop: 'once' | 'loop' = 'once') => {
+		const curve = curveOf(keys, loop), slope = (t: number) => (curve(t + 0.01)[0] - curve(t)[0]) / 0.01;
+		return Math.max(...keys.filter(({ t }) => t > from && t < to).map(({ t }) => Math.abs(slope(t) - slope(t - 0.011))));
+	};
+	test('a slow sine needs few smooth keys: close to the curve, even in pace, also across the seam', () => {
+		const wave = sine(60, 10), keys = fitTrack(wave, 60, 'rotation', true);
+		expect(keys.length).toBeLessThanOrEqual(8);
+		expect(keys.every((k) => k.interp === 'catmullrom' && !k.easing)).toBe(true);
+		expect(worst(curveOf(keys, 'loop'), wave, 0, 60)).toBeLessThan(0.5);
+		expect(jolts(keys, 0, 60, 'loop')).toBeLessThan(0.05);
+		const curve = curveOf(keys, 'loop');
+		expect((curve(0.01)[0] - curve(0)[0]) * 100).toBeCloseTo((curve(60)[0] - curve(59.99)[0]) * 100, 1);
+	});
+	test('fast and slow in one curve: the keys stand closer where it turns, and the pace still does not jump', () => {
+		const wave = (t: number): Vec3 => [20 * Math.sin(2 * Math.PI * (t / 40) ** 1.6), 0, 0], keys = fitTrack(wave, 40, 'rotation', false);
+		expect(keys.length).toBeLessThan(24);
+		expect(worst(curveOf(keys), wave, 0, 40)).toBeLessThan(0.7);
+		expect(jolts(keys, 0, 40)).toBeLessThan(0.6);
+	});
+	test('a corner of the movement stays one: a blow is not rounded off, and nothing swings past it', () => {
+		const blow = (t: number): Vec3 => [t < 10 ? 0.4 * t * t : 40, 0, 0], keys = fitTrack(blow, 20, 'rotation', false), curve = curveOf(keys);
+		expect(keys.find(({ t }) => t === 10)).toMatchObject({ v: [40, 0, 0], interp: 'linear' });
+		for (let t = 10; t <= 20; t += 0.25) expect(curve(t)[0]).toBeCloseTo(40, 1);
+		expect(worst(curve, blow, 0, 20)).toBeLessThan(0.8);
+	});
+	test('with easings only, neighbouring pieces meet at the same pace where one curve can do that', () => {
+		const wave = sine(40, 20), keys = [key(0, [0, 0, 0]), ...fit(wave, 0, 40, 'rotation', gecko)];
+		expect(keys.length).toBeLessThan(14);
+		expect(jolts(keys, 0, 40)).toBeLessThan(1);
 	});
 	test('a still curve is one key', () => {
-		expect(fitTrack(() => [3, 0, 0], 40, 'rotation', gecko)).toEqual([key(0, [3, 0, 0])]);
+		expect(fitTrack(() => [3, 0, 0], 40, 'rotation', true)).toEqual([key(0, [3, 0, 0])]);
 	});
 	test('a jump inside one tick costs one tick, not an endless search', () => {
 		const keys = fit((t) => (t < 5 ? [0, 0, 0] : [40, 0, 0]), 0, 10, 'rotation', gecko);
@@ -56,11 +79,10 @@ describe('playable keys', () => {
 		const { keys: out } = playable(keys, 'rotation', gecko, 'once');
 		expect(out[1]).toMatchObject({ t: 6, v: [0, 0, 0], post: [20, 0, 0], interp: 'linear' });
 	});
-	test('splines are rewritten: the game bends them by other rules than Blockbench', () => {
+	test('smooth keys stay: the export writes them in the way each game draws them', () => {
 		const keys = [0, 10, 20, 30].map((t, i): Key => ({ ...key(t, [[0, 12, -5, 0][i], 0, 0]), interp: 'catmullrom' }));
-		const { keys: out } = playable(keys, 'rotation', vanilla, 'loop');
-		expect(out.every((k) => k.interp === 'linear')).toBe(true);
-		expect(worst(curveOf(out), curveOf(keys, 'loop'), 0, 30)).toBeLessThan(0.7);
+		for (const game of [vanilla, gecko]) expect(playable(keys, 'rotation', game, 'loop')).toEqual({ keys, baked: false });
+		expect(playable([keys[0], { ...keys[1], interp: 'bezier' }, keys[2]], 'rotation', gecko, 'once').baked).toBe(true);
 	});
 	test('Molang is left alone', () => {
 		const keys: Key[] = [{ t: 0, v: ['math.sin(query.anim_time * 90)', 0, 0], interp: 'linear' }];
@@ -78,6 +100,11 @@ describe('loops', () => {
 		expect(moved[0].v).toEqual(moved[moved.length - 1].v);
 		expect(new Set(moved.map((k) => k.t)).size).toBe(moved.length);
 		expect(worst(curveOf(moved), (t) => old((((t - by) % 24) + 24) % 24), 0, 24)).toBeLessThan(0.4);
+	});
+	test('smooth keys stay smooth when they are shifted', () => {
+		const wave = sine(40, 15), moved = shiftLoop(fitTrack(wave, 40, 'rotation', true), 7, 40, 'rotation', gecko);
+		expect(moved.every((k) => k.interp === 'catmullrom')).toBe(true);
+		expect(worst(curveOf(moved, 'loop'), (t) => wave(t - 7), 0, 40)).toBeLessThan(0.7);
 	});
 	test('keys that miss both ends are joined across the seam', () => {
 		const closed = closeLoop([key(6, [10, 0, 0]), key(18, [-10, 0, 0])], 24);

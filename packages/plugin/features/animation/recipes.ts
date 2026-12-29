@@ -5,6 +5,8 @@ import type { MethodContext } from '../../core/api.ts';
 export interface Plan {
 	input: Record<string, unknown>;
 	hit?: { t: number; bone: Ref };
+	/** All of them, when there are several. */
+	hits?: { t: number; bone: Ref }[];
 	feet?: Ref[];
 }
 /** `prints`: fingerprint of every track as it was written. A track that looks different now was changed by hand. */
@@ -37,10 +39,10 @@ export function recipeNow({ meta, bones }: Pick<Snapshot, 'meta' | 'bones'>, cli
 	// Names in old handles may be stale, and bones may be gone.
 	const current = new Map(bones.map(({ ref }) => [parseRef(ref).id, ref]));
 	const alive = (ref: Ref) => current.get(parseRef(ref).id ?? '');
-	const { input, hit, feet } = best.recipe;
+	const { input, hit, hits, feet } = best.recipe;
 	const bone = hit && alive(hit.bone);
 	return {
-		input, hit: bone ? { t: hit.t, bone } : undefined, feet: feet?.flatMap((ref) => alive(ref) ?? []),
+		input, hit: bone ? { t: hit.t, bone } : undefined, hits: hits?.flatMap(({ t, bone }) => (alive(bone) ? [{ t, bone: alive(bone)! }] : [])), feet: feet?.flatMap((ref) => alive(ref) ?? []),
 		edited: best.ids.flatMap((id) => {
 			const cut = id.lastIndexOf(' '), ref = current.get(id.slice(0, cut));
 			return ref ? [{ bone: ref, channel: id.slice(cut + 1) as Channel }] : [];
