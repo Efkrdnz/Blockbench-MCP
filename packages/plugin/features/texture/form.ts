@@ -89,6 +89,11 @@ export class Form {
 	corners(cube: Cube): Vec3[] {
 		return cubeCorners(cube, this.#transforms.get(cube.uuid) ?? IDENTITY);
 	}
+	/** Do these two parts lie on or in each other? */
+	touch(a: Cube, points: readonly Vec3[], slack = 0.3): boolean {
+		const solid = this.#solids.find(({ uuid }) => uuid === a.uuid);
+		return !!solid && points.some((p) => apply(solid.inverse, p).every((v, i) => v > solid.min[i] - slack && v < solid.max[i] + slack));
+	}
 	/** Solid parts that are not among these. */
 	others(except: ReadonlySet<string>): Cube[] {
 		return this.#cubes.filter((cube) => !except.has(cube.uuid) && this.#solids.some(({ uuid }) => uuid === cube.uuid));

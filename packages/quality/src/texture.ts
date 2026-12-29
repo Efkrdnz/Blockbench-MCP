@@ -3,6 +3,7 @@ import { distance } from './colour.ts';
 import { contains, type CubeFacts, type FaceFacts, type Facts } from './facts.ts';
 import { dims, names, num, plural } from './geometry.ts';
 import { at, cells, coherence, distinctFaces, gradientCells, nearTwins, pillow, ramps, specks, stripes } from './pixels.ts';
+import { chainsIn, joint } from './joined.ts';
 import type { Finding, Rule, Severity } from './types.ts';
 
 const find = (rule: string, severity: Severity, refs: Ref[], message: string, extra: Partial<Finding> = {}): Finding => ({ rule, severity, refs: [...new Set(refs)], message, ...extra });
@@ -265,5 +266,28 @@ const seam: Rule = {
 	},
 };
 
+/**
+ * A pattern that starts again on every cube of a ring or a horn shows how the model is built. On horns that people painted the step over a
+ * border is as large as inside a cube (0.02 against 0.03). Steps along straight, stacked boxes say nothing: people leave them too.
+ */
+const broken: Rule = {
+	id: 'tex.broken_surface', area: 'texture', severity: 'tell', from: 'texture',
+	about: 'the paint of a ring, horn or curved rim starts again on every cube',
+	check(facts) {
+		const middle = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+		return chainsIn(facts).flatMap(({ cubes, links }) => {
+			const joints = links.flatMap(([a, b]) => joint(a, b) ?? []);
+			const bad = joints.filter(({ over, inside, line }) => over > inside * 2 + 0.03 || (line > 0.06 && over < 0.05));
+			if (bad.length < 3 || bad.length < joints.length / 2) return [];
+			const [over, inside] = [middle(joints.map((j) => Math.max(j.over, j.line))), middle(joints.map((j) => j.inside))];
+			if (over < 0.08) return [];
+			return [find('tex.broken_surface', 'tell', bad.flatMap((j) => j.cubes.map(({ ref }) => ref)), `${plural(cubes.length, 'cube')} form one surface, but the paint breaks at ${bad.length} of ${joints.length} borders: ${names(bad.map(({ cubes: [a, b] }) => `${a.cube.name} | ${b.cube.name}`))}.`, {
+				measured: `lightness step ${num(over)} over the borders, ${num(inside)} inside the cubes`, limit: 'over a border no larger than inside',
+				fix: 'Paint them in one bb_paint material step with surface (round, bevel, ridge, flat, hollow), then draw on them with side "along". For real joints, plates or bricks use surface "apart".',
+			})];
+		});
+	},
+};
+
 export const uvRules: Rule[] = [uvBounds, density, stretch, overlap];
-export const textureRules: Rule[] = [unpainted, softAlpha, noise, gradient, banding, pillows, straight, colours, twins, extremes, flat, orphans, seam];
+export const textureRules: Rule[] = [unpainted, softAlpha, noise, gradient, banding, pillows, straight, colours, twins, extremes, flat, orphans, seam, broken];

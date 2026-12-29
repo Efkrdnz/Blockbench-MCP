@@ -161,6 +161,54 @@ export class Run {
 	}
 }
 
+/**
+ * Cubes of one step that somebody laid end to end around a bend: a ring, a tail, a root, a curved rim. They get one drawing even when
+ * the step does not say so, because a drawing that starts again on each of them shows the cubes. Boxes that stand alike share the
+ * model's own grid already, and plates that fan out over each other are no chain.
+ */
+export function chainsOf(form: Form, cubes: readonly Cube[]): Run[] {
+	const list = [...new Set(cubes)].filter((cube) => cube.to.every((v, i) => v - cube.from[i] + 2 * cube.inflate > 0.2) && cube.inflate <= 0.3);
+	if (list.length < 4 || list.length > 400) return [];
+	const own = list.map((cube) => {
+		const points = samples(form, [cube]), middle = mean(points), c = form.corners(cube), edges = [4, 2, 1].map((i) => sub(c[i], c[0]));
+		return { cube, points, middle, reach: Math.max(...c.map((p) => size(sub(p, middle)))), edges: edges.map(unit), long: Math.max(...edges.map(size)), volume: edges.reduce((v, edge) => v * size(edge), 1) };
+	});
+	const links = own.map(() => [] as { to: number; turned: boolean }[]);
+	for (let i = 0; i < own.length; i++) for (let k = i + 1; k < own.length; k++) {
+		const [a, b] = [own[i], own[k]], share = a.volume / b.volume;
+		if (share > 6 || share < 1 / 6 || size(sub(a.middle, b.middle)) > a.reach + b.reach + 0.5) continue;
+		if (!form.touch(a.cube, b.points) && !form.touch(b.cube, a.points)) continue;
+		const turned = a.edges.some((edge) => Math.max(...b.edges.map((other) => Math.abs(dot(edge, other)))) < 0.996);
+		links[i].push({ to: k, turned });
+		links[k].push({ to: i, turned });
+	}
+	const out: Run[] = [];
+	/** Whatever hangs together among these and is one chain. */
+	const collect = (from: readonly number[], split: boolean) => {
+		const open = new Set(from);
+		for (const start of from) {
+			if (!open.delete(start)) continue;
+			const group = [start];
+			for (const i of group) for (const { to } of links[i]) if (open.delete(to)) group.push(to);
+			if (group.length < 4) continue;
+			const inside = new Set(group), joints = group.map((i) => links[i].filter(({ to }) => inside.has(to))), all = joints.flat();
+			const run = joints.every((list) => list.length <= 3) && all.filter(({ turned }) => turned).length >= all.length / 2 ? new Run(form, group.map((i) => own[i].cube)) : undefined;
+			if (run && run.length > run.width * 3) out.push(run);
+			else if (split) {
+				// A ring that touches the grip and the blade: its maker gave the pieces one name and numbers.
+				const byName = new Map<string, number[]>();
+				for (const i of group) {
+					const name = own[i].cube.name.replace(/[_\s-]*\d+$/, '');
+					byName.set(name, [...(byName.get(name) ?? []), i]);
+				}
+				if (byName.size > 1) for (const list of byName.values()) collect(list, false);
+			}
+		}
+	};
+	collect(own.map((_, i) => i), true);
+	return out;
+}
+
 /** The front looks at the player if it can. A pole is as deep as wide, so any side would do. */
 function facing(axes: ReturnType<typeof spread>): Vec3 {
 	const [least, middle, most] = axes, round = least.value > middle.value * 0.55;

@@ -512,7 +512,7 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 	const touched = new Set<number>();
 	const notes: string[] = [];
 	const named = new Set<string>();
-	const kept = notesOf(snapshot), runs: string[][] = [];
+	const kept = notesOf(snapshot), runs: string[][] = [], apart: string[] = [];
 	const mask = snapshot.textures.find((t) => t !== picture && MASK.test(bareName(t.name)) && bareName(t.name).replace(MASK, '') === bareName(picture.name));
 	const glowing = mask && kept.glow?.[bareName(mask.name)];
 	const area = glowing && glowArea(ctx, picture, glowing.parts);
@@ -523,7 +523,7 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 		const original: Bitmap = { ...bitmap, data: bitmap.data.slice() };
 		const fresh = new Map<number, Maker>();
 		applyOps(params.steps, {
-			offset: (frame * sheet.height * sheet.width) / sheet.frames, bitmap, colors, touched, fresh, notes, runs, legend: params.legend, plot: scene.plot, form: scene.form, face: scene.face,
+			offset: (frame * sheet.height * sheet.width) / sheet.frames, bitmap, colors, touched, fresh, notes, runs, apart, legend: params.legend, plot: scene.plot, form: scene.form, face: scene.face,
 			surfaces: (on, side, edge) => {
 				const found = scene.surfaces(on, side, edge);
 				for (const surface of found) for (const label of surface.faces ?? [surface.label]) named.add(label);
@@ -565,7 +565,13 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 		finishTexture(live);
 		follows = true;
 	});
-	if (runs.length) remember(ctx, snapshot, { ...kept, runs: [...(kept.runs ?? []).filter((run) => !run.some((uuid) => runs.some((fresh) => fresh.includes(uuid)))), ...runs] }, 'One surface');
+	if (runs.length || apart.length) {
+		const [joined, single] = [new Set(runs.flat()), new Set(apart)];
+		remember(ctx, snapshot, {
+			...kept, runs: [...(kept.runs ?? []).filter((run) => !run.some((uuid) => joined.has(uuid) || single.has(uuid))), ...runs],
+			apart: [...new Set([...(kept.apart ?? []).filter((uuid) => !joined.has(uuid)), ...single])],
+		}, 'One surface');
+	}
 	if (moving) notes.push(`${moving} px differ from frame to frame, so only frame 1 of ${sheet.frames} got the new paint there. Pass frame to paint the others.`);
 	if (follows) notes.push(`The glow mask ${mask!.ref} was brought along.`);
 
@@ -849,6 +855,8 @@ export interface TextureNotes {
 	glow?: Record<string, { colors: string[]; parts?: string[] }>;
 	/** Uuids of the cubes of each surface. */
 	runs?: string[][];
+	/** Cubes whose joints are meant to be seen. */
+	apart?: string[];
 }
 const notesOf = (snapshot: Snapshot): TextureNotes => (snapshot.meta.ext?.texture as TextureNotes | undefined) ?? {};
 function remember(ctx: MethodContext, snapshot: Snapshot, notes: TextureNotes, label: string): void {

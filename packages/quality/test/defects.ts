@@ -98,6 +98,14 @@ const sprig = (change: (s: Snapshot) => void = () => {}) => (): Snapshot => {
 };
 export const goodSprig = sprig();
 
+/** Twelve pieces around a hole, as rings are built. */
+const ring = (paint: Painter) => () => build({
+	target: 'geckolib4.item', texture: 128, paint,
+	parts: Array.from({ length: 12 }, (_v, i) => ({ name: `ring_${i + 1}`, from: [-2, 6, -1], size: [4, 2, 2], rotation: [0, 0, i * 30], extra: { origin: [0, 0, 0] } })),
+});
+/** The light lies across the pieces, so it is the same on both sides of every border. */
+export const goodRing = ring(({ y, h, face }) => RAMPS.MOSS[face === 'up' ? 3 : face === 'down' ? 1 : y < h / 2 ? 3 : 2]);
+
 /** One planted defect per entry, on a model that is clean without it. */
 export const DEFECTS: Defect[] = [
 	{ rule: 'geo.bounds', what: 'a cube beyond 32', on: ['handle'], severity: 'error', make: lampWith((s) => void (part(s, 'handle').size = [4, 20, 2])) },
@@ -155,6 +163,7 @@ export const DEFECTS: Defect[] = [
 	{ rule: 'tex.pure_black_white', what: 'black shadows', on: ['skin.png'], severity: 'tell', make: painted((at) => (byHand(at) === RAMPS.MOSS[1] || byHand(at) === RAMPS.MOSS[0] ? 0 : byHand(at))) },
 	{ rule: 'tex.flat', what: 'bucket fill at the end', on: ['torso', 'skull'], severity: 'tell', make: painted(base) },
 	{ rule: 'tex.orphans', what: 'pepper', on: ['torso'], severity: 'note', make: painted((at) => (at.x % 3 === 1 && at.y % 3 === 1 ? RAMPS.MOSS[4] : base(at))) },
+	{ rule: 'tex.broken_surface', what: 'a ring whose paint starts again on every piece', on: ['ring_1', 'ring_6'], severity: 'tell', make: ring(({ x, w }) => RAMPS.MOSS[Math.min(4, Math.floor((x * 5) / w))]) },
 	{ rule: 'tex.tile_seam', what: 'ground that is light on one side', on: ['ground'], severity: 'note', make: () => build({ target: 'java_block.1_20_1', texture: 128, parts: [{ name: 'ground', from: [0, 0, 0], size: [16, 16, 16] }], paint: ({ x, y }) => RAMPS.MOSS[Math.min(4, Math.floor((x + (y % 3)) / 4))] }) },
 
 	{ rule: 'flat.behind', what: 'a fin with another outline on its back', on: ['fin'], severity: 'tell', make: finned(fin((x, y, face) => (face === 'west' ? x : 8 - x) + y > 5)) },

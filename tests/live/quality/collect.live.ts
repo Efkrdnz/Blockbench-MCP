@@ -1,6 +1,6 @@
 import type { Snapshot } from '@bbmcp/contract';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { bedrockJobs, geckoJobs, type Job } from '../../../packages/quality/test/calibration/bedrock.ts';
+import { bedrockJobs, geckoJobs, geckoSkins, type Job } from '../../../packages/quality/test/calibration/bedrock.ts';
 import { save } from '../../../packages/quality/test/calibration/store.ts';
 import { openRig, type Rig } from '../harness/rig.ts';
 
@@ -22,6 +22,10 @@ test.skipIf(!pack)('collect vanilla mobs', { timeout: 900_000 }, async () => {
 });
 test.skipIf(!mods.length)('collect GeckoLib clips', { timeout: 900_000 }, async () => {
 	await collect(mods.flatMap(geckoJobs), () => 'rigs');
+});
+
+test.skipIf(!mods.length)('collect painted GeckoLib models', { timeout: 900_000 }, async () => {
+	await collect(mods.flatMap(geckoSkins), () => 'painted');
 });
 
 async function collect(jobs: Job[], set: (job: Job) => string): Promise<void> {

@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { buried, covers, DETAIL, gatherFacts, guessStage, keyOf, LEVELS, review, RULES } from '../src/index.ts';
 import { strikingChain, stutterOf } from '../src/motion.ts';
 import { declared } from '../src/slim.ts';
-import { DEFECTS, goodFigure, goodFin, goodSprig, goodSword, goodVanillaFin, goodClub, mixedWeapon } from './defects.ts';
+import { DEFECTS, goodFigure, goodFin, goodRing, goodSprig, goodSword, goodVanillaFin, goodClub, mixedWeapon } from './defects.ts';
 import { build, lamp, toad, toadSpec, type PartSpec } from './samples.ts';
 
 const nameOf = (s: Snapshot, ref: string) => [...s.cubes, ...s.bones, ...s.textures, ...s.animations].find((item) => item.ref === ref)?.name;
@@ -42,6 +42,18 @@ describe('clean models', () => {
 		expect(ask()[0]).toMatch(/^tell .*nobody has decided/);
 		s.meta.brief.forms = [{ part: 'blade', section: 'flat' }, { part: 'orb', section: 'round' }];
 		expect(ask()).toEqual([expect.stringMatching(/^note .*orb/)]);
+	});
+	test('a ring with one light over all its pieces is one surface, and planned joints are left alone', () => {
+		const broken = (at: Snapshot) => review(at, { stage: 'final', rules: ['tex.broken_surface'] }).findings.length;
+		expect(broken(goodRing())).toBe(0);
+		const s = DEFECTS.find(({ rule }) => rule === 'tex.broken_surface')!.make();
+		expect(broken(s)).toBe(1);
+		s.meta.ext = { texture: { apart: s.cubes.map(({ uuid }) => uuid) } };
+		expect(broken(s)).toBe(0);
+		// Straight boxes with the same paint: people leave those steps as well.
+		s.meta.ext = {};
+		s.cubes.forEach((part, i) => Object.assign(part, { rotation: [0, 0, 0], from: [i * 4, 0, 0], to: [i * 4 + 4, 2, 2] }));
+		expect(broken(s)).toBe(0);
 	});
 	test.each(FIXTURES)('shared fixture %s: no error and no tell', (name) => {
 		expect(say(fixture(name)).filter((line) => !line.startsWith('note'))).toEqual([]);

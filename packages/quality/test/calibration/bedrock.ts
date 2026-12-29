@@ -98,3 +98,11 @@ export function geckoJobs(assets: string): Job[] {
 		return geometry ? [{ name, geometry, animations: read(path).animations, assembled: true }] : [];
 	});
 }
+/** Every rig of a mod that has a picture of its own name, for the texture rules. */
+export function geckoSkins(assets: string): Job[] {
+	const pictures = new Map(readdirSync(join(assets, 'textures'), { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.png')).map((f) => [basename(f, '.png').toLowerCase(), join(assets, 'textures', f)]));
+	return files(join(assets, 'geo')).flatMap((path) => {
+		const name = basename(path).split('.')[0], picture = pictures.get(name.toLowerCase()), geometry = read(path)['minecraft:geometry']?.[0];
+		return geometry && picture ? [{ name, geometry, picture: decodePng(readFileSync(picture)), animations: {}, assembled: true }] : [];
+	});
+}

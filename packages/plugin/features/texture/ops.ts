@@ -3,7 +3,7 @@ import { CLEAR, KEEP, sameColor, toHex, type Colors, type Rgba, type Shade } fro
 import { dayOn, fineness, lightOn, lockAt, pick, type Edges, type Form, type Plot } from './form.ts';
 import { Limb } from './limb.ts';
 import { marksOf, type Amount, type MaterialName } from './material.ts';
-import { Run, runLight, type Profile } from './run.ts';
+import { chainsOf, Run, runLight, type Profile } from './run.ts';
 import type { Placed, Surface } from './surface.ts';
 import type { Side } from './side.ts';
 
@@ -56,7 +56,7 @@ export interface PaintOp {
 	/** Paint on all these cubes together, as one picture seen from this side, or rolled out along the run they form. */
 	side?: Side | 'along';
 	/** material: all these cubes are one surface with this section. */
-	surface?: Profile;
+	surface?: Profile | 'apart';
 }
 
 /** material and planes; a plain fill; or drawn pixel by pixel. */
@@ -83,6 +83,8 @@ export interface OpContext {
 	notes: string[];
 	/** Uuids of the cubes that a step painted as one surface. */
 	runs?: string[][];
+	/** Cubes a step left single on purpose. */
+	apart?: string[];
 }
 
 const bad = (index: number, op: PaintOp, message: string, next?: string) => new ToolError('BAD_INPUT', `Step ${index + 1} (${op.op} on ${op.on.join(', ')}): ${message}`, next ?? 'Nothing was painted. Fix this step and call again.');
@@ -128,6 +130,8 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 		let foot: [number, number] | undefined;
 		let extent: ReturnType<typeof extentOf> | undefined;
 		let run: Run | undefined;
+		/** Runs found without being told, by cube. */
+		let chains: Map<string, Run> | undefined;
 		/** Pixels this step has lit. Cubes that share their pixels are lit once. */
 		const lit = new Set<number>();
 
@@ -184,13 +188,23 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					if (level < 1 || level > shades.length) throw fail(`ramp ${op.ramp} has shades 1 to ${shades.length}.`);
 					const plot = ctx.plot(surface);
 					if (!plot) throw fail(`a material needs faces of cubes, not ${surface.label}.`, 'Use cube.sides or cube.all. The drawing runs on from face to face by itself.');
-					if (op.surface && !run) {
-						run = new Run(ctx.form(), surfaces.flatMap((s) => ctx.plot(s)?.cube ?? []), op.edge);
-						ctx.runs?.push([...run.members]);
+					const cubes = () => surfaces.flatMap((s) => ctx.plot(s)?.cube ?? []);
+					if (op.surface === 'apart') ctx.apart?.push(plot.cube.uuid);
+					if (op.surface && op.surface !== 'apart') {
+						if (!run) (run = new Run(ctx.form(), cubes(), op.edge)), ctx.runs?.push([...run.members]);
+					} else if (op.surface !== 'apart' && !op.rows && !op.along && !LIMBS.has(op.kind!)) {
+						if (!chains) {
+							const found = chainsOf(ctx.form(), cubes());
+							chains = new Map(found.flatMap((chain) => [...chain.members].map((uuid) => [uuid, chain] as const)));
+							for (const chain of found) ctx.runs?.push([...chain.members]);
+							if (found.length) ctx.notes.push(`Step ${index + 1}: ${found.map(({ members }) => `${members.size} cubes`).join(' and ')} form one bent surface each, so light and drawing run along ${found.length > 1 ? 'them' : 'it'}. Name the section yourself with surface (round, bevel, ridge, flat, hollow), or use surface "apart" for parts that are meant to be single, such as plates or vertebrae.`);
+						}
+						run = chains.get(plot.cube.uuid);
 					}
+					const profile = op.surface && op.surface !== 'apart' ? op.surface : op.kind === 'bricks' ? 'flat' : 'round';
 					const marks = marksOf(plot, { run, kind: need(op.kind, 'kind'), amount: op.amount ?? 'normal', along: op.along, size: op.size, shift: op.shift ?? 0, length: ctx.form().length, limb: () => (limb ??= new Limb(ctx.form(), surfaces.flatMap((s) => ctx.plot(s)?.cube ?? []), op.edge)), ...(extent ??= extentOf(surfaces.map((s) => ctx.plot(s)))) });
 					// One light over the whole surface, and shadows only where something else touches it.
-					const lamp = run && runLight(run, plot, { profile: op.surface!, strength: STRENGTH[op.amount ?? 'normal'], shiny: SHINY.has(op.kind!), shift: op.shift ?? 0 });
+					const lamp = run && runLight(run, plot, { profile, strength: STRENGTH[op.amount ?? 'normal'], shiny: SHINY.has(op.kind!), shift: op.shift ?? 0 });
 					const shadow = run && lightOn(ctx.form(), plot, 'contact', run.members);
 					const base = level - 1 + (run ? 0 : turn(surface));
 					const fade = op.fade ?? FADE[op.kind!] ?? 0;
@@ -341,6 +355,8 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 
 /** A run: shades between its light and its dark side. */
 const STRENGTH: Record<Amount, number> = { calm: 1.7, normal: 2.5, rich: 3.4 };
+/** They bring their own long form. */
+const LIMBS = new Set<MaterialName>(['horn', 'blade']);
 const SHINY = new Set<MaterialName>(['metal', 'blade', 'fitting', 'horn']);
 
 /** Animals are light on the back and dark at the feet. Without that every leg looks like every other part. */
