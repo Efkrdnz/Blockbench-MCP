@@ -1,6 +1,6 @@
 import { FACES, ToolError, type Palette } from '@bbmcp/contract';
-import { vec2, vec4 } from '@bbmcp/contract/schemas';
-import { gatherFacts } from '@bbmcp/quality';
+import { stepLabel, vec2, vec4 } from '@bbmcp/contract/schemas';
+import { buried, gatherFacts } from '@bbmcp/quality';
 import { basename } from 'node:path';
 import { defineFeature, defineTool, z } from '../../core/api.ts';
 import type { GridText, PaintReport, UvReport } from '../../../plugin/features/texture/index.ts';
@@ -67,7 +67,8 @@ const uv = defineTool({
 		if (action === 'view') return { text: describeUv((await ctx.call<UvReport>('texture.uvs', { texture })).value, true) };
 		if (action === 'trim') {
 			const snapshot = await ctx.snapshot({ pixels: true });
-			const hidden = gatherFacts(snapshot, { stage: 'uv' }).cubes.flatMap((cube) => (cube.cube.boxUv ? [] : cube.faces.filter((face) => face.data.enabled && face.exposed === 0).map((face) => `${cube.ref}.${face.face}`)));
+			const { cubes } = gatherFacts(snapshot, { stage: 'uv' });
+			const hidden = cubes.flatMap((cube) => (cube.cube.boxUv ? [] : cube.faces.filter((face) => face.data.enabled && face.exposed === 0 && buried(face, cubes)).map((face) => `${cube.ref}.${face.face}`)));
 			if (!hidden.length) return { text: snapshot.cubes.some((cube) => !cube.boxUv) ? 'Every face that is on can be seen.' : 'Box UV cubes always have all six faces. Leave hidden ones unpainted.' };
 			await ctx.call('texture.uv', { action: 'set', items: hidden.map((part) => ({ part, enabled: false })) });
 			return { text: `Switched off ${hidden.length} covered faces: ${list(hidden.map((part) => part.replace(/~[0-9a-f]+/, '')), 40)}. If a covering part moves away, switch them on again with set.`, next: 'Run pack to free their place on the texture.' };
@@ -181,7 +182,7 @@ const paint = defineTool({
 	scope: 'project',
 	effect: 'write',
 	input: {
-		label: z.string().min(1).max(60).describe('What you paint, for the undo history, e.g. "face and brow"'),
+		label: stepLabel.describe('What you paint, for the undo history, e.g. "face and brow"'),
 		steps: z
 			.array(z.object({
 				op: z.enum(['material', 'light', 'fringe', 'planes', 'fill', 'grid', 'stamp', 'line', 'dots', 'shade', 'swap', 'copy']).describe('material: kind, ramp, level, amount, along, size, shift, fade, edge, from, rows. light: edges, on what is there already. fringe: size; tears the lower edge of a shell (inflated cube of moss, hair, cloth, snow) into locks, erases its underside and throws its shadow on what lies behind. planes: ramp, level. fill: color, rect. grid: rows, at. stamp: rows, points. line: points, color. dots: points, color. shade: by, and rect, points or rows. swap: from, color. copy: from (a face), flip'),

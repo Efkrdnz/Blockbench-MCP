@@ -11,6 +11,8 @@ export interface Memory {
 	/** Open findings by area, as of the last check. Missing: never checked. */
 	known: Map<string, Map<string, Finding>>;
 	hinted: boolean;
+	/** Has been let through once. After that only a new outline asks for another look, not a cloth that hangs differently. */
+	opened: boolean;
 }
 const KEY = 'quality';
 
@@ -19,7 +21,7 @@ export function memoryOf(ctx: ToolContext, uuid: string, epoch: string): Memory 
 	ctx.session.data.set(KEY, all);
 	let memory = all.get(uuid);
 	// Revisions start over with a new epoch, so nothing remembered about them is worth keeping.
-	if (!memory || memory.epoch !== epoch) all.set(uuid, (memory = { epoch, shapes: [], known: new Map(), hinted: memory?.hinted ?? false }));
+	if (!memory || memory.epoch !== epoch) all.set(uuid, (memory = { epoch, shapes: [], known: new Map(), hinted: memory?.hinted ?? false, opened: memory?.opened ?? false }));
 	return memory;
 }
 /** Called before every tool, so that the shape behind each revision the AI may have looked at is known. */
@@ -34,7 +36,7 @@ const shapeAt = (memory: Memory, rev: number) => memory.shapes.filter((entry) =>
 /** Has this AI seen the black outline of the model as it is now, from two sides, whole and at rest? */
 export function sawOutline(looks: readonly Look[], uuid: string, memory: Memory, shape: Shape): boolean {
 	const sides = new Set(looks
-		.filter((look) => look.project === uuid && look.epoch === memory.epoch && look.kind === 'silhouette' && sameShape(shapeAt(memory, look.rev) ?? [], shape))
+		.filter((look) => look.project === uuid && look.epoch === memory.epoch && look.kind === 'silhouette' && sameShape(shapeAt(memory, look.rev) ?? [], shape, memory.opened ? 0.3 : 0.12))
 		.flatMap((look) => look.views.filter((view) => !/partial/.test(view))));
 	return sides.size >= 2;
 }
@@ -44,7 +46,7 @@ export async function requireOutline(ctx: ToolContext, before: string): Promise<
 	const { uuid } = ctx.project();
 	const memory = memoryOf(ctx, uuid, snapshot.epoch), shape = shapeOf(snapshot);
 	noteShape(memory, snapshot.rev, shape);
-	if (sawOutline(ctx.session.looks, uuid, memory, shape)) return;
+	if (sawOutline(ctx.session.looks, uuid, memory, shape)) return void (memory.opened = true);
 	throw new ToolError('GATE', `You have not seen the silhouette of the current shape, so it is too early ${before}.`, 'Call bb_look with show "silhouette" from the front and the side. If a stranger could not name the thing, fix the big shapes first.');
 }
 

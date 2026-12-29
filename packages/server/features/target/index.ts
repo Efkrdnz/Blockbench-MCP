@@ -166,8 +166,8 @@ const target = defineTool({
 		} catch (error) {
 			const { message, next } = ToolError.from(error);
 			lines.push(`Export: ${message}${next ? ` ${next}` : ''}`);
-			// What the caller just asked for must not fail quietly.
-			if (Object.keys(input).length) throw error;
+			// What the caller just asked for must not fail quietly. Kind and version hold without a mod at hand.
+			if (input.folder || input.mod_id || input.package) throw error;
 		}
 
 		if (set || Object.keys(input).length) {

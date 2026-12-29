@@ -34,13 +34,13 @@ export const LEVELS: Record<Detail, Level> = {
 		usual: { entity: [40, 80], block: [16, 40], item: [18, 45] }, most: { entity: 95, block: 50, item: 55 }, bare: { entity: 0.2, item: 0.25 },
 		form: 'Every main part gets its second form: thigh, shin and foot instead of a leg; brow, muzzle and a jaw with teeth instead of a head; fingers or claws; one worn layer that stands 1 px proud, such as a collar, plates or straps. What is flatter than 1 px stays paint.',
 		pass: 'Then go over the largest plain sides once: split them where the thing has a joint, a seam or an edge.',
-		texture: 'Still one texture pixel per model pixel. The larger surface needs a larger sheet, usually 128 px.',
+		texture: 'One texture pixel per model pixel, unless the user wants finer ones: then set pixels: 2 and read bb_guide fine. The larger surface needs a larger sheet, usually 128 px.',
 	},
 	showpiece: {
 		usual: { entity: [80, 180], block: [40, 80], item: [40, 90] }, most: { entity: 220, block: 100, item: 110 }, bare: { entity: 0.15, item: 0.2 },
 		form: 'Three sizes everywhere the eye goes: the mass, its plates or muscles, then rims, teeth, rivets with depth, chipped edges. Layers overlap like real armour and show a gap. About half of the small forms belong to the focal point, and one large area stays calm so that it counts.',
 		pass: 'Then work outside in, one region per call: head, chest, hands, feet. Look after each. Delete whatever does not read from 8 blocks away.',
-		texture: 'Still one texture pixel per model pixel, usually on a 128 px sheet, 256 for something larger than a player. A finer density only when the whole pack has it.',
+		texture: 'One texture pixel per model pixel, unless the user wants finer ones: then set pixels: 2 and read bb_guide fine. Usually a 128 px sheet, 256 for something larger than a player.',
 	},
 };
 

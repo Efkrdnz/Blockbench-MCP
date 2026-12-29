@@ -47,6 +47,7 @@ export const brief = defineTool({
 		focal_point: line(120, 'Where the eye goes first, e.g. "the lantern flame"'),
 		asymmetry: line(160, 'What use or story left on one side, or "none". No moss, cracks or odd boards by reflex'),
 		ramps: z.array(z.string().min(2).max(120)).min(1).max(6).optional().describe('Materials with their shades dark to light, e.g. "moss: #1f3a3d #2f5a41 #4c7a3e #7a9a44"'),
+		pixels: z.union([z.literal(1), z.literal(2)]).optional().describe('Texture pixels per model pixel. 1 blends in with vanilla and is the default. 2 for a rich picture or a boss weapon that the user wants to look at from near; then for the whole mod'),
 		movement: line(200, 'Character of the movement, e.g. "slow and heavy, but the tongue is instant"'),
 		notes: line(600, 'Anything else that was agreed with the user'),
 		limits: z
@@ -112,6 +113,7 @@ function show(snapshot: Snapshot, brief: Brief | undefined, stage: StageId | und
 	add('Focal point', brief.focalPoint);
 	add('Asymmetry', brief.asymmetry);
 	add('Ramps', brief.ramps?.join(' / '));
+	add('Texture', brief.pixels === 2 ? '2 pixels per model pixel, see bb_guide fine' : undefined);
 	add('Movement', brief.movement);
 	add('Agreed limits', brief.limits && Object.entries(brief.limits).map(([key, value]) => `${key} ${value}`).join(', '));
 	add('Notes', brief.notes);

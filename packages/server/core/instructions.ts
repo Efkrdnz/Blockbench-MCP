@@ -12,6 +12,7 @@ How to work
 What makes a model look hand-made
 - Well-proportioned cubes in big, medium and small. How much form to build is the level of detail in bb_brief, taken from the user's words. What is flatter than one pixel goes into the texture.
 - What is thin, ragged or finer than 2 px (leaves, hair, feathers, cloth, flames) is drawn with bb_draw on planes with empty pixels around it, not built. bb_guide flat says when and how.
+- Lightning, aura, fire, sparks: bb_effect, last, when the model is painted. Never cubes, never painted onto the body. The user gave a picture, drawing or sprite: bb_guide reference, then bb_reference.
 - Whole-pixel sizes, 22.5 degree steps, pivots on the real joints, readable names.
 - Texture pixels all the same size. Small ramps that shift hue, light from the top left, calm areas next to one focal point. No noise, no gradients.
 - Movement with anticipation, a fast part and a settle. Bones do not all move on the same tick.

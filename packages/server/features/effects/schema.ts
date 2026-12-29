@@ -1,4 +1,4 @@
-import { vec3 } from '@bbmcp/contract/schemas';
+import { stepLabel, vec3 } from '@bbmcp/contract/schemas';
 import { z } from '../../core/api.ts';
 
 export const KINDS = ['electric', 'aura', 'flame', 'sparks', 'smoke', 'slash'] as const;
@@ -31,7 +31,7 @@ export const effectInput = z.strictObject({
 	bone: z.string().optional().describe('Bone it moves with. Default: the one that holds all parts of around'),
 });
 export const input = {
-	label: z.string().min(1).max(60).describe('What this is, for the undo history'),
+	label: stepLabel.describe('What this is, for the undo history'),
 	effects: z.array(effectInput).min(1).max(6),
 	replace: z.boolean().default(false).describe('Draw effects that exist under these names again, with what you pass now'),
 	show: z.boolean().default(true).describe('Return pictures'),

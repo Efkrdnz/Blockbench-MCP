@@ -12,6 +12,8 @@ import { acrossFace, mirrorFace } from '../mirror.ts';
 import { plainName, sided } from '../names.ts';
 import { RULER } from '../ruler.ts';
 import { Snaps } from '../snap.ts';
+import { z } from '../../../core/api.ts';
+import { editInput } from '../schema.ts';
 import { exportSpec } from '../spec.ts';
 import { applied, block, build, edit, get, mob, shape } from './help.ts';
 
@@ -366,6 +368,9 @@ test('bb_edit takes a bare name as long as only one part has it', () => {
 	expect(() => edit(after, { label: 'x', change: [{ ref: 'left_leg', move: [0, 1, 0] }] })).toThrow(/left_leg/);
 });
 
+test('a long label is cut, not refused', () => {
+	expect(z.object(editInput).parse({ label: 'x'.repeat(90) }).label).toHaveLength(60);
+});
 test('mane_* names all pieces of a drawing', () => {
 	const m = mob({ bones: [bone(1, 'head')], cubes: [1, 2, 3].map((i) => cube(10 + i, `mane_${i}`, { parent: 'head~000001', from: [0, i, 0], to: [4, i + 4, 0] })).concat(cube(20, 'mantle', { parent: 'head~000001' })) });
 	expect(edit(m, { label: 'x', remove: ['mane_*'] }).after.cubes.map((c) => c.name)).toEqual(['mantle']);

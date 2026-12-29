@@ -1,4 +1,4 @@
-import { vec2, vec3, vec4 } from '@bbmcp/contract/schemas';
+import { stepLabel, vec2, vec3, vec4 } from '@bbmcp/contract/schemas';
 import { z } from '../../core/api.ts';
 import { JOINTS } from './joints.ts';
 import { SIDES } from './space.ts';
@@ -10,7 +10,7 @@ const face = z.union([
 ]);
 const hidden = z.boolean().optional();
 
-export const label = z.string().min(1).max(60).describe('What this does, for the undo history, e.g. "left arm"');
+export const label = stepLabel.describe('What this does, for the undo history, e.g. "left arm"');
 export const exact = z.boolean().default(false).describe('Take numbers as they are instead of snapping them. For a spec from bb_measure, not for new parts.');
 
 export const boneInput = z.strictObject({

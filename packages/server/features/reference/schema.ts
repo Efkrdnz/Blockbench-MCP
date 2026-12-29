@@ -1,4 +1,4 @@
-import { vec3 } from '@bbmcp/contract/schemas';
+import { stepLabel, vec3 } from '@bbmcp/contract/schemas';
 import { z } from '../../core/api.ts';
 import { FORMS } from './relief.ts';
 
@@ -44,7 +44,7 @@ export const partInput = z.strictObject({
 export type PartInput = z.infer<typeof partInput>;
 
 export const traceInput = {
-	label: z.string().min(1).max(60).default('from the picture').describe('For the undo history'),
+	label: stepLabel.default('from the picture').describe('For the undo history'),
 	parts: z.array(partInput).max(40).default([]).describe('New parts, or changes to parts traced before. Order matters where areas overlap'),
 	remove: z.array(z.string()).default([]).describe('Traced parts to take away; their pixels go to "rest" or stay empty'),
 	at: vec3.optional().describe('Where the middle of its lower edge stands. Default: centred in the block or on the ground'),
@@ -62,7 +62,7 @@ export const faceInput = z.strictObject({
 	shades: z.number().int().min(2).max(7).optional(),
 });
 export const skinInput = {
-	label: z.string().min(1).max(60).default('skin from the picture'),
+	label: stepLabel.default('skin from the picture'),
 	view: z.enum(['left', 'right', 'front', 'back', 'top']).optional().describe('The side of the model that the picture shows straight on. Then everything goes by itself: the model is laid over the picture as in bb_match, each cube takes the piece it covers, in its main material only and without the drawn outlines, the far side gets it mirrored, and the sides nobody sees carry its bands of shade around. Instead of faces'),
 	parts: z.array(z.string()).optional().describe('view: only these bones or cubes'),
 	ramps: z.record(z.string(), z.string()).optional().describe('view: ramp per bone or cube, e.g. {"shell":"clay","body":"skin"}. A name from the materials of bb_reference also says which colour to take there: {"belly":"orange"}. Left out: the main material under each cube'),

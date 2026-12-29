@@ -660,7 +660,7 @@ async function runTexture(params: TextureParams, ctx: MethodContext): Promise<Re
 		case 'create': {
 			const name = bareName(params.name ?? snapshot.project.name);
 			if (snapshot.textures.some((t) => bareName(t.name) === name)) throw new ToolError('BAD_INPUT', `There is already a texture called ${name}.`, 'Paint on it, or choose another name.');
-			const density = params.density ?? (snapshot.meta.brief as { pixels?: number } | undefined)?.pixels ?? 1;
+			const density = params.density ?? snapshot.meta.brief?.pixels ?? 1;
 			const [width, height] = params.size ?? [snapshot.project.uvWidth * density, snapshot.project.uvHeight * density];
 			if (width * snapshot.project.uvHeight !== height * snapshot.project.uvWidth) throw new ToolError('BAD_INPUT', `A ${width}x${height} texture does not have the shape of the ${snapshot.project.uvWidth}x${snapshot.project.uvHeight} UV space.`, 'Leave size out, or lay out the UVs in the size you want with bb_uv first.');
 			const color = params.color ? colors.parse(params.color) : CLEAR;

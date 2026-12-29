@@ -8,6 +8,8 @@ export const vec3 = z.tuple([z.number(), z.number(), z.number()]);
 export const vec4 = z.tuple([z.number(), z.number(), z.number(), z.number()]);
 export const target = z.enum(TARGET_IDS);
 export const stage = z.enum(STAGES);
+/** Name of an undo step. A long one is cut instead of refusing the work it names. */
+export const stepLabel = z.string().min(1).overwrite((text) => text.slice(0, 60));
 
 const node = { ref: z.string(), uuid: z.string(), name: z.string(), parent: z.string().nullable(), index: z.number(), visible: z.boolean() };
 const face = z.object({

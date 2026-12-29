@@ -82,6 +82,11 @@ export const look = defineTool({
 		}
 		// The uv sheet lists empty faces itself.
 		if (mode !== 'clay' && mode !== 'rig' && mode !== 'uv') text.push(...bareNotes(ctx, scene, bare));
+		// Judging a cape needs the body behind it, also while that has no paint.
+		if (mode === 'textured' || mode === 'unlit') {
+			for (const face of scene.faces) if (bare.parts.has(face.part)) face.bitmap = null;
+			bare.parts.clear();
+		}
 		const partial = !!(only || input.focus || pose);
 		const seen = (view: string) => (partial ? `${view} (partial)` : view);
 
@@ -264,7 +269,7 @@ export function bareNotes(ctx: ToolContext, scene: Scene, { parts, faces }: Retu
 	const empty = news([...blank], scene.faces.flatMap(({ bitmap }) => bitmap?.ref ?? []));
 	if (empty.length) out.push(`Still empty: ${list(empty)}. show "clay" and "silhouette" have the shape.`);
 	const invisible = news([...parts].filter((part) => !onBlank.has(part)).map((part) => scene.parts[part].ref), scene.parts.map(({ ref }) => ref));
-	if (invisible.length) out.push(`INVISIBLE, nothing is painted where their faces point: ${list(invisible)} (dotted magenta).`);
+	if (invisible.length) out.push(`Nothing is painted where their faces point: ${list(invisible)}. Drawn as clay here, INVISIBLE in the game.`);
 	const open = new Map<string, string[]>();
 	for (const name of news(faces.filter(({ bitmap }) => !bitmap?.blank).map(nameOf), scene.faces.map(nameOf))) {
 		const [ref, side] = name.split(' ');

@@ -276,6 +276,15 @@ describe('bb_look', () => {
 		expect(first.text).toContain('Nothing is painted yet');
 		expect(first.images![0].data).toEqual((await empty.run('bb_look', { show: 'clay' })).images![0].data);
 	});
+	test('a part without paint is clay among painted ones, and a pattern names several parts', async () => {
+		const model = fixture('creature'), tail = model.cubes.find(({ name }) => name === 'tail')!;
+		for (const side of SIDES) tail.faces[side].uv = [60, 60, 61, 61];
+		model.pixels![model.textures[0].ref].fill(0, (60 * 64 + 60) * 4, (60 * 64 + 61) * 4);
+		const { run } = fakeRunner(vision, model);
+		expect((await run('bb_look', { views: ['back'] })).text).toMatch(/tail~\w+\. Drawn as clay here, INVISIBLE in the game/);
+		expect((await run('bb_look', { views: ['front'], highlight: ['*_eye'] })).text).toMatch(/1 = (left|right)_eye~\w+, 2 = (left|right)_eye~/);
+		expect((await run('bb_look', { focus: ['horn_*'] })).error!.code).toBe('NOT_FOUND');
+	});
 	test('a model with every face switched off says so', async () => {
 		const bare = fixture('creature');
 		for (const c of bare.cubes) for (const side of SIDES) c.faces[side].enabled = false;

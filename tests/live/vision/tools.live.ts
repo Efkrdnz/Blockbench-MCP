@@ -252,7 +252,7 @@ test('planted flaws can be seen', async () => {
 	});
 	const bare = await rig.tool('bb_look');
 	keep('flaw-bare', bare);
-	expect(bare.text).toMatch(/INVISIBLE.*belt~/);
+	expect(bare.text).toMatch(/belt~.*INVISIBLE/);
 	const uv = await rig.tool('bb_look', { show: 'uv' });
 	keep('flaw-uv', uv);
 	expect(uv.images).toHaveLength(2);

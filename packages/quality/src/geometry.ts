@@ -383,6 +383,11 @@ const symmetry: Rule = {
 const LIMB = /(^|_|\b)(arm|leg|limb|thigh|shin|forearm|foreleg|hindleg)/i;
 const HEAD = /^(head|skull)$/i;
 const plainName = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+const TOOL = /(hammer|sword|weapon|axe|staff|spear|lance|halberd|scythe|blade|bow|shield|club|mace|banner|flag|pole|wand|item)/i;
+function held(facts: Facts, { cube }: CubeFacts): boolean {
+	for (let at = cube.parent; at; at = facts.bones.get(at)?.parent ?? null) if (TOOL.test(facts.bones.get(at)?.name ?? '')) return true;
+	return false;
+}
 export function humanoid(facts: Facts): { head: CubeFacts; height: number } | null {
 	if (facts.kind !== 'entity') return null;
 	const bonesNamed = (test: RegExp) => facts.snapshot.bones.filter((bone) => test.test(plainName(bone.name)));
@@ -390,7 +395,8 @@ export function humanoid(facts: Facts): { head: CubeFacts; height: number } | nu
 	const head = has(HEAD).filter((c) => !c.plane).sort((a, b) => b.volume - a.volume)[0];
 	const legs = has(/leg/), arms = has(/arm/);
 	if (!head || legs.length < 2 || legs.length > 4 || arms.length < 2) return null;
-	const height = facts.max[1] - facts.min[1];
+	// What the figure holds or wears on a pole is not its height.
+	const height = Math.max(...facts.cubes.filter((cube) => !held(facts, cube)).map((cube) => cube.max[1])) - facts.min[1];
 	return head.min[1] > facts.min[1] + height / 2 ? { head, height } : null;
 }
 const thinLimb: Rule = {

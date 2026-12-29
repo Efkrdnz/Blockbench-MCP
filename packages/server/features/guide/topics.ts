@@ -16,7 +16,7 @@ export const TOPICS: Record<string, string> = {
 		'Rows are never equal: teeth and spines grow towards the middle or the front, one is missing or broken where it was used (repeat with longer and skip).',
 		'Half of the small forms go to the focal point, a quarter to hands and feet, the rest to one worn layer. Leave the largest calm area of the body calm: a back, a thigh, the flat of a blade.',
 		'Layers: armour starts where the body would be hit, follows the limb it sits on, sits in the bone of that limb, and shows a 1 px gap or edge to what is below.',
-		'Texture: one texture pixel per model pixel at every level, more surface takes a larger sheet. The form now does part of the work, so paint the faces calmer, not busier.',
+		'Texture: one texture pixel per model pixel at every level, unless the user wants finer ones (bb_guide fine); more surface takes a larger sheet. The form now does part of the work, so paint the faces calmer, not busier.',
 	].join('\n'),
 	block: [
 		'It stands in a grid beside vanilla blocks: whole outer sizes (a footprint of 14 or 16), few and thick parts, 2 px at least for posts, rails and lids.',
