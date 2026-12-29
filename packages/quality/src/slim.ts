@@ -36,10 +36,10 @@ const PARTS: [SlimPart, RegExp][] = [
 ];
 
 export type Section = NonNullable<NonNullable<Facts['brief']>['forms']>[number]['section'];
-const plain = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9*]+/g, '_');
+const plain = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^\p{L}\p{M}\d*]+/gu, '_');
 /** What the brief says a cube is, by its own name first, then by its bones from the inside out. */
 export function declared(facts: Facts): Map<CubeFacts, { part: string; section: Section }> {
-	const forms = (facts.brief?.forms ?? []).map((form) => ({ ...form, test: new RegExp(`(^|_)${plain(form.part).replace(/^_+|_+$/g, '').replaceAll('*', '.*')}(_|\\d|$)`) })), out = new Map<CubeFacts, { part: string; section: Section }>();
+	const forms = (facts.brief?.forms ?? []).filter(({ part }) => /[\p{L}\d]/u.test(part)).map((form) => ({ ...form, test: new RegExp(`(^|_)${plain(form.part).replace(/^_+|_+$/g, '').replaceAll('*', '.*')}(_|\\d|$)`) })), out = new Map<CubeFacts, { part: string; section: Section }>();
 	if (forms.length) for (const cube of facts.cubes) {
 		const names = [cube.cube.name];
 		for (let at = cube.cube.parent; at; at = facts.bones.get(at)?.parent ?? null) names.push(facts.bones.get(at)?.name ?? '');

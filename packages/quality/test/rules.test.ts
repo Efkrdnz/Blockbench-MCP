@@ -3,6 +3,7 @@ import { cube, FIXTURES, fixture } from '@bbmcp/contract/fixtures';
 import { describe, expect, test } from 'vitest';
 import { buried, covers, DETAIL, gatherFacts, guessStage, keyOf, LEVELS, review, RULES } from '../src/index.ts';
 import { strikingChain, stutterOf } from '../src/motion.ts';
+import { declared } from '../src/slim.ts';
 import { DEFECTS, goodFigure, goodFin, goodSprig, goodSword, goodVanillaFin, goodClub, mixedWeapon } from './defects.ts';
 import { build, lamp, toad, toadSpec, type PartSpec } from './samples.ts';
 
@@ -329,4 +330,18 @@ describe('review', () => {
 		review(s, { stage: 'final' });
 		expect(performance.now() - start).toBeLessThan(400);
 	});
+});
+
+test('forms finds parts by names in any script, and a name without a letter means none', () => {
+	const named = (part: string, cube: string) => {
+		const s = goodClub();
+		for (const c of s.cubes) if (c.name.startsWith('body')) c.name = cube;
+		s.meta.brief!.forms = [{ part, section: 'flat' }];
+		return [...declared(gatherFacts(s, { stage: 'final' })).keys()].map((c) => c.cube.name);
+	};
+	const some = named('gövde', 'gövde');
+	expect(some.length).toBeGreaterThan(0);
+	expect(new Set(some)).toEqual(new Set(['gövde']));
+	expect(new Set(named('剣', '剣'))).toEqual(new Set(['剣']));
+	expect(named('--', 'body')).toEqual([]);
 });
