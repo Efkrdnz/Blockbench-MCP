@@ -74,12 +74,17 @@ The inventory picture also holds the slot as the game draws it at GUI scale 4, 2
 
 ## Not verified here
 
+Checked with GeckoLib's own engine (its source for 1.20.1 and 1.21.1, with stand-ins for the game's classes): a creature with 136 cubes, a fox and an
+otter. The code of `controller.ts` compiles, every corner and its place on the texture is where Blockbench has it, and every clip turns the bones as
+Blockbench does, within 0.08 degrees. For 1.20.1 the small library that evaluates expressions was a stand-in too. An attack that starts while another
+blend runs can show one bone wrong for one picture, seldom; that is GeckoLib's own.
+
 Nothing below was run in a real game; the checks follow the published sources.
 
 - The files loaded by Minecraft 1.20.1 and 1.21.1, with and without GeckoLib, and the look of the result.
 - The Java classes compiled against Minecraft itself. They compile and run against stand-ins for the classes they use
   (`test/stubs.ts`), for both versions and both sets of names.
-- The lines of code for blocks: they compile and run against stand-ins too. That GeckoLib turns a block by the same facing property is from memory, its source was not read for it.
+- The lines of code for blocks: they compile and run against stand-ins too. GeckoLib turns a block by the same facing property (its `GeoBlockRenderer`).
 - The poses of `bb_display` in the hand of a real player. The picture follows the game's own steps without its shading.
 - The glow layers and the bright faces. Names and keys follow the GeckoLib 4 wiki and the Forge and NeoForge documentation.
 - Expressions (Molang) in animations: only the game can evaluate them. The export lists the channels.

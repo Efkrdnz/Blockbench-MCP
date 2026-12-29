@@ -97,7 +97,7 @@ describe('neighbours', () => {
 		const [code, warning] = controllerCode(whole, '1.21.1', 6);
 		expect(code).toContain('RawAnimation.begin().thenPlay("move.walk_start").thenLoop("move.walk")');
 		expect(code).toContain('AnimationController.State.TRANSITIONING ? EasingType.EASE_IN_OUT_SINE : null');
-		expect(code).toContain('from software.bernie.geckolib.animation)');
+		expect(code).toContain('import software.bernie.geckolib.animation.*)');
 		expect(controllerCode(whole, '1.20.1', 6)[0]).toContain('software.bernie.geckolib.core.animation');
 		expect(warning).toMatch(/One controller/);
 	});
