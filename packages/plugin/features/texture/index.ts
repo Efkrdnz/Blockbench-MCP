@@ -470,7 +470,7 @@ function countColors(bitmap: Bitmap): Map<number, { color: Rgba; count: number }
 
 /** Thin lines between overlapping parts, where a material step of this call left them. What a hand painted is never touched. */
 function repairSeams(scene: ReturnType<typeof openScene>, snapshot: Snapshot, colors: Colors, bitmap: Bitmap, fresh: ReadonlyMap<number, Maker>): void {
-	const laid = [...fresh].filter(([, maker]) => maker === 'ground');
+	const laid = [...fresh].filter(([, maker]) => maker === 'ground' || maker === 'lit');
 	if (!laid.length) return;
 	const ground = new Set(laid.map(([at]) => at)), open = new Set<number>();
 	const painted: Cube[] = [];
