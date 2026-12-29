@@ -30,11 +30,12 @@ function fromLch(L: number, c: number, h: number): Rgb {
 	return at(chroma);
 }
 
-const YELLOW = 100, PURPLE = 285;
+/** Warm lights stop at gold. Any further and the light side of brown, bone and brass turns olive. */
+const GOLD = 84, YELLOW = 100, PURPLE = 285;
 /** Greens stop short of yellow: dark yellow is brown, and moss would turn into mud. */
 const LEAF = 112;
 /** Share of the base's colour strength, by distance from the base. Strongest in the middle, but the neighbours stay vivid. */
-const STRENGTH = { lighter: [1, 1.02, 0.86, 0.66, 0.5], darker: [1, 0.96, 0.85, 0.72, 0.6] };
+const STRENGTH = { lighter: [1, 1.04, 1.04, 0.96, 0.8], darker: [1, 0.96, 0.87, 0.76, 0.65] };
 export interface RampOptions {
 	base: string;
 	shades?: number;
@@ -45,9 +46,11 @@ export interface RampOptions {
 	coldLight?: boolean;
 }
 
-export function makeRamp({ base, shades = 4, contrast = 'medium', hueShift = 14, coldLight = false }: RampOptions): string[] {
+export function makeRamp({ base, shades = 5, contrast = 'low', hueShift, coldLight = false }: RampOptions): string[] {
 	const { l, c, h } = toLch(parseRgb(base));
 	const step = CONTRASTS[contrast];
+	// Close shades drift less per step, so that a long calm ramp stays one material.
+	const turn = hueShift ?? Math.round((step / CONTRASTS.medium) * 9);
 	// The base sits in the middle, or lower or higher when the ramp would run into black or white.
 	let middle = Math.floor((shades - 1) / 2);
 	while (middle > 0 && l - middle * step < 0.17) middle--;
@@ -68,9 +71,12 @@ export function makeRamp({ base, shades = 4, contrast = 'medium', hueShift = 14,
 		}
 		const toYellow = k > 0 !== coldLight;
 		let to: number;
-		if (toYellow) to = hue < YELLOW ? Math.min(YELLOW, hue + away * hueShift) : Math.min(hue, Math.max(LEAF, hue - away * hueShift));
-		else to = hue <= YELLOW ? Math.max(PURPLE - 360, hue - away * hueShift) : Math.min(PURPLE, hue + away * hueShift);
-		return formatRgb(fromLch(L, c * STRENGTH[k > 0 ? 'lighter' : 'darker'][Math.min(away, 4)], to));
+		// Gold gets brown shadows, not olive ones.
+		if (toYellow) to = hue < YELLOW ? Math.max(hue, Math.min(GOLD, hue + away * turn)) : Math.min(hue, Math.max(LEAF, hue - away * turn));
+		else to = hue <= YELLOW ? Math.max(PURPLE - 360, hue - away * turn * (hue > 60 && c > 0.1 ? 1.7 : 1)) : Math.min(PURPLE, hue + away * turn);
+		// Pale colours such as bone and sand gain colour in the shadow, or it turns to ash.
+		const pale = k < 0 && l > 0.75 && c < 0.1 ? 1 + 0.18 * away : 1;
+		return formatRgb(fromLch(L, c * pale * STRENGTH[k > 0 ? 'lighter' : 'darker'][Math.min(away, 4)], to));
 	});
 }
 
@@ -91,8 +97,30 @@ export function rampNotes(colors: readonly string[]): string[] {
 		else if (jump <= 12) notes.push(`shades ${i} and ${i + 1} are only ${jump} apart and read as one colour`);
 	}
 	const chromatic = tones.filter((tone) => tone.s > 0.12 && tone.l > 0.04 && tone.l < 0.96);
-	if (rgb.length > 2 && chromatic.length > 2 && arc(chromatic[0].h, chromatic.at(-1)!.h) < 5) notes.push('only the brightness changes: let shadows drift towards blue or purple and lights towards yellow');
+	// Three close shades are allowed to share a hue.
+	const span = toLch(rgb.at(-1)!).l - toLch(rgb[0]).l;
+	if (chromatic.length > 2 && span > 0.2 && arc(chromatic[0].h, chromatic.at(-1)!.h) < 3) notes.push('only the brightness changes: let shadows drift towards blue or purple and lights towards yellow');
 	if (colors.includes('#000000') || colors.includes('#ffffff')) notes.push('pure black or white looks cut out: use a very dark or very light shade of the colour');
 	if (rgb.length > 6) notes.push(`${rgb.length} shades are more than a small texture can use, 3 to 5 are normal`);
+	return notes;
+}
+
+const LIT_FROM_THE_SIDE = 0.6;
+/** What the ramps do to each other on the model, in words. */
+export function paletteNotes(ramps: readonly { name: string; colors: readonly string[] }[]): string[] {
+	const notes: string[] = [];
+	// Eyes, soot and other small accents of one to three shades may be as dark as they like.
+	const large = ramps.filter(({ colors }) => colors.length > 3).map(({ name, colors }) => {
+		const base = parseRgb(colors[Math.ceil(colors.length / 2) - 1]);
+		return { name, base: toLch(base), side: toLch(base.map((v) => v * LIT_FROM_THE_SIDE) as Rgb) };
+	});
+	for (const { name, side } of large) {
+		if (side.l < 0.255) notes.push(`${name} is nearly black on the left and right of the model, where the game shows 60% of the painted brightness: its marks will not be seen. Take a lighter base`);
+	}
+	const flat = ({ l, c, h }: { l: number; c: number; h: number }) => [l, c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)];
+	large.forEach((a, i) => large.slice(i + 1).forEach((b) => {
+		const [p, q] = [flat(a.base), flat(b.base)];
+		if (Math.hypot(...p.map((v, k) => v - q[k])) < 0.05) notes.push(`${a.name} and ${b.name} are so close that the two materials run together where they touch`);
+	}));
 	return notes;
 }

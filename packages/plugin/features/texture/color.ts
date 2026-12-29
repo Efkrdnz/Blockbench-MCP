@@ -97,12 +97,16 @@ export class Colors {
 		}
 		return best;
 	}
-	/** The same material, some steps lighter or darker. Stops at the ends of the ramp. null when the colour is in no ramp. */
-	step(color: Rgba, by: number): Rgba | null {
+	/**
+	 * The same material, some steps lighter or darker. Stops at the ends of the ramp. null when the colour is in no ramp.
+	 * `spare`: the lightest shade of a ramp with four or more is left for accents.
+	 */
+	step(color: Rgba, by: number, spare = false): Rgba | null {
 		const shade = this.shadeOf(color);
 		if (!shade) return null;
 		const shades = this.ramp(shade.ramp);
-		return shades[Math.max(0, Math.min(shades.length - 1, shade.step - 1 + by))].color;
+		const now = shade.step - 1, top = spare && shades.length > 3 ? Math.max(now, shades.length - 2) : shades.length - 1;
+		return shades[Math.max(0, Math.min(top, now + by))].color;
 	}
 
 	/**

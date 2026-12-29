@@ -4,8 +4,10 @@ import {
 import { createTexture, defineFeature, defineMethod, type MethodContext } from '../../core/api.ts';
 import { hasFraction, sharedIslands, uvProblems, type UvProblem } from './check.ts';
 import { CLEAR, Colors, keyOf, parseHex, toHex, type Rgba } from './color.ts';
+import { Form, type Plot } from './form.ts';
 import { applyOps, readPixel, type Bitmap, type PaintOp } from './ops.ts';
 import { mirrorPairs, pack, projectedUv, type CubeUv } from './pack.ts';
+import { sideSurface, type Side } from './side.ts';
 import { netPicture, palettePicture, surfacePicture } from './picture.ts';
 import { facesBehind, faceSurface, ringSurface, sheetOf, sheetSurface, type Sheet, type Surface } from './surface.ts';
 import { splitTarget, TARGETS_HELP } from './targets.ts';
@@ -113,8 +115,9 @@ interface Scene {
 	sheet: Sheet;
 	frame: number;
 	uses: (cube: Cube, face: FaceName) => boolean;
-	surfaces(targets: readonly string[]): Surface[];
-	facing(surface: Surface): 'up' | 'down' | 'side';
+	surfaces(targets: readonly string[], side?: Side): Surface[];
+	plot(surface: Surface): Plot | undefined;
+	form(): Form;
 	/** Cubes named by any target so far. */
 	cubes: Set<Cube>;
 }
@@ -136,11 +139,25 @@ function openScene(ctx: MethodContext, targets: readonly string[], options: { te
 	if (frame < 0 || frame >= sheet.frames) throw new ToolError('BAD_INPUT', `${picture!.ref} has ${sheet.frames} frame${sheet.frames > 1 ? 's' : ''}, not ${frame + 1}.`, 'Add frames with bb_texture, action animate.');
 	const uses = usesPicture(snapshot, picture);
 	const cubes = new Set<Cube>();
-	const facings = new Map<Surface, 'up' | 'down' | 'side'>();
+	const places = new Map<Surface, { cube: Cube; face: FaceName }>();
+	const plots = new Map<Surface, Plot>();
+	let shape: Form | undefined;
+	const form = () => (shape ??= new Form(snapshot));
+	const plot = (surface: Surface) => {
+		const place = places.get(surface);
+		if (place && !plots.has(surface)) plots.set(surface, form().plot(place.cube, place.face, surface.width, surface.height));
+		return plots.get(surface);
+	};
 	return {
-		snapshot, picture: picture!, texture, sheet, frame, uses, cubes,
-		facing: (surface) => facings.get(surface) ?? 'side',
-		surfaces(names) {
+		snapshot, picture: picture!, texture, sheet, frame, uses, cubes, form,
+		plot,
+		surfaces(names, side) {
+			if (side) {
+				if (names.includes('texture')) throw new ToolError('BAD_INPUT', 'side needs cubes, not the flat texture.');
+				const surface = sideSurface(side, this.surfaces(names.map((name) => `${splitTarget(name).name}.all`)).map((face) => ({ surface: face, plot: plot(face)! })), form());
+				if (!surface) throw new ToolError('NOT_FOUND', `Nothing of ${names.join(', ')} can be seen from the ${side}.`);
+				return [surface];
+			}
 			const out: Surface[] = [];
 			for (const name of names) {
 				if (name === 'texture') {
@@ -157,7 +174,7 @@ function openScene(ctx: MethodContext, targets: readonly string[], options: { te
 						throw new ToolError('BAD_INPUT', `${cube.ref}.${face} has no area to paint.`);
 					}
 					cubes.add(cube);
-					facings.set(surface, face === 'up' ? 'up' : face === 'down' ? 'down' : 'side');
+					if (face !== 'around') places.set(surface, { cube, face });
 					out.push(surface);
 				}
 			}
@@ -457,10 +474,10 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 		const bitmap = readBitmap(texture, layer);
 		const original: Bitmap = { ...bitmap, data: bitmap.data.slice() };
 		applyOps(params.steps, {
-			bitmap, colors, touched, notes, legend: params.legend, facing: scene.facing,
-			surfaces: (on) => {
-				const found = scene.surfaces(on);
-				for (const surface of found) named.add(surface.label);
+			bitmap, colors, touched, notes, legend: params.legend, plot: scene.plot, form: scene.form,
+			surfaces: (on, side) => {
+				const found = scene.surfaces(on, side);
+				for (const surface of found) for (const label of surface.faces ?? [surface.label]) named.add(label);
 				return found;
 			},
 		});
@@ -494,7 +511,7 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 	for (const cube of scene.cubes) if (hasFraction(cube)) notes.push(`${cube.ref} has a fractional size, so its paint does not line up exactly. Round it to whole pixels.`);
 	const used = countColors(bitmap);
 	const overlaps = uvProblems([...scene.cubes, ...snapshot.cubes.filter((cube) => [...also].some((label) => label.startsWith(`${cube.ref}.`)))], sheet, scene.uses).filter((p) => p.kind === 'overlap').map((p) => p.message);
-	if (params.show !== false && touched.size) attachFaces(ctx, scene, bitmap, targets);
+	if (params.show !== false && touched.size) attachFaces(ctx, scene, bitmap, params.steps);
 	const out: PaintReport = {
 		texture: picture.ref, pixels: touched.size, alsoOn: [...also], colors: used.size, notes, overlaps: [...new Set(overlaps)],
 		offPalette: colors.shades.length ? [...used.values()].filter(({ color }) => !colors.shadeOf(color)).map(({ color }) => toHex(color)) : [],
@@ -503,12 +520,17 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 	return out;
 }
 const SHOWN = 14;
-function attachFaces(ctx: MethodContext, scene: Scene, bitmap: Bitmap, targets: readonly string[]): void {
-	const volume = (cube: Cube) => cube.to.reduce((product, v, i) => product * Math.max(0.5, v - cube.from[i]), 1);
-	const cubes = [...scene.cubes].sort((a, b) => volume(b) - volume(a));
+function attachFaces(ctx: MethodContext, scene: Scene, bitmap: Bitmap, painted: readonly { on: readonly string[]; side?: Side }[]): void {
+	const targets = painted.flatMap(({ on }) => on);
 	const files: (Attachment | null)[] = [];
+	// What was drawn on a whole side is judged there, not face by face.
+	const sides = new Map(painted.flatMap(({ on, side }) => (side ? [[`${side} ${on.join()}`, { on, side }] as const] : [])));
+	for (const { on, side } of [...sides.values()].slice(0, 3)) files.push(surfacePicture(scene.surfaces(on, side)[0], bitmap));
+	const names = new Set(findParts(scene.snapshot, painted.filter(({ side }) => !side).flatMap(({ on }) => on.filter((name) => name !== 'texture'))).map(({ cube }) => cube));
+	const volume = (cube: Cube) => cube.to.reduce((product, v, i) => product * Math.max(0.5, v - cube.from[i]), 1);
+	const cubes = [...names].sort((a, b) => volume(b) - volume(a));
 	if (cubes.length) {
-		const net = netPicture(cubes.slice(0, SHOWN), scene.sheet, bitmap, scene.frame);
+		const net = netPicture(cubes.slice(0, SHOWN), scene.sheet, bitmap, scene.frame, scene.form());
 		if (net && cubes.length > SHOWN) net.label += `. The ${SHOWN} largest of ${cubes.length} cubes; bb_texture view with parts shows the others`;
 		files.push(net);
 	}
@@ -527,13 +549,14 @@ interface ViewParams {
 	layer?: string;
 	grid?: boolean;
 	tile?: number;
+	side?: Side;
 }
 function runView(params: ViewParams, ctx: MethodContext) {
 	const targets = params.on?.length ? params.on : ['texture'];
 	const scene = openScene(ctx, targets, params);
 	const { texture, picture, sheet, frame, snapshot } = scene;
 	const bitmap = readBitmap(texture, params.layer ? surfaceOf(texture, params.layer) : null);
-	const surfaces = scene.surfaces(targets);
+	const surfaces = scene.surfaces(targets, params.side);
 	const colors = new Colors(snapshot.meta.palette);
 	const writer = colors.writer();
 	const grids: GridText[] = [];
@@ -541,7 +564,7 @@ function runView(params: ViewParams, ctx: MethodContext) {
 		for (const surface of surfaces) grids.push({ label: `${surface.label} ${surface.width}x${surface.height}`, rows: Array.from({ length: surface.height }, (_, y) => Array.from({ length: surface.width }, (_, x) => writer.char(readPixel(bitmap, surface.at(x, y)))).join('')) });
 	}
 	if (params.tile && params.tile > 1) for (const surface of surfaces.slice(0, 3)) ctx.attach(surfacePicture(surface, bitmap, params.tile));
-	else attachFaces(ctx, scene, bitmap, targets);
+	else attachFaces(ctx, scene, bitmap, [{ on: targets, side: params.side }]);
 	const used = countColors(bitmap);
 	return {
 		texture: picture.ref, width: sheet.width, height: sheet.height, frames: sheet.frames, frame: frame + 1,

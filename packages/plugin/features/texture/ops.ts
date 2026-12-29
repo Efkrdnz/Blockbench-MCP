@@ -1,6 +1,9 @@
 import { ToolError } from '@bbmcp/contract';
 import { CLEAR, KEEP, sameColor, toHex, type Colors, type Rgba } from './color.ts';
+import { lightOn, type Edges, type Form, type Plot } from './form.ts';
+import { marksOf, type Amount, type MaterialName } from './material.ts';
 import type { Surface } from './surface.ts';
+import type { Side } from './side.ts';
 
 /** RGBA pixels, row by row. */
 export interface Bitmap {
@@ -13,7 +16,7 @@ export const readPixel = (bitmap: Bitmap, at: number): Rgba => {
 	return at < 0 ? CLEAR : [bitmap.data[i], bitmap.data[i + 1], bitmap.data[i + 2], bitmap.data[i + 3]];
 };
 
-export type OpName = 'fill' | 'planes' | 'grid' | 'stamp' | 'line' | 'dots' | 'shade' | 'swap' | 'copy';
+export type OpName = 'fill' | 'planes' | 'material' | 'light' | 'grid' | 'stamp' | 'line' | 'dots' | 'shade' | 'swap' | 'copy';
 /** One flat shape for all operations: which fields count depends on `op`. */
 export interface PaintOp {
 	op: OpName;
@@ -30,6 +33,15 @@ export interface PaintOp {
 	from?: string;
 	flip?: 'x' | 'y';
 	legend?: Record<string, string>;
+	kind?: MaterialName;
+	amount?: Amount;
+	along?: 'x' | 'y' | 'z';
+	size?: number;
+	shift?: number;
+	holes?: boolean;
+	edges?: Edges;
+	/** Paint on all these cubes together, as one picture seen from this side. */
+	side?: Side;
 }
 
 export interface OpContext {
@@ -37,9 +49,10 @@ export interface OpContext {
 	colors: Colors;
 	/** Legend of the whole call. An operation's own legend is added to it. */
 	legend?: Record<string, string>;
-	surfaces(on: string[]): Surface[];
-	/** Which way a surface faces, for `planes`. */
-	facing(surface: Surface): 'up' | 'down' | 'side';
+	surfaces(on: string[], side?: Side): Surface[];
+	/** A single face in space. undefined for strips and for the flat picture. */
+	plot(surface: Surface): Plot | undefined;
+	form(): Form;
 	/** Bitmap pixels that were written. */
 	touched: Set<number>;
 	notes: string[];
@@ -49,6 +62,7 @@ const bad = (index: number, op: PaintOp, message: string, next?: string) => new 
 
 /** Applies the steps in order. There is deliberately nothing random, blurred or blended in here. */
 export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
+	const told = new Set<number>();
 	ops.forEach((op, index) => {
 		const fail = (message: string, next?: string) => bad(index, op, message, next);
 		const colorOf = (token: string): Rgba => {
@@ -69,7 +83,19 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 			bitmap.data.set(color[3] === 0 ? CLEAR : color, at * 4);
 			ctx.touched.add(at);
 		};
-		const surfaces = ctx.surfaces(op.on);
+		/** On a picture of a whole side one place can stand for several pixels. */
+		const spots = (surface: Surface, x: number, y: number, clear = false): readonly number[] => (clear ? surface.through?.(x, y) : undefined) ?? surface.spots?.(x, y) ?? [surface.at(x, y)];
+		const put = (surface: Surface, x: number, y: number, color: Rgba) => {
+			for (const at of spots(surface, x, y, color[3] === 0)) write(at, color);
+		};
+		const surfaces = ctx.surfaces(op.on, op.side);
+		const turn = (surface: Surface) => {
+			const plot = ctx.plot(surface);
+			return plot ? ctx.form().turn(plot) : 0;
+		};
+		let extent: ReturnType<typeof extentOf> | undefined;
+		/** Pixels this step has lit. Cubes that share their pixels are lit once. */
+		const lit = new Set<number>();
 
 		for (const surface of surfaces) {
 			const size = `${surface.label} is ${surface.width}x${surface.height}`;
@@ -102,7 +128,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 			switch (op.op) {
 				case 'fill': {
 					const color = colorOf(need(op.color, 'color'));
-					inRect((x, y) => write(surface.at(x, y), color));
+					inRect((x, y) => put(surface, x, y, color));
 					break;
 				}
 				case 'planes': {
@@ -110,16 +136,54 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					const shades = colors.ramp(need(op.ramp, 'ramp'));
 					const level = op.level ?? Math.ceil(shades.length / 2);
 					if (level < 1 || level > shades.length) throw fail(`ramp ${op.ramp} has shades 1 to ${shades.length}.`);
-					const facing = ctx.facing(surface);
-					const step = Math.max(1, Math.min(shades.length, level + (facing === 'up' ? 1 : facing === 'down' ? -1 : 0)));
-					inRect((x, y) => write(surface.at(x, y), shades[step - 1].color));
+					const step = Math.max(1, Math.min(shades.length, level + turn(surface)));
+					inRect((x, y) => put(surface, x, y, shades[step - 1].color));
+					break;
+				}
+				case 'material': {
+					const shades = colors.ramp(need(op.ramp, 'ramp'));
+					const level = op.level ?? Math.ceil(shades.length / 2);
+					if (level < 1 || level > shades.length) throw fail(`ramp ${op.ramp} has shades 1 to ${shades.length}.`);
+					const plot = ctx.plot(surface);
+					if (!plot) throw fail(`a material needs faces of cubes, not ${surface.label}.`, 'Use cube.sides or cube.all. The drawing runs on from face to face by itself.');
+					const marks = marksOf(plot, { kind: need(op.kind, 'kind'), amount: op.amount ?? 'normal', along: op.along, size: op.size, shift: op.shift ?? 0, ...(extent ??= extentOf(surfaces.map((s) => ctx.plot(s)))) });
+					const base = level - 1 + turn(surface);
+					const only = op.from === undefined ? undefined : new Set(colors.ramp(op.from).map(({ color }) => toHex(color)));
+					const paint = (x: number, y: number) => {
+						const at = surface.at(x, y);
+						if (only && (at < 0 || !only.has(toHex(readPixel(bitmap, at))))) return;
+						const step = marks(x, y);
+						if (step === null && op.holes) return write(at, CLEAR);
+						write(at, shades[Math.max(0, Math.min(shades.length - 1, base + (step ?? -2)))].color);
+					};
+					if (op.rows) grid(op.rows, op.at ?? [0, 0], false, (x, y, char) => char !== KEEP && paint(x, y));
+					else inRect(paint);
+					if (shades.length < 5 && !told.has(index)) {
+						told.add(index);
+						ctx.notes.push(`Step ${index + 1}: ramp ${op.ramp} has only ${shades.length} shades, so most marks fall together. A material needs 5 or 6 close shades.`);
+					}
+					break;
+				}
+				case 'light': {
+					const plot = ctx.plot(surface);
+					if (!plot) throw fail(`light needs faces of cubes, not ${surface.label}.`, 'Use cube.all.');
+					const steps = lightOn(ctx.form(), plot, op.edges ?? 'hard');
+					inRect((x, y) => {
+						const at = surface.at(x, y);
+						if (at < 0 || lit.has(at)) return;
+						lit.add(at);
+						const by = steps(x, y), now = readPixel(bitmap, at);
+						if (!by || now[3] === 0) return;
+						const next = colors.step(now, by, by > 0);
+						if (next && !sameColor(next, now)) write(at, next);
+					});
 					break;
 				}
 				case 'grid': {
 					const look = legend();
 					grid(need(op.rows, 'rows'), op.at ?? [0, 0], false, (x, y, char) => {
 						const color = look(char, x, y);
-						if (color) write(surface.at(x, y), color);
+						if (color) put(surface, x, y, color);
 					});
 					break;
 				}
@@ -130,7 +194,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 						if (!inside(...at)) throw fail(`${at} is outside, ${size}.`);
 						grid(rows, at, true, (x, y, char) => {
 							const color = look(char, x, y);
-							if (color) write(surface.at(x, y), color);
+							if (color) put(surface, x, y, color);
 						});
 					}
 					break;
@@ -140,14 +204,14 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					const points = need(op.points, 'points');
 					if (points.length < 2) throw fail('a line needs at least two points.');
 					for (const point of points) if (!inside(...point)) throw fail(`${point} is outside, ${size}.`);
-					for (let i = 1; i < points.length; i++) for (const [x, y] of linePixels(points[i - 1], points[i])) write(surface.at(x, y), color);
+					for (let i = 1; i < points.length; i++) for (const [x, y] of linePixels(points[i - 1], points[i])) put(surface, x, y, color);
 					break;
 				}
 				case 'dots': {
 					const color = colorOf(need(op.color, 'color'));
 					for (const point of need(op.points, 'points')) {
 						if (!inside(...point)) throw fail(`${point} is outside, ${size}.`);
-						write(surface.at(...point), color);
+						put(surface, ...point, color);
 					}
 					break;
 				}
@@ -156,16 +220,17 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					const seen = new Set<number>();
 					let foreign = 0, ends = 0;
 					const shift = (x: number, y: number) => {
-						const at = surface.at(x, y);
-						// A pixel named twice in one step moves once.
-						if (at < 0 || seen.has(at)) return;
-						seen.add(at);
-						const now = readPixel(bitmap, at);
-						if (now[3] === 0) return;
-						const next = colors.step(now, by);
-						if (!next) foreign++;
-						else if (sameColor(next, now)) ends++;
-						else write(at, next);
+						for (const at of spots(surface, x, y)) {
+							// A pixel named twice in one step moves once.
+							if (at < 0 || seen.has(at)) continue;
+							seen.add(at);
+							const now = readPixel(bitmap, at);
+							if (now[3] === 0) continue;
+							const next = colors.step(now, by);
+							if (!next) foreign++;
+							else if (sameColor(next, now)) ends++;
+							else write(at, next);
+						}
 					};
 					if (op.points) {
 						for (const point of op.points) {
@@ -182,15 +247,17 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					const from = colorOf(need(op.from, 'from')), to = colorOf(need(op.color, 'color'));
 					let hits = 0;
 					inRect((x, y) => {
-						const at = surface.at(x, y);
-						if (at < 0 || !sameColor(readPixel(bitmap, at), from)) return;
-						write(at, to);
-						hits++;
+						for (const at of spots(surface, x, y)) {
+							if (at < 0 || !sameColor(readPixel(bitmap, at), from)) continue;
+							write(at, to);
+							hits++;
+						}
 					});
 					if (!hits) ctx.notes.push(`Step ${index + 1}: ${surface.label} has no ${op.from} (${toHex(from)}).`);
 					break;
 				}
 				case 'copy': {
+					if (op.side) throw fail('copy works from face to face, without side.');
 					const source = ctx.surfaces([need(op.from, 'from')])[0];
 					if (source.width !== surface.width || source.height !== surface.height) throw fail(`the source ${source.label} is ${source.width}x${source.height}, ${size}.`, 'Copy between faces of the same size, or paint a grid.');
 					const pixels: Rgba[] = [];
@@ -206,6 +273,12 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 			}
 		}
 	});
+}
+
+function extentOf(plots: (Plot | undefined)[]) {
+	const cubes = plots.flatMap((plot) => plot?.cube ?? []);
+	const side = (pick: (...values: number[]) => number, end: 'from' | 'to') => [0, 1, 2].map((axis) => pick(...cubes.map((cube) => cube[end][axis]))) as [number, number, number];
+	return { from: side(Math.min, 'from'), to: side(Math.max, 'to') };
 }
 
 /** One pixel per step along the longer axis: no doubled corners. */

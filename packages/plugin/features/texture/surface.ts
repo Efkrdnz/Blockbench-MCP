@@ -10,6 +10,12 @@ export interface Surface {
 	height: number;
 	/** Bitmap pixel index (y * bitmap width + x), or -1 outside the bitmap. */
 	at(x: number, y: number): number;
+	/** Pictures of a whole side: every bitmap pixel that is seen here. */
+	spots?(x: number, y: number): readonly number[];
+	/** The same with the back and the rim of thin parts, for cutting them out. */
+	through?(x: number, y: number): readonly number[];
+	/** The faces a picture of a whole side is made of. */
+	faces?: string[];
 }
 
 export interface Sheet {
