@@ -168,6 +168,8 @@ export interface Brief {
 	scale?: string;
 	/** How much form the user wants: plain, standard, detailed, showpiece. */
 	detail?: string;
+	/** Texture pixels per model pixel. Missing means 1, as in Minecraft itself. */
+	pixels?: number;
 	shapes?: string[];
 	focalPoint?: string;
 	asymmetry?: string;
