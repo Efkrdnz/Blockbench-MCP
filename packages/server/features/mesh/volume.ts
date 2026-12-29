@@ -210,23 +210,3 @@ export function depthOf(grid: Grid, filled: ArrayLike<number>): Uint16Array {
 	}
 	return out;
 }
-
-/** Pieces that hang together (faces only). Returns the piece of every cell, -1 outside, and their sizes. */
-export function pieces(grid: Grid, member: (i: number) => boolean, list: Int32Array | number[]): { id: Map<number, number>; sizes: number[] } {
-	const { n } = grid, step = [1, n[0], n[0] * n[1]], id = new Map<number, number>(), sizes: number[] = [];
-	const stack: number[] = [];
-	for (const start of list) {
-		if (id.has(start) || !member(start)) continue;
-		const own = sizes.length;
-		let size = 0;
-		id.set(start, own);
-		stack.push(start);
-		while (stack.length) {
-			const i = stack.pop()!;
-			size++;
-			for (const s of step) for (const j of [i - s, i + s]) if (!id.has(j) && member(j)) id.set(j, own), stack.push(j);
-		}
-		sizes.push(size);
-	}
-	return { id, sizes };
-}

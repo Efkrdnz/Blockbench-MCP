@@ -247,18 +247,3 @@ export function nameGroups(groups: Group[], atoms: Atom[], middle: number): stri
 	}
 	return out;
 }
-/** Middle of the area two groups share, or null. */
-export function meeting(volume: Volume, atomAt: Int16Array, a: Set<number>, b: Set<number>): Vec3 | null {
-	const { n, res, lo } = volume, sum = [0, 0, 0];
-	let count = 0;
-	for (let i = 0; i < atomAt.length; i++) {
-		if (!a.has(atomAt[i])) continue;
-		for (const s of [1, -1, n[0], -n[0], n[0] * n[1], -n[0] * n[1]]) if (b.has(atomAt[i + s])) {
-			count++;
-			sum[0] += i % n[0];
-			sum[1] += Math.floor(i / n[0]) % n[1];
-			sum[2] += Math.floor(i / (n[0] * n[1]));
-		}
-	}
-	return count ? (sum.map((v, k) => (v / count + 0.5) / res + lo[k]) as Vec3) : null;
-}

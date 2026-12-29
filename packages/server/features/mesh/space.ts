@@ -89,3 +89,22 @@ function stretch<T extends Placed>(cube: T, k: number, sign: number, by: number)
 	if (sign < 0) from[k] -= by;
 	return { ...cube, box: { ...cube.box, from, size } };
 }
+
+/** Two boxes of one part that lie flush and reach into each other flicker. The later one ends where the first begins. */
+export function trim(cubes: Placed[]): void {
+	for (let i = 1; i < cubes.length; i++) for (let k = 0; k < i; k++) {
+		const [a, b] = [cubes[k], cubes[i]];
+		if (a.frame.pivot.some((v, x) => v !== b.frame.pivot[x]) || a.frame.rotation.some((v, x) => v !== b.frame.rotation[x])) continue;
+		const low = (c: Placed, x: number) => c.box.from[x], high = (c: Placed, x: number) => c.box.from[x] + c.box.size[x];
+		const deep = [0, 1, 2].map((x) => Math.min(high(a, x), high(b, x)) - Math.max(low(a, x), low(b, x)));
+		if (deep.some((v) => v <= 0.01)) continue;
+		if (![0, 1, 2].some((x) => Math.abs(low(a, x) - low(b, x)) < 0.01 || Math.abs(high(a, x) - high(b, x)) < 0.01)) continue;
+		// Only where it sticks out to one side and keeps a whole pixel.
+		const ways = [0, 1, 2].filter((x) => b.box.size[x] - deep[x] >= 1 && (low(b, x) >= low(a, x) - 0.01 || high(b, x) <= high(a, x) + 0.01));
+		if (!ways.length) continue;
+		const x = ways.reduce((p, q) => (deep[q] < deep[p] ? q : p)), box = { from: [...b.box.from] as Vec3, size: [...b.box.size] as Vec3 };
+		if (high(b, x) > high(a, x)) box.from[x] += deep[x];
+		box.size[x] -= deep[x];
+		cubes[i] = { ...b, box };
+	}
+}

@@ -127,6 +127,7 @@ export function fitBent(volume: Volume, cells: number[], line: { at: Vec3; area:
 		const [box] = fitBoxes(field, { most: 1, least: 0, middle: options.middle });
 		if (box) out.push({ frame, box: { from: box.from, size: box.size }, joint: points[cuts[k]] });
 	});
+	if (shape.extent[1] / shape.extent[2] > 1.4) follow(out, shape.axes[2]);
 	overlap(out);
 	aside(out);
 	return out;
@@ -135,6 +136,27 @@ const nod = (unit: Vec3): Vec3 => {
 	const tilt = (Math.atan2(unit[1], -unit[2]) * 180) / Math.PI;
 	return [((((tilt + 45) % 90) + 90) % 90) - 45, 0, 0];
 };
+/** On a blade one edge should run on from piece to piece. The pieces move by less than a pixel for it. */
+function follow(row: Segment[], flat: Vec3): void {
+	for (let k = 1; k < row.length; k++) {
+		const [a, b] = [row[k - 1], row[k]], [axesA, axesB] = [a, b].map((s) => columnsOf(s.frame.rotation));
+		const world = ({ frame, box }: Segment, axes: Vec3[], at: Vec3) => {
+			const c = box.from.map((v, i) => v + box.size[i] * at[i] - frame.pivot[i]);
+			return [0, 1, 2].map((i) => axes[0][i] * c[0] + axes[1][i] * c[1] + axes[2][i] * c[2] + frame.pivot[i]) as Vec3;
+		};
+		const way = sub(world(b, axesB, [0.5, 0.5, 0.5]), world(a, axesA, [0.5, 0.5, 0.5])), dot = (p: Vec3, q: Vec3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+		const main = (axes: Vec3[]) => [0, 1, 2].reduce((p, q) => (Math.abs(dot(axes[q], way)) > Math.abs(dot(axes[p], way)) ? q : p));
+		const [la, lb] = [main(axesA), main(axesB)], wide = [0, 1, 2].filter((i) => i !== lb).reduce((p, q) => (Math.abs(dot(axesB[q], flat)) < Math.abs(dot(axesB[p], flat)) ? q : p));
+		const same = [0, 1, 2].reduce((p, q) => (Math.abs(dot(axesA[q], axesB[wide])) > Math.abs(dot(axesA[p], axesB[wide])) ? q : p));
+		if (same === la) continue;
+		// Where the edges of the one before arrive, seen from this one.
+		const end = dot(axesA[la], way) > 0 ? 1 : 0, start = dot(axesB[lb], way) > 0 ? 0 : 1;
+		const edge = (s: Segment, axes: Vec3[], along: number, l: number, side: number, w: number) => dot(sub(world(s, axes, [0, 1, 2].map((i) => (i === l ? along : i === w ? side : 0.5)) as Vec3), b.frame.pivot), axesB[wide]);
+		const before = [0, 1].map((side) => edge(a, axesA, end, la, side, same)).sort((p, q) => p - q), own = [0, 1].map((side) => edge(b, axesB, start, lb, side, wide));
+		const [low, high] = [before[0] - own[0], before[1] - own[1]], by = Math.abs(low) < Math.abs(high) ? low : high;
+		if (Math.abs(by) <= 1) b.box.from[wide] += Math.round(by * 20) / 20;
+	}
+}
 /** Lengthens neighbours by half a pixel or one, until the outside of each bend is closed. */
 function overlap(row: Segment[]): void {
 	for (let k = 0; k + 1 < row.length; k++) {

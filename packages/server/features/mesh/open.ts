@@ -55,7 +55,7 @@ export function openMesh(path: string, mesh: SourceMesh, images: (Bitmap | null)
 		return {
 			name: names[i], cells: ids.flatMap((id) => atoms[id].cells), parent: parent < 0 ? null : names[parent], twin: twin < 0 ? null : names[twin],
 			from: [...new Set(ids.map((id) => atoms[id].from).filter(Boolean))], form: 'auto',
-			...(top !== undefined ? { pivot: jointAt(stage, top) } : {}),
+			...(top !== undefined ? { pivot: jointAt(stage, top), joint: top } : {}),
 		};
 	});
 	if (symmetric) splitPairs(volume, parts, stage.middle);

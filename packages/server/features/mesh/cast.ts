@@ -3,7 +3,7 @@ import { LEVELS, type Detail } from '@bbmcp/quality';
 import { bendOf, corners, fitBent, middleLine } from './bent.ts';
 import { both, closePairs, Field, fitBoxes, isStraight, settle, straight, weigh, type Box, type Fitted, type Frame } from './fit.ts';
 import { allowed, axesToAngles, columnsOf, seat, shapeOf, type Shape, type Turning } from './frame.ts';
-import { errorOf, reach } from './space.ts';
+import { errorOf, reach, trim } from './space.ts';
 import type { Volume } from './volume.ts';
 
 export const FORMS = ['auto', 'boxes', 'bent', 'sheet', 'skip'] as const;
@@ -24,6 +24,8 @@ export interface Part {
 	turn?: 'straight' | Vec3;
 	/** Joint from the skeleton. */
 	pivot?: Vec3;
+	/** Which one, for the movements. */
+	joint?: number;
 }
 export interface Cast {
 	part: Part;
@@ -86,7 +88,7 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 				const { missed, air } = errorOf(volume, part.cells, cubes);
 				return missed + air * 0.8;
 			});
-			if (row.length && (form === 'bent' || (row.length > 1 && bent < straightened * (options.kind === 'entity' ? 0.8 : 0.9)))) return { part, shape, form: 'bent', why: `bends by ${Math.round(bend * 100)}% of its length`, boxes: [], middle: own, row: row.map(({ frame, box }) => ({ frame, box })) };
+			if (row.length && (form === 'bent' || (row.length > 1 && bent < straightened * (options.kind === 'entity' ? 0.8 : detail === 'standard' ? 0.95 : 1.1)))) return { part, shape, form: 'bent', why: `bends by ${Math.round(bend * 100)}% of its length`, boxes: [], middle: own, row: row.map(({ frame, box }) => ({ frame, box })) };
 			form = 'boxes';
 			field.cover.fill(0);
 			field.refresh();
@@ -156,6 +158,7 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 		// A plane is held by its edge, it needs no more room than it has.
 		if (holder && cast.form !== 'sheet' && holder.form !== 'sheet') cast.gap = !reach(cast.cubes, holder.cubes, 4);
 	}
+	for (const cast of out) if (cast.form === 'boxes') trim(cast.cubes);
 	for (const part of parts) {
 		if (part.form === 'skip' || !isTwin(part)) continue;
 		const model = out.find((cast) => cast.part.name === part.twin);
