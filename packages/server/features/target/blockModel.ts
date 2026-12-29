@@ -19,6 +19,7 @@ interface ElementJson {
 	from: Vec3;
 	to: Vec3;
 	rotation?: { angle: number; axis: string; origin: Vec3; rescale?: boolean };
+	shade?: boolean;
 	faces: Partial<Record<FaceName, { uv?: Vec4; texture: string; rotation?: number; cullface?: string; tintindex?: number }>>;
 }
 

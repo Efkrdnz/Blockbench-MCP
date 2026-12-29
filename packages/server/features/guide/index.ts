@@ -1,7 +1,11 @@
 import { defineFeature, defineTool, z } from '../../core/api.ts';
 import { encodePng, hex, Image, mix } from '../vision/image.ts';
-import { MATERIALS, type Material } from './materials.ts';
-import { TOPICS } from './topics.ts';
+import { CUTOUTS, FLAT } from './cutouts.ts';
+import { MATERIALS as PAINT, type Material } from './materials.ts';
+import { TOPICS as KINDS } from './topics.ts';
+
+const TOPICS: Record<string, string> = { ...KINDS, flat: FLAT };
+const MATERIALS: Record<string, Material> = { ...PAINT, ...CUTOUTS };
 
 const names = [...Object.keys(TOPICS), ...Object.keys(MATERIALS)] as [string, ...string[]];
 const PLATE = hex('#59616b'), INK = hex('#f2f2ee');
@@ -27,7 +31,8 @@ const guide = defineTool({
 	title: 'How it is done by hand',
 	description: [
 		'Short craft notes: what makes a design, a shape, a material or a movement look hand-made, and the habits that give generated work away.',
-		`Read design plus the kind of thing (${Object.keys(TOPICS).filter((name) => name !== 'design').join(', ')}) before the brief, and each material before you paint it: ${Object.keys(MATERIALS).join(', ')}. Materials come with a picture of the right rhythm and of the usual mistake. Take over the rhythm, not the pixels.`,
+		`Read design plus the kind of thing (${Object.keys(KINDS).filter((name) => name !== 'design').join(', ')}) before the brief, and each material before you paint it: ${Object.keys(PAINT).join(', ')}. Materials come with a picture of the right rhythm and of the usual mistake. Take over the rhythm, not the pixels.`,
+		`flat: when a part is better drawn on a plane with bb_draw than built, and in which form. Outlines to draw: ${Object.keys(CUTOUTS).join(', ')}.`,
 	].join('\n'),
 	scope: 'global',
 	effect: 'read',

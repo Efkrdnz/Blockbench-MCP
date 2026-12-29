@@ -7,7 +7,7 @@ The judge. Pure rules over a snapshot: same model, same answer, no Blockbench im
 - **tell**: looks generated. Fix it, or waive it with a reason that the user can read.
 - **note**: worth knowing, never pushed at the AI after a change, listed by `bb_review`.
 
-`RULES` in `src/index.ts` holds all 44 with an `about` line each. A rule never rewards quantity: no minimum of cubes, colours or keys.
+`RULES` in `src/index.ts` holds all 47 with an `about` line each. A rule never rewards quantity: no minimum of cubes, colours or keys.
 
 | File | Holds |
 |---|---|

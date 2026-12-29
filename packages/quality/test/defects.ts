@@ -47,6 +47,36 @@ const figure = (head: [number, number, number], legs: number, arm = 4): ModelSpe
 });
 export const goodFigure = () => build(figure([8, 8, 8], 12));
 
+/** A fin on the back of the toad, drawn: its tip leans back, and from behind it is the mirror image. `x` counts from the front edge. */
+const fin = (change: (x: number, y: number, face: string) => boolean = (x, y) => x + y > 5 && !(y < 3 && x > 6)): Painter => (at) => {
+	if (at.cube !== 'fin') return byHand(at);
+	if (at.face !== 'west' && at.face !== 'east') return -1;
+	const x = at.face === 'west' ? at.x : at.w - 1 - at.x;
+	return change(x, at.y, at.face) ? RAMPS.MOSS[at.y > 4 ? 1 : (x + at.y) % 4 ? 2 : 3] : -1;
+};
+const finned = (painter: Painter, target?: ModelSpec['target'], y = 10) => toadWith((s) => {
+	if (target) s.target = target;
+	s.parts.push({ name: 'fin', bone: 'body', from: [0, y, -2], size: [0, 7, 9] });
+	s.paint = painter;
+});
+export const goodFin = finned(fin());
+export const goodVanillaFin = finned((at) => (at.cube === 'fin' && at.face === 'east' ? -1 : fin()(at)), 'vanilla_entity.1_20_1');
+
+/** Two crossed drawings on a block, as bb_draw makes them. */
+const sprig = (change: (s: Snapshot) => void = () => {}) => (): Snapshot => {
+	const s = build({
+		target: 'java_block.1_20_1', texture: 64, parts: [45, -45].map((turn, i) => ({ name: `sprig_${i + 1}`, from: [2, 0, 8], size: [12, 12, 0], rotation: [0, turn, 0] })),
+		paint: ({ x, y, face, w }) => { const at = face === 'north' ? x : w - 1 - x; return Math.abs(at - 5) <= (y < 5 ? y / 2 : 1) || (y === 8 && at > 5 && at < 10) ? RAMPS.MOSS[at < 6 ? 2 : 1] : -1; },
+	});
+	for (const c of s.cubes) {
+		c.origin = [8, 0, 8];
+		for (const f of ['east', 'west', 'up', 'down'] as const) c.faces[f].enabled = false;
+	}
+	change(s);
+	return s;
+};
+export const goodSprig = sprig();
+
 /** One planted defect per entry, on a model that is clean without it. */
 export const DEFECTS: Defect[] = [
 	{ rule: 'geo.bounds', what: 'a cube beyond 32', on: ['handle'], severity: 'error', make: lampWith((s) => void (part(s, 'handle').size = [4, 20, 2])) },
@@ -96,6 +126,12 @@ export const DEFECTS: Defect[] = [
 	{ rule: 'tex.flat', what: 'bucket fill at the end', on: ['torso', 'skull'], severity: 'tell', make: painted(base) },
 	{ rule: 'tex.orphans', what: 'pepper', on: ['torso'], severity: 'note', make: painted((at) => (at.x % 3 === 1 && at.y % 3 === 1 ? RAMPS.MOSS[4] : base(at))) },
 	{ rule: 'tex.tile_seam', what: 'ground that is light on one side', on: ['ground'], severity: 'note', make: () => build({ target: 'java_block.1_20_1', texture: 128, parts: [{ name: 'ground', from: [0, 0, 0], size: [16, 16, 16] }], paint: ({ x, y }) => RAMPS.MOSS[Math.min(4, Math.floor((x + (y % 3)) / 4))] }) },
+
+	{ rule: 'flat.behind', what: 'a fin with another outline on its back', on: ['fin'], severity: 'tell', make: finned(fin((x, y, face) => (face === 'west' ? x : 8 - x) + y > 5)) },
+	{ rule: 'flat.behind', what: 'both sides painted where the game draws both sides of each', on: ['fin'], severity: 'tell', make: finned(fin(), 'vanilla_entity.1_21_1') },
+	{ rule: 'flat.behind', what: 'a plant without backs', on: ['sprig_1', 'sprig_2'], severity: 'tell', make: sprig((s) => { for (const c of s.cubes) c.faces.south.enabled = false; }) },
+	{ rule: 'flat.card', what: 'a fin like a sheet of paper', on: ['fin'], severity: 'tell', make: finned(fin(() => true)) },
+	{ rule: 'flat.hover', what: 'a fin with two empty rows at its foot', on: ['fin'], severity: 'tell', make: finned(fin((x, y) => x + y > 5 && y < 5)) },
 
 	{ rule: 'anim.easing_unsupported', what: 'bezier for vanilla', on: ['animation.toad.bite'], severity: 'note', make: after(toadWith((s) => void (s.target = 'vanilla_entity.1_21_1')), (s) => void (s.animations[2].tracks[0].keys[1].interp = 'bezier')) },
 	{ rule: 'anim.easing_unsupported', what: 'an easing GeckoLib does not have', on: ['animation.toad.bite'], severity: 'error', make: after(toadWith(() => {}), (s) => void (s.animations[2].tracks[0].keys[1].easing = 'swingTo')) },
