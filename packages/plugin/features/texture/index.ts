@@ -7,7 +7,7 @@ import { CLEAR, Colors, keyOf, parseHex, toHex, type Rgba } from './color.ts';
 import { Form, type Edges, type Plot } from './form.ts';
 import { applyOps, closeSeams, lightFace, readPixel, type Bitmap, type Maker, type PaintOp } from './ops.ts';
 import { mirrorPairs, pack, projectedUv, type CubeUv } from './pack.ts';
-import { sideSurface, type Side } from './side.ts';
+import { sideSurface, type Reach, type Side } from './side.ts';
 import { Run, runSurface } from './run.ts';
 import { netPicture, palettePicture, surfacePicture } from './picture.ts';
 import { facesBehind, faceSurface, ringSurface, sheetOf, sheetSurface, type Sheet, type Surface } from './surface.ts';
@@ -93,13 +93,25 @@ interface Found {
 	/** Named on its own, so it must exist. */
 	exact: boolean;
 }
+const bonesNamed = (snapshot: Snapshot, name: string) => snapshot.bones.filter((bone) => bone.ref === name || bone.name.toLowerCase() === name.toLowerCase());
+/** Everything that hangs in these bones, as deep as it goes. */
+function cubesIn(snapshot: Snapshot, bones: readonly { ref: string }[]): Cube[] {
+	const inside = new Set(bones.map(({ ref }) => ref));
+	for (let size = 0; size !== inside.size; ) {
+		size = inside.size;
+		for (const bone of snapshot.bones) if (bone.parent && inside.has(bone.parent)) inside.add(bone.ref);
+	}
+	return snapshot.cubes.filter((cube) => cube.parent && inside.has(cube.parent));
+}
 /** `head.north`, `head.sides`, `leg*.all`, `head` … to faces. */
 function findParts(snapshot: Snapshot, targets: readonly string[]): Found[] {
 	const out: Found[] = [];
 	for (const target of targets) {
 		const { name, faces, exact } = splitTarget(target);
 		let cubes: Cube[];
-		if (name.includes('*')) {
+		const bones = name.includes('*') ? [] : bonesNamed(snapshot, name);
+		if (bones.length && !snapshot.cubes.some((cube) => cube.name.toLowerCase() === name.toLowerCase() || cube.ref === name)) cubes = cubesIn(snapshot, bones);
+		else if (name.includes('*')) {
 			const pattern = new RegExp(`^${name.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i');
 			cubes = snapshot.cubes.filter((cube) => pattern.test(cube.name) || pattern.test(cube.ref));
 			if (!cubes.length) throw new ToolError('NOT_FOUND', `No cube matches "${name}".`, `Cubes: ${snapshot.cubes.slice(0, 30).map((cube) => cube.name).join(', ')}.`);
@@ -116,7 +128,7 @@ interface Scene {
 	sheet: Sheet;
 	frame: number;
 	uses: (cube: Cube, face: FaceName) => boolean;
-	surfaces(targets: readonly string[], side?: Side | 'along', edge?: Side): Surface[];
+	surfaces(targets: readonly string[], side?: Side | 'along', edge?: Side, reach?: Reach): Surface[];
 	plot(surface: Surface): Plot | undefined;
 	form(): Form;
 	face(cube: Cube, face: FaceName): Surface | null;
@@ -142,7 +154,7 @@ function openScene(ctx: MethodContext, targets: readonly string[], options: { te
 	const uses = usesPicture(snapshot, picture);
 	const cubes = new Set<Cube>();
 	const places = new Map<Surface, { cube: Cube; face: FaceName }>();
-	const plots = new Map<Surface, Plot>();
+	const plots = new Map<Surface, Plot>(), pictures = new Map<string, Surface>();
 	let shape: Form | undefined;
 	const form = () => (shape ??= new Form(snapshot));
 	const plot = (surface: Surface) => {
@@ -158,12 +170,16 @@ function openScene(ctx: MethodContext, targets: readonly string[], options: { te
 			return surface;
 		},
 		plot,
-		surfaces(names, side, edge) {
+		surfaces(names, side, edge, reach) {
 			if (side) {
+				// A drawing takes dozens of steps on the same parts. Looking through the model once is enough.
+				const key = JSON.stringify([side, edge, !!reach?.both, !!reach?.walls, names]), known = pictures.get(key);
+				if (known) return [known];
 				if (names.includes('texture')) throw new ToolError('BAD_INPUT', 'side needs cubes, not the flat texture.');
 				const parts = this.surfaces(names.map((name) => `${splitTarget(name).name}.all`)).map((face) => ({ surface: face, plot: plot(face)! }));
-				const surface = side === 'along' ? runSurface(new Run(form(), parts.map((part) => part.plot.cube), edge), parts, `${names.join(', ')} rolled out`) : sideSurface(side, parts, form());
+				const surface = side === 'along' ? runSurface(new Run(form(), parts.map((part) => part.plot.cube), edge), parts, `${names.join(', ')} rolled out`) : sideSurface(side, parts, form(), reach);
 				if (!surface) throw new ToolError('NOT_FOUND', `Nothing of ${names.join(', ')} can be seen from the ${side}.`);
+				pictures.set(key, surface);
 				return [surface];
 			}
 			const out: Surface[] = [];
@@ -524,8 +540,8 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 		const fresh = new Map<number, Maker>();
 		applyOps(params.steps, {
 			offset: (frame * sheet.height * sheet.width) / sheet.frames, bitmap, colors, touched, fresh, notes, runs, apart, legend: params.legend, plot: scene.plot, form: scene.form, face: scene.face,
-			surfaces: (on, side, edge) => {
-				const found = scene.surfaces(on, side, edge);
+			surfaces: (on, side, edge, reach) => {
+				const found = scene.surfaces(on, side, edge, reach);
 				for (const surface of found) for (const label of surface.faces ?? [surface.label]) named.add(label);
 				return found;
 			},
@@ -602,12 +618,12 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 	return out;
 }
 const SHOWN = 14;
-function attachFaces(ctx: MethodContext, scene: Scene, bitmap: Bitmap, painted: readonly { on: readonly string[]; side?: Side | 'along'; edge?: Side }[]): void {
+function attachFaces(ctx: MethodContext, scene: Scene, bitmap: Bitmap, painted: readonly ({ on: readonly string[]; side?: Side | 'along'; edge?: Side } & Reach)[]): void {
 	const targets = painted.flatMap(({ on }) => on);
 	const files: (Attachment | null)[] = [];
 	// What was drawn on a whole side is judged there, not face by face.
-	const sides = new Map(painted.flatMap(({ on, side, edge }) => (side ? [[`${side} ${on.join()}`, { on, side, edge }] as const] : [])));
-	for (const { on, side, edge } of [...sides.values()].slice(0, 3)) files.push(surfacePicture(scene.surfaces(on, side, edge)[0], bitmap));
+	const sides = new Map(painted.flatMap((step) => (step.side ? [[`${step.side} ${step.on.join()}`, { ...step, side: step.side }] as const] : [])));
+	for (const step of [...sides.values()].slice(0, 3)) files.push(surfacePicture(scene.surfaces(step.on, step.side, step.edge, step)[0], bitmap));
 	const names = new Set(findParts(scene.snapshot, painted.filter(({ side }) => !side).flatMap(({ on }) => on.filter((name) => name !== 'texture'))).map(({ cube }) => cube));
 	const volume = (cube: Cube) => cube.to.reduce((product, v, i) => product * Math.max(0.5, v - cube.from[i]), 1);
 	const cubes = [...names].sort((a, b) => volume(b) - volume(a));

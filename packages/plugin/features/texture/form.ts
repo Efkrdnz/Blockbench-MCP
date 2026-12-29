@@ -118,6 +118,26 @@ export class Form {
 		}
 		return null;
 	}
+	/** Does something stand on the way from here, up to `far`? `only`: these alone count as in the way. */
+	blocked(from: Vec3, way: Vec3, far: number, only?: ReadonlySet<string>): boolean {
+		const there = along(from, way, 1);
+		return (only ? [...this.#solids, ...this.#shells] : this.#solids).some(({ uuid, inverse, min, max }) => {
+			if (only && !only.has(uuid)) return false;
+			const start = apply(inverse, from), next = apply(inverse, there);
+			let near = 0, end = far;
+			for (let i = 0; i < 3 && near < end; i++) {
+				const step = next[i] - start[i];
+				if (Math.abs(step) < 1e-9) {
+					if (start[i] <= min[i] || start[i] >= max[i]) return false;
+					continue;
+				}
+				const [a, b] = [(min[i] - start[i]) / step, (max[i] - start[i]) / step];
+				near = Math.max(near, Math.min(a, b));
+				end = Math.min(end, Math.max(a, b));
+			}
+			return end - near > 0.05;
+		});
+	}
 	/** Is this point inside the model? Shells do not count, unless `only` names the cubes to look at. `but`: as if these were not there. */
 	inside(point: Vec3, only?: ReadonlySet<string>, but?: ReadonlySet<string>): boolean {
 		for (const { uuid, inverse, min, max } of only ? [...this.#solids, ...this.#shells].filter((solid) => only.has(solid.uuid)) : this.#solids) {

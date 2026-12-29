@@ -5,7 +5,7 @@ import { Limb } from './limb.ts';
 import { marksOf, type Amount, type MaterialName } from './material.ts';
 import { chainsOf, Run, runLight, type Profile } from './run.ts';
 import type { Placed, Surface } from './surface.ts';
-import type { Side } from './side.ts';
+import type { Reach, Side } from './side.ts';
 
 /** RGBA pixels, row by row. */
 export interface Bitmap {
@@ -55,6 +55,11 @@ export interface PaintOp {
 	edge?: Side;
 	/** Paint on all these cubes together, as one picture seen from this side, or rolled out along the run they form. */
 	side?: Side | 'along';
+	/** side: also on the far side, and on the narrow sides beside it. */
+	both?: boolean;
+	walls?: boolean;
+	/** line, area on a side: points are places in the model. */
+	space?: 'model';
 	/** material: all these cubes are one surface with this section. */
 	surface?: Profile | 'apart';
 }
@@ -68,7 +73,7 @@ export interface OpContext {
 	colors: Colors;
 	/** Legend of the whole call. An operation's own legend is added to it. */
 	legend?: Record<string, string>;
-	surfaces(on: string[], side?: Side | 'along', edge?: Side): Surface[];
+	surfaces(on: string[], side?: Side | 'along', edge?: Side, reach?: Reach): Surface[];
 	/** A single face in space. undefined for strips and for the flat picture. */
 	plot(surface: Surface): Plot | undefined;
 	form(): Form;
@@ -121,7 +126,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 		const put = (surface: Surface, x: number, y: number, color: Rgba) => {
 			for (const at of spots(surface, x, y, color[3] === 0)) write(at, color);
 		};
-		const surfaces = ctx.surfaces(op.on, op.side, op.edge);
+		const surfaces = ctx.surfaces(op.on, op.side, op.edge, op);
 		const turn = (surface: Surface) => {
 			const plot = ctx.plot(surface);
 			return plot ? ctx.form().turn(plot) : 0;
@@ -159,6 +164,15 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					if (inside(ox + px, oy + py)) visit(ox + px, oy + py, char);
 				}));
 			};
+			/** Corners of a line or an area, on the picture, where a whole number is the middle of a pixel. */
+			const corners = (least: number, what: string): Point[] => {
+				const points = need(op.points, 'points');
+				if (points.length < least) throw fail(what);
+				if (op.space !== 'model') return points.map(([x, y]) => [x + 0.5, y + 0.5]);
+				if (!surface.fromModel) throw fail('places in the model need side front, back, left, right, top or bottom.');
+				return points.map((at) => surface.fromModel!(at));
+			};
+			const missed = () => void ctx.notes.push(`Step ${index + 1} (${op.op}) meets no pixel of ${op.on.join(', ')}. ${size}${surface.origin ? `. ${surface.origin}` : ''}.`);
 			const legend = () => {
 				const map = colors.legend({ ...ctx.legend, ...op.legend });
 				return (char: string, x: number, y: number): Rgba | null => {
@@ -269,30 +283,26 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 				}
 				case 'line': {
 					const color = colorOf(need(op.color, 'color')), lip = op.lip === undefined ? null : colorOf(op.lip);
-					const points = need(op.points, 'points');
-					if (points.length < 2) throw fail('a line needs at least two points.');
-					// Around a ring a line may run on over the end.
-					for (const [x, y] of points) if (!inside(surface.loop ? 0 : x, y)) throw fail(`${[x, y]} is outside, ${size}.`);
+					const path = strokePath(corners(2, 'a line needs at least two points.'), !!op.curve), points = op.points!;
 					const wide = op.width ?? 1;
-					if (!surface.field && points.flat().every(Number.isInteger) && wide === 1 && !lip && !op.curve && !op.taper) {
+					if (!surface.field && points.every((at) => inside(...at)) && points.flat().every(Number.isInteger) && wide === 1 && !lip && !op.curve && !op.taper) {
 						for (let i = 1; i < points.length; i++) for (const [x, y] of linePixels(points[i - 1], points[i])) put(surface, x, y, color);
 						break;
 					}
 					const field = fieldOf(surface);
-					const path = strokePath(points.map(([x, y]) => [x + 0.5, y + 0.5]), !!op.curve);
 					const hits = field.map((pixel) => strokeHit(path, pixel, wide, !!op.taper, surface.loop ? surface.width : 0));
 					// The lit lower edge first, so that no line loses pixels to the edge of another.
 					if (lip) field.forEach(({ at }, i) => hits[i] === 'lip' && write(at, lip));
 					field.forEach(({ at }, i) => hits[i] === 'line' && write(at, color));
+					if (!hits.includes('line')) missed();
 					break;
 				}
 				case 'area': {
-					const points = need(op.points, 'points');
-					if (points.length < 3) throw fail('an area needs at least three points.');
+					const outline = strokePath(corners(3, 'an area needs at least three points.'), !!op.curve, true);
 					if (op.color === undefined && op.by === undefined) throw fail('it needs "color", or "by" to shift the shades that are there.');
 					const color = op.color === undefined ? null : colorOf(op.color), lip = op.lip === undefined ? null : colorOf(op.lip);
-					const field = fieldOf(surface), closed = points.map(([x, y]): Point => [x + 0.5, y + 0.5]), loop = surface.loop ? surface.width : 0;
-					const outline = strokePath(closed, !!op.curve, true), seen = new Set<number>();
+					const field = fieldOf(surface), loop = surface.loop ? surface.width : 0;
+					const seen = new Set<number>();
 					const within = ({ x, y }: Placed, dx = 0, dy = 0) => (loop ? [-loop, 0, loop] : [0]).some((turn) => encloses(outline, x + turn + dx, y + dy));
 					for (const pixel of field) {
 						if (pixel.at < 0 || seen.has(pixel.at)) continue;
@@ -305,7 +315,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 							}
 						} else if (lip && within(pixel, -0.7, -0.7)) write(pixel.at, lip);
 					}
-					if (!seen.size) throw fail(`no pixel lies in this outline, ${size}.`);
+					if (!seen.size) missed();
 					break;
 				}
 				case 'dots': {

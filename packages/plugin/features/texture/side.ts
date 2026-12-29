@@ -21,7 +21,13 @@ const FAR = 64;
  * Several cubes as one picture, seen straight from one side: a stripe or a border drawn here runs over all of them, turned
  * ones included. Every pixel of a face that can be seen gets a place, so nothing stays unpainted between two cubes.
  */
-export function sideSurface(side: Side, parts: readonly { surface: Surface; plot: Plot }[], form: Form): Surface | null {
+export interface Reach {
+	/** The far side gets the same drawing, at the same places of the model. */
+	both?: boolean;
+	/** Narrow sides carry on what the picture shows beside them. */
+	walls?: boolean;
+}
+export function sideSurface(side: Side, parts: readonly { surface: Surface; plot: Plot }[], form: Form, { both, walls }: Reach = {}): Surface | null {
 	const [toward, right, up] = LOOK[side];
 	/** Of cubes drawn on together the front one gets the paint, shells included. */
 	const only = new Set(parts.map(({ plot }) => plot.cube.uuid));
@@ -32,21 +38,25 @@ export function sideSurface(side: Side, parts: readonly { surface: Surface; plot
 		votes.set(own, (votes.get(own) ?? 0) + plot.width * plot.height);
 	}
 	const density = [...votes].sort((a, b) => b[1] - a[1])[0][0];
-	const seen: { at: number; u: number; v: number; label: string; hidden: boolean; thin: boolean }[] = [];
+	const seen: { at: number; u: number; v: number; label: string; hidden: boolean; thin: boolean }[] = [], more: { at: number; u: number; v: number; label: string }[] = [];
+	const covered = (from: Vec3, way: Vec3) => form.blocked(from, way, FAR, only);
+	const behind = toward.map((v) => -v) as Vec3;
 	for (const { surface, plot } of parts) {
 		const facing = dot(plot.out, toward);
 		const size = plot.cube.to.map((v, i) => v - plot.cube.from[i]);
 		const thin = Math.min(...size) * density <= 1.01;
-		if (facing < 0.2 && !thin) continue;
+		const wall = !!walls && Math.abs(facing) < 0.2, far = !!both && facing <= -0.2;
+		if (facing < 0.2 && !thin && !wall && !far) continue;
+		const middle = wall ? dot(plot.world((plot.width - 1) / 2, (plot.height - 1) / 2), toward) : 0;
 		for (let y = 0; y < surface.height; y++) {
 			for (let x = 0; x < surface.width; x++) {
 				const at = surface.at(x, y);
 				if (at < 0) continue;
-				const point = plot.world(x, y);
-				let hidden = facing < 0.2;
-				const start = point.map((v, i) => v + (plot.out[i] * 0.4) / density) as Vec3;
-				for (let k = 0; k < FAR && !hidden; k += 0.75) hidden = form.inside(start.map((v, i) => v + toward[i] * k) as Vec3, only);
-				seen.push({ at, u: dot(point, right) * density, v: -dot(point, up) * density, label: surface.label, hidden, thin });
+				const point = plot.world(x, y), start = point.map((v, i) => v + (plot.out[i] * 0.4) / density) as Vec3;
+				const place = (p: Vec3) => ({ at, u: dot(p, right) * density, v: -dot(p, up) * density, label: surface.label });
+				if (wall && (both || dot(point, toward) >= middle - 1e-4) && !form.inside(start)) more.push(place(point.map((v, i) => v - (plot.out[i] * 0.5) / density) as Vec3));
+				if (far && !covered(start, behind)) more.push(place(point));
+				if (facing >= 0.2 || thin) seen.push({ ...place(point), hidden: facing < 0.2 || covered(start, toward), thin });
 			}
 		}
 	}
@@ -69,6 +79,15 @@ export function sideSurface(side: Side, parts: readonly { surface: Surface; plot
 		}
 		if (!hidden || thin) add(all);
 	}
+	// After what the picture shows, so that reading it finds the near side first.
+	for (const { at, u, v } of more) {
+		const [x, y] = [Math.floor(u + 1e-4) - left, Math.floor(v + 1e-4) - top];
+		if (x < 0 || y < 0 || x >= width || y >= height) continue;
+		const list = front.get(y * width + x);
+		if (list) list.push(at);
+		else front.set(y * width + x, [at]);
+		field.push({ at, x: u - left, y: v - top, off: true });
+	}
 	const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height;
 	const read = (map: Map<number, number[]>) => (x: number, y: number) => (inside(x, y) ? (map.get(y * width + x) ?? []) : []);
 	const exact = read(front);
@@ -86,5 +105,7 @@ export function sideSurface(side: Side, parts: readonly { surface: Surface; plot
 		return `${'xyz'[i]} ${Math.round(((axis[i] * at) / density) * 100) / 100}`;
 	};
 	const origin = `The upper left corner is ${place(right, left)}, ${place(up, -top)} in the model`;
-	return { label: `the ${side} side`, origin, width, height, at: (x, y) => spots(x, y)[0] ?? -1, spots, field, through: read(all), faces: [...new Set(shown.map((p) => p.label))] };
+	const sign = (axis: Vec3) => axis.find((v) => Math.abs(v) > 0.5)!;
+	const fromModel = ([across, high]: [number, number]): [number, number] => [sign(right) * across * density - left, -sign(up) * high * density - top];
+	return { label: `the ${side} side`, origin, fromModel, width, height, at: (x, y) => spots(x, y)[0] ?? -1, spots, field, through: read(all), faces: [...new Set([...shown, ...more].map((p) => p.label))] };
 }

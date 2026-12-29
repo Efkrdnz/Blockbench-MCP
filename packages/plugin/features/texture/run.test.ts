@@ -53,7 +53,7 @@ function studio(snapshot: Snapshot) {
 		form, notes, runs, apart, fresh, strip, shade, bitmap,
 		paint: (...steps: Partial<PaintOp>[]) => applyOps(steps.map((step) => ({ on: ['all'], ...step }) as PaintOp), {
 			bitmap, colors, notes, runs, apart, fresh, touched: new Set(), form: () => form, plot, face,
-			surfaces: (_on, side) => (side === 'along' ? [strip()] : side ? [sideSurface(side, all(), form)!] : all().map(({ surface }) => surface)),
+			surfaces: (_on, side, _edge, reach) => (side === 'along' ? [strip()] : side ? [sideSurface(side, all(), form, reach)!] : all().map(({ surface }) => surface)),
 		}),
 		/** Every pixel with the place it has on the model, front faces only. */
 		front: () => snapshot.cubes.flatMap((part) => {
@@ -181,5 +181,24 @@ describe('one surface', () => {
 		expect([side.width, side.height]).toEqual([5, 4]);
 		expect(side.at(2, 1)).toBe(-1);
 		expect(side.origin).toBe('The upper left corner is x 5, y 4 in the model');
+	});
+	test('front and back in one step, around the edges, at places of the model', () => {
+		// A plate with a scale that stands out in front.
+		const snapshot = model([{ name: 'plate', from: [0, 0, 0], to: [8, 8, 2] }, { name: 'scale', from: [3, 2, -1], to: [6, 6, 0] }]);
+		const seen = (part: string, face: FaceName, reach = {}) => {
+			const s = studio(snapshot), surface = faceSurface(snapshot.cubes.find((c) => c.name === part)!, face, SHEET)!;
+			s.paint({ op: 'fill', color: 'copper.4' }, { op: 'area', side: 'front', space: 'model', color: 'copper.1', points: [[-1, 3], [9, 3], [9, 5], [-1, 5]], ...reach });
+			return Array.from({ length: surface.height }, (_, y) => Array.from({ length: surface.width }, (_, x) => s.shade(surface.at(x, y))).join(''));
+		};
+		expect(seen('scale', 'north')).toEqual(['444', '111', '111', '444']);
+		expect(seen('plate', 'south')).toEqual(Array(8).fill('4'.repeat(8)));
+		expect(seen('plate', 'south', { both: true }).map((row) => row[0]).join('')).toBe('44411444');
+		expect(seen('scale', 'east')).toEqual(['4', '4', '4', '4']);
+		expect(seen('scale', 'east', { walls: true })).toEqual(['4', '1', '1', '4']);
+	});
+	test('a stroke beside the thing paints nothing and says where the picture lies', () => {
+		const s = studio(plank(4));
+		s.paint({ op: 'line', side: 'front', color: 'copper.1', points: [[20, 2], [30, 2]] });
+		expect(s.notes[0]).toMatch(/meets no pixel.*4x16.*upper left corner is x 4, y 16/);
 	});
 });
