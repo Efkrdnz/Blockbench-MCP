@@ -22,6 +22,8 @@ export interface Note {
 	empty: Spot[];
 	solid: Spot[];
 	parts: PartInput[];
+	/** How its parts were built last. */
+	style?: 'smooth' | 'pixel';
 	/** Middle of the lower edge of the grid in the model, once something was traced. */
 	at?: [number, number, number];
 	/** What each part looked like when it was built last. */

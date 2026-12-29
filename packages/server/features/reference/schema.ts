@@ -52,6 +52,7 @@ export type PartInput = z.infer<typeof partInput>;
 export const traceInput = {
 	label: stepLabel.default('from the picture').describe('For the undo history'),
 	parts: z.array(partInput).max(40).default([]).describe('New parts, or changes to parts traced before. Order matters where areas overlap'),
+	style: z.enum(['smooth', 'pixel']).optional().describe('smooth (default for pictures): boxes turned along the drawn outline, straight edges without stairs, claws and tips that get narrower to a point, blades with a thin edge and a thick middle. pixel: boxes on the pixel grid with every step, for whoever wants the look of an enlarged vanilla item. Sprites are always pixel'),
 	remove: z.array(z.string()).default([]).describe('Traced parts to take away; their pixels go to "rest" or stay empty'),
 	at: vec3.optional().describe('Where the middle of its lower edge stands. Default: centred in the block or on the ground'),
 	detail: z.enum(['plain', 'standard', 'detailed', 'showpiece']).optional().describe('Only when it should differ from the brief'),

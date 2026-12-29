@@ -16,6 +16,7 @@ import { segments, spine, widerEnd, type Segment } from './spine.ts';
 import { boxes, thickness, type Block, type Body, type Side } from './relief.ts';
 import type { PartInput, Role } from './schema.ts';
 import { shadesOf, spanOf, type Tone } from './shade.ts';
+import { slabsOf } from './slabs.ts';
 import { tonesOf, type Note, type Reading } from './state.ts';
 
 type Detail = (typeof DETAIL)[number];
@@ -40,6 +41,8 @@ export interface TraceOptions {
 	named: readonly string[];
 	/** Texture pixels per model pixel for a new texture. An existing one keeps its own. */
 	pixels?: number;
+	/** smooth: slanted boxes along the drawn outline. pixel: boxes on the pixel grid. Sprites are always pixel. */
+	style?: 'smooth' | 'pixel';
 	/** Number of cubes agreed in the brief. */
 	cubes?: number;
 }
@@ -47,6 +50,10 @@ export interface TraceOptions {
 /** How finely each level of detail follows the thickness, and the smallest box worth having. */
 const FINE: Record<Detail, { steps: number; least: number; deep: number }> = {
 	plain: { steps: 2, least: 7, deep: 0.8 }, standard: { steps: 2, least: 4, deep: 1 }, detailed: { steps: 3, least: 3, deep: 1.1 }, showpiece: { steps: 4, least: 2, deep: 1.2 },
+};
+/** The same for slanted boxes: cubes for the whole thing, what one has to add, how far a straight run may leave the outline, thicknesses. */
+export const SMOOTH: Record<Detail, { most: number; least: number; tolerance: number; layers: number }> = {
+	plain: { most: 26, least: 4, tolerance: 0.8, layers: 2 }, standard: { most: 50, least: 2.5, tolerance: 0.65, layers: 2 }, detailed: { most: 90, least: 1.6, tolerance: 0.55, layers: 3 }, showpiece: { most: 140, least: 1.2, tolerance: 0.45, layers: 3 },
 };
 const LETTERS = '1234567';
 
@@ -80,6 +87,10 @@ interface Work {
 	shades: string[];
 	/** Where its rows start. */
 	corner?: Vec2;
+	/** One slanted box of a smooth part, and the part it shows. */
+	slab?: { master: Work; first: boolean; pivot: Vec2 };
+	/** Its pixels before rows changed them. */
+	before?: Uint8Array;
 }
 
 export function planTrace(snapshot: Snapshot, reading: Reading, parts: readonly PartInput[], options: TraceOptions): TracePlan {
@@ -117,9 +128,9 @@ class Tracer {
 	run(): TracePlan {
 		const works = this.#cutUp();
 		if (!works.length) throw new ToolError('BAD_INPUT', 'No part has any pixels.', 'Give parts with an area, or one with area "rest".');
+		for (const work of works) if (this.#isSmooth(work.item)) work.before = work.on.slice();
 		this.#paint(works);
-		this.#deepen(works);
-		return this.#build(works);
+		return this.#build(this.#deepen(works));
 	}
 
 	/* ---------- which pixels belong to whom ---------- */
@@ -132,7 +143,7 @@ class Tracer {
 			if (item.area === 'rest') return;
 			const own = this.#claimed(item);
 			// On the grid a part that stands out is simply thicker there. Only one that leaves the grid has something behind it.
-			if (item.over && this.#leaves(item)) over[n] = own;
+			if (item.over && (this.#leaves(item) || this.#isSmooth(item))) over[n] = own;
 			else {
 				const taken = new Map<number, number>();
 				for (const k of own) {
@@ -160,6 +171,10 @@ class Tracer {
 		for (const n of order) found[n] = this.#shape(n, over[n], owner);
 		return found.flat();
 	}
+	/** Is it built of slanted boxes along its outline? */
+	#isSmooth({ role }: PartInput): boolean {
+		return this.#options.style === 'smooth' && this.#reading.note.kind === 'picture' && role !== 'drawing';
+	}
 	/** Might it leave the grid of the picture? */
 	#leaves({ turn, role }: PartInput): boolean {
 		return turn ? turn !== 'none' : role === 'spike';
@@ -170,6 +185,7 @@ class Tracer {
 			this.#lines.push(`${item.name}: no pixel is left for it. Later parts took them, or its area lies beside the thing.`);
 			return [];
 		}
+		if (this.#isSmooth(item)) return [this.#straight(item, own, owner)];
 		const pieces = this.#follow(item, own, owner, n);
 		if (pieces) return pieces;
 		const angle = this.#angle(item, own);
@@ -291,7 +307,7 @@ class Tracer {
 	#straight(item: PartInput, own: number[], owner: Int16Array): Work {
 		const { sampled } = this.#reading, on = new Uint8Array(this.#w * this.#h);
 		for (const k of own) on[k] = 1;
-		if (item.role === 'grip' && this.#reading.note.kind === 'picture') this.#even(on, owner);
+		if (item.role === 'grip' && this.#reading.note.kind === 'picture' && !this.#isSmooth(item)) this.#even(on, owner);
 		const joined = Uint8Array.from(owner, (n, k) => Number(!on[k] && n >= 0 && !this.#slanted.has(n)));
 		return this.#work(item, { w: this.#w, h: this.#h, on, joined, tones: tonesOf(this.#reading, sampled, on, item.streaks), angle: 0, x: 0, y: 0, about: [0, 0], frame: this.#reading.frame });
 	}
@@ -448,10 +464,18 @@ class Tracer {
 
 	/* ---------- thickness ---------- */
 
-	#deepen(works: Work[]): void {
-		const { detail } = this.#options, fine = FINE[detail], flat = works.filter(({ item, angle, piece }) => !angle && !piece && !item.over);
-		const kind = this.#java || /item/.test(this.#snapshot.meta.target ?? '') ? 'item' : 'entity';
-		const most = this.#options.cubes ?? LEVELS[detail].most[kind], budget = Math.max(works.length, most - Math.ceil(works.length * 1.6));
+	#deepen(all: Work[]): Work[] {
+		const { detail: level } = this.#options, smooth = all.filter(({ item }) => this.#isSmooth(item));
+		if (smooth.length) {
+			const drawn = all.filter((work) => !smooth.includes(work));
+			this.#boxes(drawn, all, drawn.length * 3 + 1);
+			return [...this.#slabs(smooth, all, SMOOTH[level]), ...drawn];
+		}
+		this.#boxes(all, all);
+		return all;
+	}
+	/** What each part should be like, seen from the side. */
+	#bodies(works: Work[]): Body[] {
 		const bodies = works.map((work) => this.#body(work, works));
 		// A guard that is as thin as the blade looks cut from the same sheet. Half a pixel proud on each side is enough.
 		const blade = Math.max(0, ...bodies.filter((_, i) => works[i].item.role === 'blade').map((body) => body.depth));
@@ -459,6 +483,13 @@ class Tracer {
 		// The end of a grip is no guard.
 		const grips = bodies.filter((_, i) => works[i].item.role === 'grip').map((body) => body.depth);
 		if (blade && grips.length) works.forEach(({ item }, i) => /pommel|butt/i.test(item.name) && item.depth === undefined && (bodies[i].depth = Math.min(bodies[i].depth, Math.max(...grips))));
+		return bodies;
+	}
+	#boxes(works: Work[], all: Work[], room?: number): void {
+		const { detail } = this.#options, fine = FINE[detail], flat = works.filter(({ item, angle, piece }) => !angle && !piece && !item.over);
+		const kind = this.#java || /item/.test(this.#snapshot.meta.target ?? '') ? 'item' : 'entity';
+		const most = this.#options.cubes ?? LEVELS[detail].most[kind], budget = room ?? Math.max(works.length, most - Math.ceil(works.length * 1.6));
+		const every = this.#bodies(all), bodies = works.map((work) => every[all.indexOf(work)]);
 		this.#warn(works, bodies);
 		const plain = works.map((work, i) => thickness(work, bodies[i]));
 		const ground = new Uint8Array(this.#w * this.#h);
@@ -481,6 +512,37 @@ class Tracer {
 			}
 		}
 		for (const work of works) for (const { x, y, w, h, depth } of work.blocks) for (let row = y; row < y + h; row++) work.depths.fill(depth, row * work.w + x, row * work.w + x + w);
+	}
+	/** Smooth parts become slanted boxes. All of them show one drawing, the one the part was painted as, so nothing breaks off at their edges. */
+	#slabs(works: Work[], all: Work[], { most, least, tolerance, layers }: (typeof SMOOTH)[Detail]): Work[] {
+		const every = this.#bodies(all), bodies = works.map((work) => every[all.indexOf(work)]), F = this.#fine, limits = limitsOf(this.#snapshot);
+		this.#warn(works, bodies);
+		const edited = (work: Work) => new Map([...work.on.keys()].filter((k) => work.on[k] !== work.before![k]).map((k) => [k, work.on[k] === 1] as const));
+		const { slabs, roots, lines } = slabsOf(this.#reading, works.map((work, i) => ({ item: work.item, body: bodies[i], edited: edited(work) })), {
+			budget: this.#options.cubes ?? most, least, tolerance, layers, ...(limits.angles ? { step: 22.5, slack: 0.35 } : {}),
+		});
+		this.#lines.push(...lines);
+		return works.flatMap((master, i) => slabs[i].map((slab, n): Work => {
+			const w = Math.max(1, Math.ceil(slab.w - 0.01)), h = Math.max(1, Math.ceil(slab.h - 0.01)), on = new Uint8Array(w * h).fill(1), fine = blank(w * F, h * F), picture = blank(w, h), c = Math.cos((slab.angle * Math.PI) / 180), s = Math.sin((slab.angle * Math.PI) / 180), grow = master.item.swell ?? 1, root = roots[i];
+			picture.data.fill(255);
+			for (let k = 0; k < fine.w * fine.h; k++) {
+				const u = ((k % fine.w) + 0.5) / F - slab.w / 2, v = (Math.floor(k / fine.w) + 0.5) / F - slab.h / 2, [x, y] = [slab.x + u * c - v * s, slab.y + v * c + u * s];
+				const from = nearestOn(master, F, (root[0] + (x - root[0]) / grow) * F, (root[1] + (y - root[1]) / grow) * F);
+				fine.data.set(master.fine.data.subarray(from * 4, from * 4 + 4), k * 4);
+				if (!fine.data[k * 4 + 3]) fine.data[k * 4 + 3] = 255;
+			}
+			return {
+				...master, w, h, on, joined: new Uint8Array(w * h), tones: [], angle: slab.angle, x: -slab.w / 2, y: -slab.h / 2, about: [slab.x, slab.y], blocks: [{ x: 0, y: 0, w: slab.w, h: slab.h, depth: slab.depth }], rest: new Uint8Array(w * h), depths: new Float32Array(w * h).fill(slab.depth),
+				picture, fine, shades: new Array<string>(w * h).fill('#'), piece: true, slab: { master, first: n === 0, pivot: root },
+			};
+		}));
+	}
+	#asDrawn(work: Work): TracePlan['drawings'][number] {
+		const shown = trim(work.picture), F = this.#fine;
+		return {
+			name: work.item.name, picture: cut(work.fine, shown.x * F, shown.y * F, shown.picture.w * F, shown.picture.h * F), x: shown.x, y: shown.y, angle: 0,
+			rows: Array.from({ length: shown.picture.h }, (_, y) => work.shades.slice((shown.y + y) * work.w + shown.x, (shown.y + y) * work.w + shown.x + shown.picture.w).join('')),
+		};
 	}
 	/** A weapon that cuts, seen flat: everything about it is thin, however broad it is in the picture. */
 	#cuts(works: Work[]): boolean {
@@ -538,15 +600,15 @@ class Tracer {
 		for (const item of new Set(works.map((work) => work.item.name))) {
 			const own = works.filter((work) => work.item.name === item), [first] = own;
 			const made = own.map((work) => {
-				const { angle, blocks, rest, picture, fine, w } = work, lift = angle || work.piece ? SHIFTS[turn++ % SHIFTS.length] : 0;
-				const shown = trim(picture), sides = blocks.map((block) => this.#sides(work, block));
+				const { angle, blocks, rest, picture, fine, w } = work, lift = !work.slab && (angle || work.piece) ? SHIFTS[turn++ % SHIFTS.length] : 0;
+				const shown = trim(picture), sides = blocks.map((block) => this.#sides(work, { ...block, w: Math.ceil(block.w - 0.01), h: Math.ceil(block.h - 0.01) }));
 				const rows = Array.from({ length: shown.picture.h }, (_, y) => work.shades.slice((shown.y + y) * w + shown.x, (shown.y + y) * w + shown.x + shown.picture.w).join(''));
 				return { work, lift, shown, sides, rows, print: [angle, work.about, work.x, work.y, lift, blocks, sides.map((s) => Object.entries(s).map(([face, p]) => [face, Buffer.from(p!.data).toString('base64')])), Buffer.from(rest).toString('base64'), Buffer.from(fine.data).toString('base64')] };
 			});
 			const hash = (what: unknown) => createHash('sha1').update(JSON.stringify(what)).digest('base64').slice(0, 10);
 			// Which pixels it has, and what became of them. Only the first decides whether a part nobody named has to follow.
 			const [place_, look] = [hash([at, own.map(({ angle, about, x, y, w, on }) => [angle, about, x, y, w, Buffer.from(on).toString('base64')])]), hash(made.map((m) => m.print))];
-			made.forEach(({ work, shown, rows }, i) => drawings.push({ name: item, picture: part(work, shown), rows, x: shown.x + (work.angle ? work.x : 0), y: shown.y + (work.angle ? work.y : 0), angle: work.angle, ...(work.piece ? { piece: i + 1 } : {}) }));
+			made.forEach(({ work, shown, rows }, i) => work.slab ? work.slab.first && drawings.push(this.#asDrawn(work.slab.master)) : drawings.push({ name: item, picture: part(work, shown), rows, x: shown.x + (work.angle ? work.x : 0), y: shown.y + (work.angle ? work.y : 0), angle: work.angle, ...(work.piece ? { piece: i + 1 } : {}) }));
 			const bone = this.#draft.taken('bone', item) as DraftBone | undefined;
 			const [placeBefore, lookBefore] = (note.built[item] ?? '').split(' '), asked = this.#options.named.includes(item);
 			if (bone && !moved && placeBefore === place_ && (!asked || lookBefore === look)) {
@@ -556,7 +618,7 @@ class Tracer {
 			built[item] = `${place_} ${look}`;
 			if (bone && !asked && !moved) this.#lines.push(`${item} was built again too, because its pixels changed. Paint and edits on it are gone.`);
 
-			const loose = first.angle || first.piece, pivot = tidy([corner[0] - (loose ? first.about[0] : made[0].shown.x + made[0].shown.picture.w / 2), corner[1] - (loose ? first.about[1] : made[0].shown.y + made[0].shown.picture.h), at[2]]);
+			const loose = first.angle || first.piece, pivot = first.slab ? tidy([corner[0] - first.slab.pivot[0], corner[1] - first.slab.pivot[1], at[2]]) : tidy([corner[0] - (loose ? first.about[0] : made[0].shown.x + made[0].shown.picture.w / 2), corner[1] - (loose ? first.about[1] : made[0].shown.y + made[0].shown.picture.h), at[2]]);
 			let holder = bone;
 			if (holder) {
 				const mine = new RegExp(`^${item.replace(/[^\w]/g, '\\$&')}(_\\d+|_rim)?$`);
@@ -595,8 +657,12 @@ class Tracer {
 						skins.push(skin);
 						after.push(() => {
 							// Of half a pixel only half is shown, so that its pixels stay as large as all others.
-							const uv = [...skin.cube.faces.north.uv] as Vec4, short = Math.ceil(block.depth) - block.depth;
-							if (short) uv[face === 'up' || face === 'down' ? 3 : 2] -= short;
+							const uv = [...skin.cube.faces.north.uv] as Vec4, lying = face === 'up' || face === 'down', short = Math.ceil(block.depth) - block.depth, off = lying ? Math.ceil(block.w - 0.01) - block.w : Math.ceil(block.h - 0.01) - block.h;
+							// A side that is the mirror image of another one shares its pixels, and its corners are the other way round.
+							const way = [Math.sign(uv[2] - uv[0]) || 1, Math.sign(uv[3] - uv[1]) || 1];
+							if (short) uv[lying ? 3 : 2] -= short * way[lying ? 1 : 0];
+							// A slanted box is as long as its edge, not a number of whole pixels. These two sides are drawn from its other end.
+							if (off > 0) lying ? (uv[0] += off * way[0]) : (uv[3] -= off * way[1]);
 							cube.faces[face] = { ...cube.faces[face], uv, texture: texture.uuid };
 						});
 					}
@@ -616,7 +682,7 @@ class Tracer {
 				});
 			}
 			const deep = [...new Set(own.flatMap(({ blocks }) => blocks.map(({ depth }) => depth)))].sort((a, b) => a - b), spare = own.reduce((sum, { rest }) => sum + rest.reduce((a, b) => a + b, 0), 0);
-			this.#lines.push(`${item}: ${count} box${count === 1 ? '' : 'es'}${first.piece ? ' along its curve' : ''}${deep.length ? `, ${deep.join('/')} px thick` : ''}${spare ? `, ${spare} px as a flat drawing${count ? ' in their middle plane' : ''}` : ''}${first.angle && !first.piece ? `, turned by ${first.angle} degrees` : ''}.`);
+			this.#lines.push(`${item}: ${count} box${count === 1 ? '' : 'es'}${first.slab ? ' along its outline' : first.piece ? ' along its curve' : ''}${deep.length ? `, ${first.slab && deep.length > 3 ? `${deep[0]} to ${deep[deep.length - 1]}` : deep.join('/')} px thick` : ''}${spare ? `, ${spare} px as a flat drawing${count ? ' in their middle plane' : ''}` : ''}${first.angle && !first.piece && !first.slab ? `, turned by ${first.angle} degrees` : ''}.`);
 		}
 		this.#clear(works, freed);
 		// Tall pictures first: they fill the sheet best.
@@ -741,6 +807,19 @@ function turnedAcross({ stretch }: Work, w: number, h: number, on: Uint8Array): 
 		const u = (((k % w) + 0.5) / w) * 2 - 1, v = ((Math.floor(k / w) + 0.5) / h) * 2 - 1;
 		return [u, v, -u, -v][stretch.quarter];
 	});
+}
+/** The painted pixel of a part that is nearest to a place, both counted in texture pixels. */
+function nearestOn({ on, w, h, fine }: Work, F: number, x: number, y: number): number {
+	const [cx, cy] = [Math.max(0, Math.min(w * F - 1, Math.floor(x))), Math.max(0, Math.min(h * F - 1, Math.floor(y)))];
+	let [best, least] = [cy * fine.w + cx, Infinity];
+	for (let r = 0; r <= 6 * F && least > r - 1; r++) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
+		if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
+		const [px, py] = [cx + i, cy + j];
+		if (px < 0 || py < 0 || px >= w * F || py >= h * F || !on[Math.floor(py / F) * w + Math.floor(px / F)]) continue;
+		const d = Math.hypot(px + 0.5 - x, py + 0.5 - y);
+		if (d < least) [best, least] = [py * fine.w + px, d];
+	}
+	return best;
 }
 /** Next to the part, or in it. */
 const touches = ({ w, on }: Pick<Work, 'w' | 'on'>, k: number) => [k, k - 1, k + 1, k - w, k + w].some((n) => on[n]);

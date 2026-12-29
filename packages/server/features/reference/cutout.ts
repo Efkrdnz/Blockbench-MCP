@@ -133,6 +133,7 @@ export function cutOut(source: Source, hints: CutHints = {}): Cutout {
 		n += glow[i];
 	}
 	if (n > size * 0.002) out.glowColor = sum.map((v) => v / n) as unknown as Lab;
+	if (out.glowColor && Math.hypot(out.glowColor[1], out.glowColor[2]) > 0.025) peel(out, out.glowColor);
 	return out;
 }
 /** How far from the background a shine may get. Beyond it, or behind a hard edge, the thing begins. */
@@ -178,6 +179,29 @@ function traced({ source: { w, h }, lab, solid }: Cutout, { around = [], empty =
 		const same = groups(w, h, (i) => solid[i] !== value && apart(labAt(lab, i), labAt(lab, start)) < 0.07).find((g) => g.includes(start));
 		for (const i of same ?? []) solid[i] = value;
 	}
+}
+
+/**
+ * A strong shine is as dark as the thing itself where it touches it, a red one round a dark blade for instance. It has one hue and gets
+ * darker inwards without a break, up to the drawn outline. So it is followed from outside until the picture stops getting darker.
+ */
+function peel(out: Cutout, shine: Lab): void {
+	const { source: { w, h }, lab, solid, glow } = out, before = solid.slice(), hue = Math.atan2(shine[2], shine[1]), most = Math.max(4, Math.round(Math.max(w, h) / 60)), depth = new Uint16Array(w * h);
+	const same = (i: number) => {
+		const [l, a, b] = labAt(lab, i);
+		return l > 0.36 && Math.hypot(a, b) > 0.045 && Math.abs(Math.atan2(Math.sin(Math.atan2(b, a) - hue), Math.cos(Math.atan2(b, a) - hue))) < 0.6;
+	};
+	const queue: number[] = [], beside = (i: number) => [i % w ? i - 1 : -1, i % w < w - 1 ? i + 1 : -1, i - w, i + w].filter((n) => n >= 0 && n < w * h);
+	for (let i = 0; i < solid.length; i++) if (solid[i] && same(i) && beside(i).some((n) => !solid[n])) queue.push(i), (depth[i] = 1);
+	for (const i of queue) for (const n of beside(i)) if (solid[n] && !depth[n] && depth[i] < most && same(n) && lab[n * 3] < lab[i * 3] + 0.03) (depth[n] = depth[i] + 1), queue.push(n);
+	// Where the thing itself has this colour there is no dark line behind the shine, and nothing is taken.
+	const ends = queue.filter((i) => beside(i).some((n) => solid[n] && !depth[n])), dark = ends.filter((i) => beside(i).some((n) => solid[n] && !depth[n] && lab[n * 3] <= 0.36));
+	if (dark.length < ends.length * 0.6) return;
+	for (const i of queue) (solid[i] = 0), (glow[i] = 1);
+	// Specks of it that are left behind hang on nothing now.
+	const parts = groups(w, h, (i) => solid[i] === 1);
+	if (!parts.length || parts[0].length < before.reduce((a, b) => a + b, 0) * 0.6) return void solid.set(before);
+	for (const list of parts.slice(1)) if (list.length < parts[0].length * 0.004) for (const i of list) (solid[i] = 0), (glow[i] = 1);
 }
 
 /** Crumbs that are not joined to the thing are sparks or dirt. */
