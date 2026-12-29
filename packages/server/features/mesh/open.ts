@@ -21,6 +21,8 @@ export interface Opened {
 	parts: Part[];
 	/** The level of detail it was opened for. */
 	detail: Detail;
+	/** What the tags of the cells stand for. */
+	sources: ReturnType<typeof readTags>['sources'];
 	/** Names that nobody gave: from where the parts are. */
 	guessed?: string[];
 	/** Index into parts per cell, -1 for air. */
@@ -55,7 +57,7 @@ export function openMesh(path: string, mesh: SourceMesh, images: (Bitmap | null)
 	if (symmetric) findTwins(volume, atoms, atomAt);
 	const touching = contacts(volume, atomAt, atoms.length);
 	const sets = groupAtoms(volume, atoms, touching, mesh, { ...GROUPING[options.detail], symmetric, turning: options.turning });
-	const groups = treeOf(volume, atoms, touching, mesh, sets), names = nameGroups(groups, atoms, stage.middle);
+	const groups = treeOf(volume, atoms, touching, mesh, sets), depthOf = (joint: number): number => (joint < 0 ? 0 : 1 + depthOf(mesh.joints[joint].parent)), names = nameGroups(groups, atoms, stage.middle, depthOf);
 	const parts = groups.map(({ atoms: ids, parent, twin }, i): Part => {
 		const joints = [...new Set(ids.map((id) => atoms[id].joint).filter((joint) => joint >= 0))], [top] = joints.filter((j) => !joints.includes(mesh.joints[j].parent));
 		return {
@@ -65,7 +67,7 @@ export function openMesh(path: string, mesh: SourceMesh, images: (Bitmap | null)
 		};
 	});
 	if (symmetric) splitPairs(volume, parts, stage.middle);
-	const out: Opened = { path, place, stage, volume, symmetric, alike, parts, detail: options.detail, at: new Int16Array(volume.solid.length) };
+	const out: Opened = { path, place, stage, volume, symmetric, alike, parts, sources, detail: options.detail, at: new Int16Array(volume.solid.length) };
 	if (options.kind === 'entity') out.guessed = guessNames(out);
 	const head = parts.find(isHead);
 	if (head) splitHead(out, head, options.detail);

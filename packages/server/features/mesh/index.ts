@@ -10,7 +10,7 @@ import { openMesh, type Opened } from './open.ts';
 import { edit, editsInput, findPairs, reach, type Edits } from './parts.ts';
 import { shape } from './shape.ts';
 import { asPng, openSheet } from './show.ts';
-import { heading, HEADINGS, type Heading, type Placement } from './stage.ts';
+import { heading, HEADINGS, mainAxes, type Heading, type Placement } from './stage.ts';
 
 const list = (items: readonly string[], max = 10) => (items.length > max ? `${items.slice(0, max).join(', ')} and ${items.length - max} more` : items.join(', '));
 const num = (v: number) => String(Math.round(v * 10) / 10);
@@ -101,6 +101,9 @@ const mesh = defineTool({
 			if (facts.enclosed > 0.15) doubts.push(`${Math.round(facts.enclosed * 100)}% of the inside was found only because no air gets in: the surface is broken or turned inside out in places. The shape is right, check for lumps.`);
 			if (!mesh.color && !images.some(Boolean) && mesh.materials.every(({ color }) => color.slice(0, 3).every((v) => Math.abs(v - color[0]) < 12))) doubts.push('The file has no colours. bb_cast colour would make it grey, so paint it yourself.');
 			if (opened.guessed?.length) guesses.push(`names from where the parts are: ${opened.guessed.join(', ')} (correct them)`);
+			// A long thing that lies across the axes gets no clean boxes.
+			const [long] = mainAxes(stage.position).axes, lean = (Math.acos(Math.min(1, Math.max(...long.map(Math.abs)))) * 180) / Math.PI;
+			if (kind === 'item' && !input.straighten && lean > 4) doubts.push(`It lies askew by ${Math.round(lean)} degrees. straighten "upright" sets it along the axes.`);
 			const glowing = glows(opened);
 			if (glowing.length) doubts.push(`It glows in the file at ${glowing.map(({ part, color, at }) => `${part} (${color}, around ${at.join(', ')})`).join('; ')}. Afterwards bb_texture glow can do the same.`);
 			return {
@@ -131,7 +134,7 @@ const cast = defineTool({
 	title: 'Turn the 3D file into cubes',
 	description: [
 		'Makes the Minecraft model from the file opened with bb_mesh, in the steps you would take by hand. Each is one undo step and shows the file beside the model.',
-		'- shape: few cubes per part, placed where they cover most of it, turned where the part leans, a row of them where it bends, a flat plane where it is thinner than a pixel. How many follows the level of detail in bb_brief. Every part becomes a bone with its joint. Not happy? Correct the parts with bb_mesh and call it again: it rebuilds in place. Or change single cubes with bb_edit, that is what a modeller does last.',
+		'- shape: every part is built as what it is. A blade gets a back, a ground edge and a point; horns and tails taper in a row; legs get a knee and a foot; a trunk becomes chest and hips; a head skull, snout, jaw and ears; what is thinner than a pixel is a flat plane with holes. The rest is a few cubes where they cover most. It goes by the names of the parts, so name them first. It is meant to be kept: improve single cubes with bb_edit, do not start over. How many follows the level of detail in bb_brief. Every part becomes a bone with its joint. Not happy? Correct the parts with bb_mesh and call it again: it rebuilds in place. Or change single cubes with bb_edit, that is what a modeller does last.',
 		'- colour: brings the colours of the file onto the cubes, as a few ramps of close shades in clean patches, lays out the UV and sets the palette. It is the ground, not the finished texture: then add light and materials with bb_paint, and draw eyes and other small marks by hand, sharper than they come out here.',
 		'- motion: brings the movements of a skeleton in the file over as clips, as few keys as they need. For targets with animations. A file without a skeleton has none: make them with bb_animate.',
 	].join('\n'),

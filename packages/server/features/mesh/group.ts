@@ -243,7 +243,7 @@ export function cleanName(raw: string): string {
 	return /^(left_|right_)?(bone|node|object|mesh|joint|cube|sphere|cylinder|plane|group|polysurface|default|root|scene|material|lambert|untitled|model|armature|geometry|part|mat|tex\w*)?_?\d*$/.test(name) ? '' : name.slice(0, 32);
 }
 /** Names for groups, unique, with left_ and right_ where they belong. */
-export function nameGroups(groups: Group[], atoms: Atom[], middle: number): string[] {
+export function nameGroups(groups: Group[], atoms: Atom[], middle: number, depthOf: (joint: number) => number = () => 0): string[] {
 	const taken = new Set<string>(), out: string[] = [];
 	const order = groups.map((_, i) => i).sort((a, b) => groups[b].shape.volume - groups[a].shape.volume);
 	const unique = (name: string) => {
@@ -256,9 +256,14 @@ export function nameGroups(groups: Group[], atoms: Atom[], middle: number): stri
 	for (const i of order) {
 		if (out[i]) continue;
 		const { shape, twin } = groups[i], x = shape.mean[0] - middle, side = twin === i || Math.abs(x) < 0.6 ? '' : x < 0 ? 'left' : 'right';
-		const biggest = groups[i].atoms.slice().sort((a, b) => atoms[b].cells.length - atoms[a].cells.length)[0];
+		// With a skeleton the first joint gives the name. Which one is largest changes with the size it is opened at.
+		const large = Math.max(...groups[i].atoms.map((id) => atoms[id].cells.length)), biggest = groups[i].atoms.filter((id) => atoms[id].joint >= 0 ? atoms[id].cells.length > 0.12 * large : true).sort((a, b) => (atoms[a].joint >= 0 && atoms[b].joint >= 0 ? depthOf(atoms[a].joint) - depthOf(atoms[b].joint) : 0) || atoms[b].cells.length - atoms[a].cells.length)[0];
 		// The file's idea of left may be the viewer's. The place decides.
-		const bare = cleanName(atoms[biggest].from).replace(/^(left|right)_/, '') || `part${++count}`;
+		let bare = cleanName(atoms[biggest].from).replace(/^(left|right)_/, '') || `part${++count}`;
+		if (groups[i].parent < 0 && atoms[biggest].joint >= 0 && /^(hips?|pelvis|spine|root|torso|chest|body)\d*$/.test(bare)) bare = 'body';
+		// A neck that holds the head is the head, whatever comes first.
+		if (groups[i].atoms.some((id) => atoms[id].joint >= 0 && atoms[id].cells.length > 0.25 * large && /^head/.test(cleanName(atoms[id].from)))) bare = 'head';
+		if (atoms[biggest].joint >= 0) bare = bare.replace(/_?0?1$/, '');
 		if (twin >= 0 && twin !== i && side) {
 			let name = bare;
 			for (let k = 2; taken.has(`left_${name}`) || taken.has(`right_${name}`); k++) name = `${bare}${k}`;

@@ -55,7 +55,7 @@ export async function colour(ctx: ToolContext, memory: Memory, { label, parts, r
 		const result = await compared(ctx, opened, undefined, 'colour');
 		return {
 			...result,
-			text: [`${skins.length} cubes coloured on ${value.texture}. Materials: ${share.map(({ name, pixels }) => `${name} ${pixels} px (${palette.ramps.find((ramp) => ramp.name === name)!.colors.join(' ')})`).join('; ')}.`, 'They are the palette now, dark to light.', result.text].join('\n'),
+			text: [`${skins.length} cubes coloured on ${value.texture}. Materials: ${share.map(({ name, pixels }) => `${name} ${pixels} px (${palette.ramps.find((ramp) => ramp.name === name)!.colors.join(' ')})`).join('; ')}.`, 'They are the palette now, dark to light. These cubes got new places on the texture, equal faces share one: afterwards no bb_uv pack is needed.', result.text].join('\n'),
 			next: `This is the ground. Now by hand: look at it (bb_look), then bb_paint with light "soft" or "hard" on *.all, material steps with from: "${share[0].name}" where a surface should look like fur, wood or metal, and the face or other focal point drawn sharp. Judge it at real size.`,
 		};
 	}

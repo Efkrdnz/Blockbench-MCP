@@ -94,7 +94,8 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 	};
 	const works = active.map((part): Work => {
 		const shape = shapeOf(volume, part.cells), own = symmetric && part.twin === part.name ? middle : evenAbout(volume, part.cells, shape);
-		const flat = isSheet(shape);
+		// A paw that comes out thin at this size is still a paw.
+		const flat = isSheet(shape) && !(options.kind === 'entity' && !/wing|fin|ear|cape|cloth|leaf|hair|mane|sail|web|feather/.test(part.name) && (shape.extent[0] < 5 || shape.extent[1] < 3.5));
 		const asked = ROLES.find((role) => role === part.form), leg = options.kind === 'entity' && own === null && shape.max[1] < floor + 0.6 * tall && Math.max(0, shape.min[1] - floor) < 0.35 * tall;
 		// What a thing is decides how it is built, as far as anybody knows.
 		const role = asked ?? ((part.form === 'auto') && !flat && !part.turn && !(part.boxes === 1) && detail !== 'plain' ? roleOf(part, shape, { leg, kind: options.kind, share: part.cells.length / volume.count }) : null);
@@ -102,10 +103,10 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 			const made = formOf(volume, part.cells, shape, { role, name: part.name, detail, turning, root: touching(part), middle: own, pieces: part.boxes, floor: leg ? floor : undefined });
 			if (made) {
 				const { missed, air } = errorOf(volume, part.cells, made);
-				if (asked || missed + air * 0.7 < (role === 'blade' ? 0.95 : 0.75) * shape.volume + 3) return { part, shape, form: 'bent', why: `built as a ${role}`, boxes: [], middle: own, row: made };
+				if (asked || missed + air * 0.7 < (role === 'grip' ? 3 : role === 'blade' ? 0.95 : 0.75) * shape.volume + 3) return { part, shape, form: 'bent', why: `built as a ${role}`, boxes: [], middle: own, row: made };
 			}
 		}
-		const blocks = options.kind === 'entity' && !part.parent && own !== null && part.form === 'auto' && !part.turn && (detail === 'detailed' || detail === 'showpiece') ? torso(volume, part.cells, shape, own, part.boxes ?? (detail === 'showpiece' ? 3 : 2)) : null;
+		const blocks = options.kind === 'entity' && !part.parent && own !== null && part.form === 'auto' && !part.turn && (detail === 'detailed' || detail === 'showpiece') ? torso(volume, part.cells, shape, own, part.boxes ?? (detail === 'showpiece' ? 4 : 3)) : null;
 		if (blocks) return { part, shape, form: 'boxes', why: '', boxes: [], middle: own, row: blocks.map((box) => ({ frame: straight, box })) };
 		let form = part.form === 'auto' || part.form === 'head' || asked ? (flat ? 'sheet' : 'boxes') : (part.form as Cast['form']);
 		let why = form === 'sheet' ? `${round(shape.thick)} px thin` : '';
@@ -195,7 +196,10 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 		cast.cubes = [...rest.slice(0, i), ...(held ? own : []), ...rest.slice(i)];
 		if (!held) i--;
 	}
-	if (options.kind === 'entity') stand(out, floor);
+	if (options.kind === 'entity') {
+		if (!options.turning.singleAxis) stout(out, floor, middle, detail !== 'plain' && detail !== 'standard');
+		stand(out, floor);
+	}
 	// Whole pixels leave gaps where the file has none: a leg has to reach its body. From the trunk outwards, so that nothing comes loose again.
 	const level = (cast: Cast): number => {
 		const holder = out.find(({ part }) => part.name === cast.part.parent);
@@ -205,8 +209,21 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 		const holder = out.find(({ part }) => part.name === cast.part.parent);
 		if (holder && holder.cubes.length && cast.cubes.length) hold(cast, holder, out, options.kind === 'entity' ? 4 : 6);
 	}
-	// An ear one pixel wide is a stick.
-	for (const { part, cubes: [ear] } of out) if (ear && /(^|_)ear$/.test(part.name) && ear.box.size[0] === 1 && ear.box.size[1] >= 2 && isStraight(ear.frame)) ear.box = { from: [ear.box.from[0] - (ear.box.from[0] > middle ? 1 : 0), ear.box.from[1], ear.box.from[2]], size: [2, ear.box.size[1], ear.box.size[2]] };
+	// Thighs and shoulders stand a little out of the body, as they do on every good mob. Flush, they would vanish in its side.
+	if (options.kind === 'entity' && symmetric) for (const cast of out) {
+		const { part, cubes } = cast, trunk = out.find((one) => one.part.name === part.parent && !one.part.parent);
+		if (!trunk || cast.form === 'sheet' || !/^left_/.test(part.name) || !/leg|arm|thigh|shoulder|haunch|hip/.test(part.name)) continue;
+		for (const cube of cubes) {
+			if (cube.frame.rotation[1] || cube.frame.rotation[2]) continue;
+			const [low, high] = [cube.box.from, cube.box.from.map((v, k) => v + cube.box.size[k])], side = Math.min(...trunk.cubes.filter(({ box, frame }) => isStraight(frame) && [1, 2].every((k) => box.from[k] < high[k] && box.from[k] + box.size[k] > low[k])).map(({ box }) => box.from[0]));
+			if (side < Infinity && low[0] >= side - 0.3 && low[0] < side + 1.6) (cube.box = { from: [side - 0.5, low[1], low[2]], size: cube.box.size }), (cube.frame = isStraight(cube.frame) ? cube.frame : { ...cube.frame, pivot: [side - 0.5 + cube.box.size[0] / 2, cube.frame.pivot[1], cube.frame.pivot[2]] });
+		}
+	}
+	// An ear one pixel wide is a stick, and its point counts though it is thinner than a pixel.
+	for (const { part, cubes: [ear], shape } of out) if (ear && /(^|_)ear$/.test(part.name) && ear.box.size[1] >= 2 && isStraight(ear.frame)) {
+		const { from, size } = ear.box, wide = Math.max(2, size[0]), high = detail === 'plain' ? size[1] : Math.max(size[1], Math.round(shape.max[1] - from[1]));
+		ear.box = { from: [from[0] - (from[0] > middle ? wide - size[0] : 0), from[1], from[2]], size: [wide, high, size[2]] };
+	}
 	if (options.kind === 'entity' && symmetric && (detail === 'detailed' || detail === 'showpiece')) out.push(...crests(volume, parts, out, middle));
 	for (const cast of out) if (cast.form === 'boxes') trim(cast.cubes);
 	unflush(out.filter(({ form }) => form === 'boxes').map(({ cubes }) => cubes));
@@ -249,7 +266,7 @@ function crests(volume: Volume, parts: Part[], casts: Cast[], middle: number): C
 			// A round back that rises above its box is no comb.
 			if (high < 1.7 || high - low < 1.2 || all.filter((v) => v > 1).length < 2) return [];
 			const shape = shapeOf(volume, cells), name = `${cast.part.name}_crest${k ? k + 1 : ''}`;
-			return [{ part: { name, cells, parent: cast.part.name, twin: name, from: [], form: 'sheet', inside: cast.part.inside ?? cast.part.name }, form: 'sheet', shape, why: 'fine points along the back, drawn', missed: 0, air: 0, cubes: [{ frame: cube.frame, box: { from: [middle, top - 1, from[2]], size: [0, Math.ceil(high) + 1, size[2]] } }] }];
+			return [{ part: { name, cells, parent: cast.part.name, twin: name, from: [], form: 'sheet', inside: cast.part.inside ?? cast.part.name }, form: 'sheet', shape, why: 'fine points along the back, drawn', missed: 0, air: 0, cubes: [{ frame: cube.frame, box: { from: [middle + (k % 2 ? 0.03 : 0), top - 1, from[2]], size: [0, Math.ceil(high) + 1, size[2]] } }] }];
 		});
 	});
 }
@@ -260,6 +277,7 @@ function roleOf(part: Part, shape: Shape, { leg, kind, share }: { leg: boolean; 
 	if (/blade|katana|sword/.test(name) || (kind === 'item' && flat && !/guard|grip|handle|hilt|string|limb/.test(name) && share > 0.25)) return flat ? 'blade' : null;
 	if (/horn|tusk|fang|claw|spike|spur|antler|talon|thorn/.test(name)) return slender > 1.8 ? 'horn' : null;
 	if (/tail/.test(name)) return slender > 2 ? 'tail' : null;
+	if (kind === 'item' && /grip|handle|hilt|haft/.test(name)) return slender > 1.6 ? 'grip' : null;
 	if (kind === 'entity' && (leg || /(^|_)(leg|arm|thigh|shin|calf|limb|hand|foot)/.test(name)) && slender > 2) return 'limb';
 	return null;
 }
@@ -271,6 +289,22 @@ function stand(casts: Cast[], floor: number): void {
 		if (!low) continue;
 		const gap = low.box.from[1] - floor;
 		if (gap > 0 && gap <= 1.5) (low.box = { from: [low.box.from[0], floor, low.box.from[2]], size: [low.box.size[0], Math.round(low.box.size[1] + gap), low.box.size[2]] });
+	}
+}
+/** A leg of one pixel is a wire, and a creature stands on feet: two pixels at least, and a paw that reaches a little to the front. */
+function stout(casts: Cast[], floor: number, middle: number, feet: boolean): void {
+	for (const cast of casts) {
+		const { part, cubes, shape } = cast;
+		if (cast.form === 'sheet' || !/^left_/.test(part.name) || !/leg|foot|paw|shin|calf|arm|thigh|hoof/.test(part.name)) continue;
+		for (const { box } of cubes) for (const k of [0, 2]) if (box.size[k] < 2) (box.from = box.from.map((v, i) => (i === k ? Math.round((v - (2 - box.size[k]) / 2) * 2) / 2 : v)) as Vec3), (box.size = box.size.map((v, i) => (i === k ? 2 : v)) as Vec3);
+		// Not into the leg on the other side.
+		for (const { box, frame } of cubes) if (isStraight(frame) && box.from[0] + box.size[0] > middle - 0.5) box.from = [middle - 0.5 - box.size[0], box.from[1], box.from[2]];
+		if (!feet || shape.min[1] > floor + 0.6 || cubes.some(({ name }) => name?.endsWith('_foot'))) continue;
+		const low = cubes.filter(({ frame }) => isStraight(frame)).sort((a, b) => a.box.from[1] - b.box.from[1])[0];
+		if (!low || low.box.size[1] < 4 || low.box.size[2] > 4) continue;
+		const { from, size } = low.box, bottom = Math.min(from[1], floor);
+		cubes.push({ name: `${part.name}_foot`, frame: low.frame, box: { from: [from[0], bottom, from[2] - 1], size: [size[0], 1, size[2] + 1] } });
+		low.box = { from: [from[0], bottom + 1, from[2]], size: [size[0], Math.round(from[1] + size[1] - bottom - 1), size[2]] };
 	}
 }
 /** Nothing floats: what does not reach its holder by growing a little is moved there, with everything that hangs on it. */

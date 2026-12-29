@@ -5,11 +5,11 @@ import { chainInput } from '../modeling/schema.ts';
 import { Snaps, type Limits } from '../modeling/snap.ts';
 import { corners, middleLine } from './bent.ts';
 import type { Box, Frame } from './fit.ts';
-import { pointOf, type Shape, type Turning } from './frame.ts';
+import { anglesOf, pointOf, type Shape, type Turning } from './frame.ts';
 import type { Volume } from './volume.ts';
 
 /** What a part is, as far as it decides how somebody would build it. */
-export const ROLES = ['blade', 'horn', 'tail', 'limb'] as const;
+export const ROLES = ['blade', 'horn', 'tail', 'limb', 'grip'] as const;
 export type Role = (typeof ROLES)[number];
 export interface FormCube {
 	frame: Frame;
@@ -41,9 +41,9 @@ const unit = (v: Vec3): Vec3 => {
 };
 const median = (list: number[]) => list.slice().sort((a, b) => a - b)[list.length >> 1] ?? 0;
 const DEGREES = 180 / Math.PI;
-const PIECES: Record<Exclude<Role, 'blade'>, Record<Detail, number>> = {
+const PIECES: Record<Exclude<Role, 'blade' | 'grip'>, Record<Detail, number>> = {
 	horn: { plain: 1, standard: 2, detailed: 3, showpiece: 4 },
-	tail: { plain: 2, standard: 3, detailed: 4, showpiece: 6 },
+	tail: { plain: 2, standard: 3, detailed: 4, showpiece: 7 },
 	limb: { plain: 1, standard: 2, detailed: 2, showpiece: 3 },
 };
 const limits = ({ angles, singleAxis }: Turning): Limits => ({ label: 'this target', bounds: null, angles, singleAxis, bones: false, creature: false });
@@ -55,10 +55,11 @@ function settle(v: Vec3, turning: Turning, within: number): Vec3 {
 	return turning.singleAxis || turning.angles || Math.acos(Math.min(1, Math.abs(v[k]))) * DEGREES < within ? axis : v;
 }
 type Chain = Omit<Parameters<typeof chainInput.parse>[0] & object, never>;
-function build(input: Chain, turning: Turning): FormCube[] | null {
+function build(input: Chain, turning: Turning, exact = false): FormCube[] | null {
 	try {
 		const { cubes } = planChain(chainInput.parse(input), limits(turning), 'ZYX', new Snaps());
 		return cubes.map(({ name, from, size, pivot, rotation }) => {
+			if (exact) return { name, frame: { pivot: (pivot ?? [0, 0, 0]) as Vec3, rotation: (rotation ?? [0, 0, 0]) as Vec3 }, box: { from: from as Vec3, size: size as Vec3 } };
 			// Numbers somebody could have typed. A hair of a pixel is not worth more digits.
 			const joint = (pivot ?? [0, 0, 0]) as Vec3, tidy = joint.map((v) => Math.round(v * 10) / 10) as Vec3;
 			return { name, frame: { pivot: tidy, rotation: ((rotation ?? [0, 0, 0]) as Vec3).map((v) => Math.round(v * 2) / 2 || 0) as Vec3 }, box: { from: (from as Vec3).map((v, k) => Math.round((v + tidy[k] - joint[k]) * 100) / 100) as Vec3, size: size as Vec3 } };
@@ -70,10 +71,10 @@ function build(input: Chain, turning: Turning): FormCube[] | null {
 
 /** The part as a form that somebody would choose for it: a sword blade, or a tapering row. Null when it does not suit. */
 export function formOf(volume: Volume, cells: number[], shape: Shape, options: FormOptions): FormCube[] | null {
-	return options.role === 'blade' ? blade(volume, cells, shape, options) : row(volume, cells, shape, options);
+	return options.role === 'blade' ? blade(volume, cells, shape, options) : options.role === 'grip' ? grip(volume, cells, shape, options) : row(volume, cells, shape, options);
 }
 
-function blade(volume: Volume, cells: number[], shape: Shape, { name, turning, root, middle }: FormOptions): FormCube[] | null {
+function blade(volume: Volume, cells: number[], shape: Shape, { name, turning, root, middle, detail, pieces }: FormOptions): FormCube[] | null {
 	const line = middleLine(volume, cells, root, shape).map(({ at }) => at);
 	if (line.length < 5) return null;
 	const flat = shape.axes[2], start = line[0];
@@ -105,15 +106,105 @@ function blade(volume: Volume, cells: number[], shape: Shape, { name, turning, r
 	const curved = Math.abs(tip) >= Math.max(1.5, length * 0.05), sharp = third.map((n) => n / (third[1] || 1));
 	const double = !curved && sharp[0] < 0.75 && sharp[2] < 0.75 && width >= 3;
 	// The point lies towards the back, away from the side that cuts.
-	const side = curved ? -Math.sign(tip) : sharp[0] < sharp[2] - 0.05 ? -1 : 1;
+	const [lower, upperEdge] = [median(full.slice(0, full.length >> 1).map(({ low }) => low)), median(full.slice(0, full.length >> 1).map(({ high }) => high))], lies = mid(full.at(-1)!) - (lower + upperEdge) / 2;
+	const side = curved ? -Math.sign(tip) : Math.abs(lies) > 0.15 * width ? -Math.sign(lies) : sharp[0] < sharp[2] - 0.05 ? -1 : 1;
 	const at = add(add(start, wide, foot), t, -0.5);
 	const depths = full.flatMap(({ own }) => own.map(([, d]) => d)), centre = (Math.min(...depths) + Math.max(...depths)) / 2;
 	const on = add(at, normal, centre).map((v, k) => (k === 0 && middle !== null ? middle : Math.round(v * 2) / 2)) as Vec3;
 	const thick = Math.max(2, Math.min(4, Math.round(shape.thick * 1.15)));
+	if (!turning.angles && !turning.singleAxis) {
+		// Somebody bent this outline on purpose. Then each side is followed by itself.
+		const sides = (['low', 'high'] as const).map((side) => slices.map((slice, u) => (slice ? [u, slice[side]] : null)).filter((p): p is number[] => !!p)).map((points) =>
+			// The outline comes in steps of the cells. The mean of its neighbours is the line that was meant.
+			points.map(([u], i) => {
+				const near = Math.min(3, i, points.length - 1 - i), some = points.slice(i - near, i + near + 1);
+				return [u, some.reduce((sum, [, v]) => sum + v, 0) / some.length];
+			}));
+		const bulge = sides.map((points) => {
+			const own = points.slice(2, Math.max(6, Math.round(points.length * 0.8))), [a, b] = [own[0], own.at(-1)!];
+			return Math.max(...own.map(([u, v]) => Math.abs(v - a[1] - ((b[1] - a[1]) * (u - a[0])) / (b[0] - a[0] || 1))));
+		});
+		if (Math.max(...bulge) > 0.8 && !double) {
+			const edge = Math.abs(sharp[0] - sharp[2]) > 0.12 ? (sharp[0] < sharp[2] ? 0 : 1) : bulge[0] < bulge[1] ? 0 : 1;
+			const zero = add(add(start, normal, centre), t, -0.5).map((v, k) => (k === 0 && middle !== null ? middle : v)) as Vec3;
+			return outlined(sides, slices, { bulge, name, zero, t, wide, thick, edge, most: pieces ? Math.max(1, Math.ceil(pieces / 2)) : { plain: 1, standard: 3, detailed: 4, showpiece: 6 }[detail] });
+		}
+	}
 	return build({
 		name, at: on, direction: t, toward: wide.map((v) => v * side) as Vec3,
 		sword: { length, width: Math.max(double ? 3 : 2, width), upper: Math.max(2, Math.min(14, curved ? Math.min(width + 1, upper) : upper)), thickness: thick, ...(curved ? { curve: Math.max(-24, Math.min(24, Math.round(Math.abs(tip)))) } : {}), double },
-	}, turning) ?? build({ name, at: on, direction: t, toward: wide.map((v) => v * side) as Vec3, sword: { length, width: Math.max(double ? 3 : 2, width), thickness: thick, ...(curved ? { curve: Math.round(Math.abs(tip)) } : {}), double } }, turning);
+	}, turning, true) ?? build({ name, at: on, direction: t, toward: wide.map((v) => v * side) as Vec3, sword: { length, width: Math.max(double ? 3 : 2, width), thickness: thick, ...(curved ? { curve: Math.round(Math.abs(tip)) } : {}), double } }, turning, true);
+}
+
+/** Two rows of cubes, one along each side of the outline: a thick back, a thin edge. Both run out into the point. */
+function outlined(sides: number[][][], slices: { low: number; high: number }[], { name, zero, t, wide, thick, edge, most, bulge }: { bulge: number[]; name: string; zero: Vec3; t: Vec3; wide: Vec3; thick: number; edge: number; most: number }): FormCube[] {
+	const end = slices.length, breadth = (u: number) => {
+		const slice = slices[Math.max(0, Math.min(end - 1, Math.round(u)))];
+		return slice ? slice.high - slice.low : 1;
+	};
+	const widest = Math.max(...slices.filter(Boolean).map(({ low, high }) => high - low)), last = slices.at(-1)!, tip = [end, (last.low + last.high) / 2];
+	// Where it gets narrower quickly it needs a joint, or the corners of the boxes would stand out.
+	const narrow = [0.62, 0.32].map((share) => slices.findIndex((slice, u) => u > end * 0.4 && !!slice && breadth(u) < widest * share)).filter((u) => u > 2 && u < end - 1);
+	const out: FormCube[] = [];
+	sides.forEach((points, side) => {
+		// The first slices still see the guard. The side that runs nearly straight stays one long line.
+		const clean = points.filter(([u]) => u >= 2.5 && u < end - 1.5), path = [[0, clean[0][1]], ...clean, tip].map(([u, v]) => [u, v, 0]), chosen = new Set(corners(path, bulge[side] < 0.9 ? 0.9 : 0.4, most, 2));
+		if (bulge[side] >= 0.9) for (const u of narrow) {
+			const k = path.findIndex(([at]) => at >= u);
+			if (k > 0 && ![...chosen].some((i) => Math.abs(i - k) < 3)) chosen.add(k);
+		}
+		const nodes = [...chosen].sort((a, b) => a - b).map((k) => path[k]);
+		// The straight side gets narrower too, but stays on its line.
+		if (bulge[side] < 0.9) for (const u of narrow) {
+			const k = nodes.findIndex(([at]) => at > u);
+			if (k > 0 && u - nodes[k - 1][0] > 2 && nodes[k][0] - u > 1) nodes.splice(k, 0, [u, nodes[k - 1][1] + ((nodes[k][1] - nodes[k - 1][1]) * (u - nodes[k - 1][0])) / (nodes[k][0] - nodes[k - 1][0]), 0]);
+		}
+		const inward = side ? -1 : 1, back = side !== edge;
+		let at = [nodes[0][0] - 1, nodes[0][1]], count = 0;
+		for (let k = 1; k < nodes.length; k++) {
+			const [u, v] = [nodes[k][0] - at[0], nodes[k][1] - at[1]], far = Math.hypot(u, v), length = Math.max(1, Math.round(far));
+			if (far < 0.6) continue;
+			const angle = Math.round(Math.atan2(v, u) * DEGREES * 2) / 2 / DEGREES, along = add([0, 0, 0], add(t.map((x) => x * Math.cos(angle)) as Vec3, wide, Math.sin(angle))), in_ = add(t.map((x) => -x * Math.sin(angle)) as Vec3, wide, Math.cos(angle)).map((x) => x * inward) as Vec3;
+			// Wide enough to meet the other row in the middle, or light would shine through.
+			let need = 0;
+			for (let s = Math.max(0, Math.floor(at[0])); s < Math.min(end, nodes[k][0]); s++) if (slices[s]) need = Math.max(need, Math.abs((slices[s].low + slices[s].high) / 2 - at[1] - Math.tan(angle) * (s + 0.5 - at[0])) * Math.cos(angle));
+			const broad = Math.max(1, Math.round(Math.min(need + (back ? 0.4 : 0.25), breadth(nodes[k][0] - 1) + 0.3))), deep = back ? thick : Math.max(1, thick - 1);
+			const from = add(add(zero, t, at[0]), wide, at[1]), middle = add(add(from, along, length / 2), in_, broad / 2);
+			out.push(turnedBox(`${name}_${back ? '' : 'edge_'}${++count}`, middle, [along, in_, cross(along, in_)], [length, broad, deep], (count % 2 ? 0 : 0.04) + (back ? 0 : 0.02)));
+			at = [at[0] + Math.cos(angle) * length, at[1] + Math.sin(angle) * length];
+		}
+	});
+	return out;
+}
+/** A box around its middle, along axes of its own. It lies on the axes of the model nearest to them, so that the angles stay small. */
+function turnedBox(name: string, middle: Vec3, axes: Vec3[], size: number[], aside = 0): FormCube {
+	const home: number[] = [], columns: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], whole: Vec3 = [1, 1, 1];
+	axes.forEach((axis, i) => {
+		const k = [0, 1, 2].filter((n) => !home.includes(n)).reduce((a, b) => (Math.abs(axis[b]) > Math.abs(axis[a]) + 1e-6 ? b : a));
+		home.push(k);
+		columns[k] = (axis[k] < 0 ? axis.map((v) => -v) : axis) as Vec3;
+		whole[k] = size[i];
+	});
+	const shift = home[2], rotation = anglesOf(columns).map((v) => Math.round(v * 2) / 2 || 0) as Vec3, pivot = middle.map((v) => Math.round(v * 20) / 20) as Vec3;
+	return { name, frame: { pivot, rotation }, box: { from: pivot.map((v, k) => Math.round((v - whole[k] / 2 + (k === shift ? aside : 0)) * 100) / 100) as Vec3, size: whole } };
+}
+
+/** What a hand holds: a slim core with rings of leather around it. */
+function grip(volume: Volume, cells: number[], shape: Shape, { name, detail, turning, middle, pieces }: FormOptions): FormCube[] | null {
+	const long = settle(shape.axes[0], turning, 5), points = cells.map((i) => pointOf(volume, i)), at = points.map((p) => dot(sub(p, shape.mean), long));
+	const [low, high] = [Math.min(...at) - 0.5 / volume.res, Math.max(...at) + 0.5 / volume.res], length = Math.round(high - low);
+	if (length < 5 || length > 60 || detail === 'plain' || detail === 'standard' || turning.singleAxis) return null;
+	// Straight, or it would have been bent for a reason.
+	const second = settle(unit(sub(shape.axes[1], long.map((v) => v * dot(shape.axes[1], long)) as Vec3)), turning, 0), base = Math.abs(long[0]) < 0.3 ? unit(sub([1, 0, 0], long.map((v) => v * long[0]) as Vec3)) : second, third = cross(long, base);
+	const spread = (axis: Vec3) => {
+		const list = points.map((p) => dot(sub(p, shape.mean), axis)).sort((a, b) => a - b);
+		return list[Math.floor(list.length * 0.97)] - list[Math.floor(list.length * 0.03)] + 1 / volume.res;
+	};
+	const thick = Math.max(3, Math.round((spread(base) + spread(third)) / 2 + 0.5)), core = thick - 1, rings = Math.max(2, Math.min(12, pieces ? pieces - 1 : Math.round(length / (detail === 'showpiece' ? 2.4 : 3.4))));
+	const place = (u: number): Vec3 => add(shape.mean, long, u).map((v, k) => (k === 0 && middle !== null ? middle : v)) as Vec3, step = length / rings, high1 = Math.max(1, Math.floor(step - 0.9));
+	const out = [turnedBox(`${name}_core`, place((low + high) / 2), [long, base, third], [length, core, core])];
+	for (let k = 0; k < rings; k++) out.push(turnedBox(`${name}_wrap_${k + 1}`, place(low + (k + 0.5) * step), [long, base, third], [high1, thick, thick]));
+	return out;
 }
 
 /** Horns, tails and legs: straight pieces along the middle line, each no thicker than the one before. */
@@ -129,10 +220,10 @@ function row(volume: Volume, cells: number[], shape: Shape, options: FormOptions
 		const low = extent(floor - 1, floor + 1), above = extent(floor + 2.5, floor + 4.5);
 		// Toes reach further to the front than the leg above them.
 		if (low && above && above[1][0] - low[1][0] >= 0.8) {
-			const high = shape.max[1] - floor > 14 ? 2 : 1, wide = Math.max(1, Math.round(low[0][1] - low[0][0])), deep = Math.max(2, Math.round(low[1][1] - low[1][0]));
+			const high = shape.max[1] - floor > 14 ? 2 : 1, wide = Math.max(2, Math.round(low[0][1] - low[0][0])), deep = Math.max(2, Math.round(low[1][1] - low[1][0]));
 			const x = Math.round(((low[0][0] + low[0][1]) / 2) * 2 - wide) / 2;
 			foot = on({ from: [x, floor, Math.round(low[1][0] * 2) / 2], size: [wide, high, deep] });
-			own = cells.filter((i) => pointOf(volume, i)[1] >= floor + high);
+			own = cells.filter((i) => pointOf(volume, i)[1] >= floor + high - 0.01);
 		}
 	}
 	if (own.length < 8) return null;
@@ -164,16 +255,16 @@ function row(volume: Volume, cells: number[], shape: Shape, options: FormOptions
 	const cuts = corners(points, Math.max(0.5, thick * 0.18), most, Math.max(2, thick * 0.8));
 	// What gets thinner needs a second piece even when it is straight.
 	const areas = line.map(({ area }) => area), slim = role !== 'limb' && median(areas.slice(Math.floor(areas.length * 0.85))) < 0.45 * median(areas) ? 1 : 0;
-	while (cuts.length - 1 < Math.min(most, role === 'limb' ? 1 : Math.max(2, slim + Math.round(total / Math.max(5, thick * 2.2))))) {
+	while (cuts.length - 1 < Math.min(most, role === 'limb' ? 1 : Math.max(2, slim + Math.round(total / (role === 'tail' ? Math.max(3.4, thick * (detail === 'showpiece' ? 0.55 : 0.75)) : Math.max(5, thick * 2.2)))))) {
 		const k = cuts.slice(1).map((_, i) => i).reduce((a, b) => (cuts[b + 1] - cuts[b] > cuts[a + 1] - cuts[a] ? b : a));
-		if (cuts[k + 1] - cuts[k] < 4) break;
+		if (cuts[k + 1] - cuts[k] < (role === 'tail' ? 2 : 4)) break;
 		cuts.splice(k + 1, 0, (cuts[k] + cuts[k + 1]) >> 1);
 	}
 	const nodes = cuts.map((i) => points[i]);
 	// The line ends in the middle of the last slice.
 	const lengths = nodes.slice(1).map((p, i) => Math.hypot(...sub(p, nodes[i])));
 	const first = unit(sub(nodes[1], nodes[0])), last = nodes.at(-1)!;
-	let t = settle(first, turning, role === 'limb' ? 10 : 6);
+	let t = settle(first, turning, role === 'limb' ? 12 : 6);
 	if (Math.abs(t[0]) < 1e-6 && !turning.angles) {
 		const lean = Math.round(Math.atan2(t[2], t[1]) * DEGREES / 2.5) * 2.5 / DEGREES;
 		t = [0, Math.cos(lean), Math.sin(lean)];
@@ -210,11 +301,11 @@ function row(volume: Volume, cells: number[], shape: Shape, options: FormOptions
 	};
 	let [width, depth] = [Infinity, Infinity], angle = 0;
 	const turn = (v: Vec3) => Math.atan2(dot(v, n), dot(v, t)) * DEGREES, segments = ways.map((way, k) => {
-		const slim = role === 'limb' ? 0.35 : 0.1;
-		width = Math.max(1, Math.min(width, Math.round(size(spans[k][0]) - slim)));
-		depth = Math.max(1, Math.min(depth, Math.round(size(spans[k][1]) - slim)));
+		// A horn only gets thinner. A bushy tail does not, and a leg of one pixel is a wire.
+		const least = role === 'limb' ? 2 : 1, [w1, d1] = [Math.max(least, Math.round(size(spans[k][0]))), Math.max(least, Math.round(size(spans[k][1])))];
+		[width, depth] = role === 'tail' ? [w1, d1] : [Math.min(width, w1), Math.min(depth, d1)];
 		let to = Math.round(turn(way) / 2.5) * 2.5;
-		if (role === 'limb' && Math.abs(to) < 7.5) to = 0;
+		if (role === 'limb' && Math.abs(to) < 12) to = 0;
 		const bend = to - angle;
 		angle = to;
 		return { length: Math.max(1, Math.round(lengths[k] + (k === ways.length - 1 ? end : 0) + (k ? 0 : 0.8))), bend, width, depth };

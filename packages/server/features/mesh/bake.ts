@@ -105,7 +105,7 @@ function kindOf(part: string): FaceMap['kind'] {
 
 /** Small marks that stand out, eyes first of all: too small to win a pixel by majority, and the first thing anybody looks at. */
 function marksOf(opened: Opened, cloud: Cloud): Uint8Array {
-	const out = new Uint8Array(cloud.part.length), faces = opened.parts.map(({ name }, i) => (/head|face|skull|snout|eye/.test(name) ? i : -1)).filter((i) => i >= 0), wanted = new Set(faces);
+	const out = new Uint8Array(cloud.part.length), faces = opened.parts.map(({ name }, i) => (/head|face|skull|snout|jaw|eye/.test(name) ? i : -1)).filter((i) => i >= 0), wanted = new Set(faces);
 	if (!wanted.size) return out;
 	const groups = new Map<string, { list: number[]; lab: Lab }>(), labs = new Map<number, Lab>();
 	for (let i = 0; i < cloud.part.length; i++) {
@@ -119,12 +119,29 @@ function marksOf(opened: Opened, cloud: Cloud): Uint8Array {
 	for (const { list, lab } of groups.values()) {
 		// Points lie a quarter of a pixel apart. More than a dozen square pixels is no mark, a tenth of one is dirt.
 		const size = list.length * 0.24 ** 2 * 0.5;
-		if (size < 0.12 || size > 12 || list.length > 0.06 * total || large.some((other) => apart(other.lab, lab) < 0.22)) continue;
+		if (size < 0.12 || size > 12 || list.length > 0.06 * total || large.some((other) => apart(other.lab, lab) < 0.14)) continue;
 		for (const i of list) out[i] = 1;
 	}
 	return out;
 }
 
+/** Surface of a part that got no cube there, like a thin band around a post: it colours whatever stands in its place. */
+function strays(snapshot: Snapshot, cloud: Cloud, parts: number, homeOf: (cube: Cube) => number, bones: ReturnType<typeof boneTransforms>): Uint8Array {
+	const own: { cube: Cube; m: ReturnType<typeof cubeTransform> }[][] = Array.from({ length: parts }, () => []), out = new Uint8Array(cloud.part.length);
+	for (const cube of snapshot.cubes) own[homeOf(cube)]?.push({ cube, m: cubeTransform(snapshot, cube, bones) });
+	for (let i = 0; i < out.length; i++) {
+		const list = own[cloud.part[i]];
+		if (!list) continue;
+		out[i] = Number(!list.some(({ cube, m }) => {
+			const d = [0, 1, 2].map((k) => cloud.at[i * 3 + k] - m[k * 4 + 3]);
+			return [0, 1, 2].every((k) => {
+				const v = m[k] * d[0] + m[k + 4] * d[1] + m[k + 8] * d[2];
+				return v > cube.from[k] - 0.55 && v < cube.to[k] + 0.55;
+			});
+		}));
+	}
+	return out;
+}
 /** Colour of every texture pixel of these cubes, taken from the surface behind it. */
 export function sample(opened: Opened, cloud: Cloud, snapshot: Snapshot, cubes: Cube[], fine = 1): FaceMap[] {
 	const marks = marksOf(opened, cloud);
@@ -132,8 +149,13 @@ export function sample(opened: Opened, cloud: Cloud, snapshot: Snapshot, cubes: 
 	const boneName = new Map(snapshot.bones.map((bone) => [bone.ref, bone.name]));
 	const mean = opened.parts.map(() => [0, 0, 0, 0]), oneSided = snapshot.project.format === 'modded_entity';
 	for (let i = 0; i < cloud.part.length; i++) if (cloud.part[i] >= 0) for (let k = 0; k < 4; k++) mean[cloud.part[i]][k] += k < 3 ? cloud.color[i * 3 + k] : 1;
+	const homeOf = (cube: Cube) => {
+		const bone = (cube.parent && boneName.get(cube.parent)) || '', guest = opened.parts.find((part) => part.inside === bone && (cube.name === part.name || cube.name.startsWith(`${part.name}_`)));
+		return names.get(guest?.name ?? bone) ?? -1;
+	};
+	const stray = strays(snapshot, cloud, opened.parts.length, homeOf, bones);
 	for (const cube of cubes) {
-		const turn = cubeTransform(snapshot, cube, bones), bone = (cube.parent && boneName.get(cube.parent)) || '', guest = opened.parts.find((part) => part.inside === bone && (cube.name === part.name || cube.name.startsWith(`${part.name}_`))), own = names.get(guest?.name ?? bone) ?? -1;
+		const turn = cubeTransform(snapshot, cube, bones), own = homeOf(cube);
 		const size = cube.to.map((v, k) => Math.round(v - cube.from[k])), flat = size.some((v) => v === 0);
 		for (const face of FACES) {
 			if (!cube.boxUv && !cube.faces[face].enabled) continue;
@@ -150,7 +172,7 @@ export function sample(opened: Opened, cloud: Cloud, snapshot: Snapshot, cubes: 
 			for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
 				const at = y * w + x, p = a.map((v, k) => v + across[k] * (x + 0.5) + down[k] * (y + 0.5)) as Vec3;
 				if (reach) map.along![at] = Math.max(0, Math.min(1, Math.hypot(...p.map((v, k) => v - reach.root[k])) / reach.length));
-				const color = texel(cloud, marks, fine, p, across, down, normal, own, flat ? (own >= 0 ? 7 : 1) : Math.max(1, Math.min(3.5, thick / 2 + 0.5)), flat);
+				const color = texel(cloud, marks, stray, fine, p, across, down, normal, own, flat ? (own >= 0 ? 7 : 1) : Math.max(1, Math.min(3.5, thick / 2 + 0.5)), flat);
 				if (color) map.rgb.set(color.rgb, at * 3), (map.stuff[at] = color.stuff);
 				else if (flat) map.solid[at] = 0;
 				else missing.push(at);
@@ -170,13 +192,13 @@ function spanOf(opened: Opened, own: number): { root: Vec3; length: number } | n
 	const root = points.reduce((a, b) => (far(b, home) < far(a, home) ? b : a)), length = Math.max(...points.map((p) => far(p, root)));
 	return length > 2 ? { root, length } : null;
 }
-function texel(cloud: Cloud, marks: Uint8Array, fine: number, p: Vec3, across: Vec3, down: Vec3, normal: Vec3, own: number, deep: number, flat: boolean): { rgb: number[]; stuff: number } | null {
+function texel(cloud: Cloud, marks: Uint8Array, stray: Uint8Array, fine: number, p: Vec3, across: Vec3, down: Vec3, normal: Vec3, own: number, deep: number, flat: boolean): { rgb: number[]; stuff: number } | null {
 	for (const [wide, facing, same] of flat ? [[0.5, -2, own >= 0]] as const : [[0.5, 0.35, own >= 0], [0.8, 0.1, own >= 0], [0.6, 0.1, false], [1.3, -0.3, own >= 0]] as const) {
 		// `across` is as long as a texture pixel, `wide` counts in them.
 		const found: { i: number; depth: number }[] = [];
 		let top = -Infinity;
 		for (const i of around(cloud, p, Math.max(wide, deep))) {
-			if (same && cloud.part[i] !== own) continue;
+			if (same && cloud.part[i] !== own && !stray[i]) continue;
 			const d = [cloud.at[i * 3] - p[0], cloud.at[i * 3 + 1] - p[1], cloud.at[i * 3 + 2] - p[2]];
 			if (Math.abs(d[0] * across[0] + d[1] * across[1] + d[2] * across[2]) * fine * fine > wide || Math.abs(d[0] * down[0] + d[1] * down[1] + d[2] * down[2]) * fine * fine > wide) continue;
 			const depth = d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2];
@@ -188,9 +210,10 @@ function texel(cloud: Cloud, marks: Uint8Array, fine: number, p: Vec3, across: V
 		if (!found.length) continue;
 		// A pixel of a leaf is there when half of it is covered, or the outline would grow by one all around.
 		if (flat && new Set(found.map(({ i }) => [across, down].map((axis) => Math.floor(((cloud.at[i * 3] - p[0]) * axis[0] + (cloud.at[i * 3 + 1] - p[1]) * axis[1] + (cloud.at[i * 3 + 2] - p[2]) * axis[2]) * fine * fine * 2.999 + 1.5)).join())).size < 4) continue;
-		const seen = found.filter(({ depth }) => flat || depth > top - 0.8).map(({ i }) => i), step = Math.max(1, Math.floor(seen.length / 24)), few = seen.filter((_, k) => k % step === 0);
+		// Of an iron band around a post the iron is seen, not the wood under it.
+		const outer = found.filter(({ depth }) => depth > top - 0.3), seen = (flat ? found : outer.length > 0.3 * found.length ? outer : found.filter(({ depth }) => depth > top - 0.8)).map(({ i }) => i), step = Math.max(1, Math.floor(seen.length / 24)), few = seen.filter((_, k) => k % step === 0);
 		const marked = seen.filter((i) => marks[i]);
-		if (marked.length > 0.22 * seen.length) return { rgb: [0, 1, 2].map((k) => marked.reduce((sum, i) => sum + cloud.color[i * 3 + k], 0) / marked.length), stuff: cloud.stuff[marked[0]] };
+		if (marked.length > 0.18 * seen.length) return { rgb: [0, 1, 2].map((k) => marked.reduce((sum, i) => sum + cloud.color[i * 3 + k], 0) / marked.length), stuff: cloud.stuff[marked[0]] };
 		// The most typical colour, not the mean: an eye on fur stays an eye, and no colour is made up.
 		let best = few[0], least = Infinity;
 		for (const i of few) {
@@ -257,7 +280,7 @@ export function reduce(maps: FaceMap[], options: { ramps: number; names?: string
 		const common = [...a.stuff].reduce((sum, [key, n]) => sum + Math.min(n / a.count, (b.stuff.get(key) ?? 0) / b.count), 0);
 		// The same step in hue shows less in a dark colour, but iron and leather are still two things.
 		const dark = 1 / Math.max(0.4, Math.min(1, (p[0] + q[0]) / 1.4));
-		return (several ? 0.045 - 0.06 * common : 0) + (tint * 0.5 + hue * 1.1) * dark + Math.max(0, span - 0.16) * 0.55 + Math.abs(p[0] - q[0]) * 0.22;
+		return (several ? 0.045 - 0.075 * common : 0) + (tint * 0.5 + hue * 1.1) * dark + Math.max(0, span - 0.16) * 0.55 + Math.abs(p[0] - q[0]) * 0.22;
 	};
 	const cache = new Map<Group, Map<Group, number>>();
 	while (groups.length > 1) {
@@ -327,6 +350,9 @@ export function reduce(maps: FaceMap[], options: { ramps: number; names?: string
 	for (const ramp of ramps) {
 		const base = ramp.name || wordFor(parseRgb(ramp.colors[Math.floor(ramp.colors.length / 2)]));
 		ramp.name = base;
+		// The dark and the light one of a thing say which is which.
+		const same = ramps.filter((one) => one !== ramp && names.has(one.name) && one.name.replace(/_(light|dark)$/, '') === base), lightOf = (one: { colors: string[] }) => toLab(...(parseRgb(one.colors[one.colors.length >> 1]) as [number, number, number]))[0];
+		if (names.has(ramp.name) && same[0]) ramp.name = `${base}_${lightOf(ramp) > lightOf(same[0]) ? 'light' : 'dark'}`;
 		for (let k = 2; names.has(ramp.name); k++) ramp.name = `${base}${k}`;
 		names.add(ramp.name);
 	}

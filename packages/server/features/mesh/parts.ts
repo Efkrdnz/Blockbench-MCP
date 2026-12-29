@@ -4,7 +4,7 @@ import { z } from '../../core/api.ts';
 import { across } from './atoms.ts';
 import { FORMS, type Part } from './cast.ts';
 import { isHead, splitHead } from './head.ts';
-import { relabel, type Opened } from './open.ts';
+import { jointAt, relabel, type Opened } from './open.ts';
 import { pointOf, shapeOf } from './frame.ts';
 
 const NAME = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, 'use a-z, 0-9 and _');
@@ -52,7 +52,8 @@ export function edit(opened: Opened, edits: Edits): string[] {
 	// Whoever writes a rename beside a cut may use either name.
 	const old = (name: string) => (work.parts.some((p) => p.name === name) ? name : (Object.entries(edits.rename ?? {}).find(([, fresh]) => fresh === name)?.[0] ?? name));
 	const joining = (edits.join ?? []).flatMap((names) => {
-		const twins = names.map(other);
+		const twins = names.map(other), fresh = names.length > 2 && !work.parts.some((p) => p.name === old(names[0]));
+		if (symmetric && fresh && twins[0] !== names[0] && twins.slice(1).every((name) => work.parts.some((p) => p.name === old(name))) && !names.includes(twins[0])) return [names, twins];
 		return symmetric && twins.some((name, k) => name !== names[k]) && twins.every((name) => work.parts.some((p) => p.name === name)) && !names.includes(twins[0]) ? [names, twins] : [names];
 	});
 	for (const names of joining) {
@@ -139,7 +140,9 @@ export function edit(opened: Opened, edits: Edits): string[] {
 		if (as) part.form = as;
 		if (as === 'head' && part.twin === part.name) {
 			const made = splitHead(work, part, opened.detail);
-			notes.push(made.length ? `${part.name} was cut into the skull and ${made.join(', ')}.` : `${part.name}: no snout, ears or jaw stand out from the skull at this size.`);
+			const known = work.parts.filter((p) => p.parent === part.name && /ear|snout|jaw|muzzle|beak|horn/.test(p.name));
+			if (made.length) notes.push(`${part.name} was cut into the skull and ${made.join(', ')}.`);
+			else if (!known.length) notes.push(`${part.name}: no snout, ears or jaw stand out from the skull at this size.`);
 		}
 		if (cubes) part.boxes = cubes;
 		if (turn) part.turn = turn === 'straight' ? turn : ((part.name === name ? turn : [turn[0], -turn[1], -turn[2]]) as Vec3);
@@ -150,6 +153,22 @@ export function edit(opened: Opened, edits: Edits): string[] {
 	if (head) {
 		const made = splitHead(work, head, opened.detail);
 		if (made.length) notes.push(`${head.name} was cut into the skull and ${made.join(', ')}.`);
+	}
+	// A piece of a skinned model moves with the joint that most of it belongs to.
+	const { joints } = stage.mesh;
+	if (stage.mesh.skin) for (const p of work.parts) {
+		if (p.joint !== undefined || !p.cells.length || p.inside) continue;
+		const votes = new Map<number, number>();
+		for (const i of p.cells) {
+			const joint = opened.sources[volume.tag[i]]?.joint ?? -1;
+			if (joint >= 0) votes.set(joint, (votes.get(joint) ?? 0) + 1);
+		}
+		const [best] = [...votes].sort((a, b) => b[1] - a[1]);
+		if (!best || best[1] < 0.4 * p.cells.length) continue;
+		let [joint] = best;
+		// From the first of its joints on, unless that one already moves another part.
+		while (joints[joint].parent >= 0 && (votes.get(joints[joint].parent) ?? 0) > 0.15 * p.cells.length && !work.parts.some((q) => q.joint === joints[joint].parent)) joint = joints[joint].parent;
+		if (!work.parts.some((q) => q !== p && q.joint === joint)) (p.joint = joint), (p.pivot = jointAt(stage, joint));
 	}
 	const lost = work.parts.filter((p) => !p.cells.length).map((p) => p.name);
 	work.parts = work.parts.filter((p) => p.cells.length);

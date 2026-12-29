@@ -17,6 +17,7 @@ export function splitHead(opened: Opened, head: Part, detail: Detail): string[] 
 		opened.parts.push({ name, cells, parent, twin: name.startsWith('left_') ? `right_${name.slice(5)}` : name.startsWith('right_') ? `left_${name.slice(6)}` : name, from: head.from, form: 'auto', ...extra });
 		made.push(name);
 	};
+	/** What somebody made a part of already is there. */
 	const has = (word: RegExp) => opened.parts.some((part) => part !== head && word.test(part.name) && (part.parent === head.name || /^(left|right)_/.test(part.name)));
 
 	// Ears and horns: what stands beside the middle with air between the two, and long enough to be seen.
@@ -49,7 +50,7 @@ export function splitHead(opened: Opened, head: Part, detail: Detail): string[] 
 	for (let k = 0; k < cuts.length; k++) cuts[k] ??= { area: 0, top: low[1], bottom: low[1] };
 	const most = Math.max(...cuts.map(({ area }) => area)), widest = cuts.findIndex(({ area }) => area > 0.9 * most);
 	let front = 0;
-	while (front < widest && cuts[front].area < 0.58 * most) front++;
+	while (front < widest && cuts[front].area < 0.36 * most) front++;
 	if (front >= 2 && front < cuts.length * 0.7) {
 		const inside = (i: number) => points.get(i)![2] < low[2] + front, cells = head.cells.filter(inside);
 		const [bottom, top] = [Math.min(...cells.map((i) => points.get(i)![1])) - 0.5 / res, Math.max(...cells.map((i) => points.get(i)![1])) + 0.5 / res], height = top - bottom;

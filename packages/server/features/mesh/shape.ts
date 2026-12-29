@@ -52,10 +52,11 @@ export async function shape(ctx: ToolContext, memory: Memory, { label, cubes }: 
 		await keep(ctx, memory, { ext: { ...snapshot.meta.ext, mesh: memory.kept, meshMade: input.bones.map(({ name }) => name) } });
 		for (const part of opened.parts) part.made = part.name;
 		const told = casts.filter(({ why, form, gap }) => why || form !== 'boxes' || gap).map(({ part, form, why, gap }) => `${part.name}: ${form === 'bent' ? 'a bent row' : form === 'sheet' ? 'a flat plane' : 'boxes'}${why ? `, ${why}` : ''}${gap ? `; does not touch ${part.parent}` : ''}`);
+		const fewer = casts.filter(({ part, cubes: made }) => part.boxes && made.length < part.boxes).map(({ part, cubes: made }) => `${part.name} ${made.length} of ${part.boxes}`);
 		const result = await compared(ctx, opened, undefined, 'clay'), count = casts.reduce((sum, one) => sum + one.cubes.length, 0);
 		return {
 			...result,
-			text: [`${count} cubes in ${casts.length} bones, level ${detail} (usual ${LEVELS[detail].usual[kind].join(' to ')}).`, ...(told.length ? [`Not plain boxes: ${told.join('; ')}.`] : []), ...plan.lines, result.text].join('\n'),
+			text: [`${count} cubes in ${casts.length} bones, level ${detail} (usual ${LEVELS[detail].usual[kind].join(' to ')}).`, ...(count < LEVELS[detail].usual[kind][0] ? ['Fewer than usual for the level, because the file itself is plain there. Keep these as the ground and add what a modeller would: layers of fur or plates, brows, toes, straps, trim.'] : []), ...(fewer.length ? [`Asked for more cubes than the form has a use for: ${fewer.join(', ')}.`] : []), ...(told.length ? [`Not plain boxes: ${told.join('; ')}.`] : []), ...plan.lines, result.text].join('\n'),
 			snapped: plan.snaps.list,
 			next: `Judge the lower row as an art director: does it read at once, does every cube earn its place, does something stick out oddly? Too few or too many: detail in bb_brief, or cubes per part with bb_mesh parts, set. ${snapshot.project.format === 'java_block' && !texture ? 'Then bb_uv trim, ' : 'Then '}bb_cast colour${texture ? ': only the planes have their picture so far, the rest is not painted yet, whatever the findings say' : ''}.`,
 		};
