@@ -115,7 +115,7 @@ export function paletteNotes(ramps: readonly { name: string; colors: readonly st
 		return { name, base: toLch(base), side: toLch(base.map((v) => v * LIT_FROM_THE_SIDE) as Rgb) };
 	});
 	for (const { name, side } of large) {
-		if (side.l < 0.255) notes.push(`${name} is nearly black on the left and right of the model, where the game shows 60% of the painted brightness: its marks will not be seen. Take a lighter base`);
+		if (side.l < 0.255) notes.push(`${name} is nearly black on the left and right of the model, where the game shows 60% of the painted brightness: its marks will not be seen. Take a lighter base, unless it is a hole`);
 	}
 	const flat = ({ l, c, h }: { l: number; c: number; h: number }) => [l, c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)];
 	large.forEach((a, i) => large.slice(i + 1).forEach((b) => {

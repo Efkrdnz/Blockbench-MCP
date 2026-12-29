@@ -23,6 +23,7 @@ const FAR = 64;
  */
 export function sideSurface(side: Side, parts: readonly { surface: Surface; plot: Plot }[], form: Form): Surface | null {
 	const [toward, right, up] = LOOK[side];
+	/** Of cubes drawn on together the front one gets the paint, shells included. */
 	const only = new Set(parts.map(({ plot }) => plot.cube.uuid));
 	// Parts with a fractional size have slightly finer pixels. The picture has the size of the whole ones.
 	const density = Math.min(...parts.map(({ plot }) => plot.density));
@@ -39,7 +40,7 @@ export function sideSurface(side: Side, parts: readonly { surface: Surface; plot
 				const point = plot.world(x, y);
 				let hidden = facing < 0.2;
 				const start = point.map((v, i) => v + (plot.out[i] * 0.4) / density) as Vec3;
-				for (let k = 0.25; k < FAR && !hidden; k += 0.75) hidden = form.inside(start.map((v, i) => v + toward[i] * k) as Vec3, only);
+				for (let k = 0; k < FAR && !hidden; k += 0.75) hidden = form.inside(start.map((v, i) => v + toward[i] * k) as Vec3, only);
 				seen.push({ at, u: dot(point, right) * density, v: -dot(point, up) * density, label: surface.label, hidden, thin });
 			}
 		}

@@ -87,7 +87,7 @@ export function netPicture(cubes: readonly Cube[], sheet: Sheet, bitmap: Bitmap,
 		});
 		top += TEXT * 2 + heights[l] * scale + GAP;
 	});
-	return toPng(canvas, `Faces upright from outside, ${scale}x: east, north, west, south, then up (north edge on top) and down (south edge on top). The front is north: on east it is the right edge, on west the left. A magenta stroke marks pixels that other parts cover`);
+	return toPng(canvas, `Faces upright from outside, ${scale}x: east, north, west, south, then up (north edge on top) and down (south edge on top), both with west on the left. The front is north: on east it is the right edge, on west the left. Up runs against north: its first column meets the last one of north. A magenta stroke marks pixels that other parts cover`);
 }
 
 /** One surface, enlarged, or repeated to show how a block tiles. */

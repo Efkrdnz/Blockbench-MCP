@@ -172,6 +172,15 @@ describe('side', () => {
 		expect(rows('c1.north')[0]).toEqual([1, 2, 3, 4, 0, 0]);
 		expect(rows('c2.north')[0]).toEqual([5, 6]);
 	});
+	test('a shell in front gets the paint, not the body behind it', () => {
+		const shape = model({ from: [0, 0, 0], to: [8, 8, 8] }, { from: [0, 4, 0], to: [8, 8, 8] });
+		shape.cubes[1].inflate = 0.5;
+		const { paint, rows } = painter(shape);
+		paint({ op: 'fill', on: everything(shape), side: 'front', color: 'hide.3' });
+		expect(rows('c1.north')[6]).toEqual(Array(8).fill(3));
+		expect(rows('c1.north')[2]).toEqual(Array(8).fill(0));
+		expect(rows('c2.north')[2]).toEqual(Array(8).fill(3));
+	});
 	test('erasing cuts thin parts right through', () => {
 		const shape = model({ from: [0, 0, 0], to: [6, 6, 1] });
 		const { paint, rows } = painter(shape);
@@ -200,10 +209,10 @@ describe('light', () => {
 		const rows = lit(model({ from: [2, 2, 2], to: [14, 12, 14] }, { from: [0, 12, 0], to: [16, 15, 16] }, { from: [0, 0, 0], to: [16, 2, 16] }), 'none');
 		expect(rows('c1.north').slice(0, 2).flat().every((shade) => shade === 3)).toBe(true);
 		expect(rows('c1.north')[4]).toEqual(Array(12).fill(4));
-		// The ring next to the wall is dark, the outer one is not. What the wall covers stays as it was.
+		// The ring next to the wall is dark, the outer one is not. What the wall covers is dark, so that no sliver shines.
 		expect(rows('c3.up')[1].slice(2, 14)).toEqual(Array(12).fill(3));
 		expect(rows('c3.up')[0]).toEqual(Array(16).fill(4));
-		expect(rows('c3.up')[8][8]).toBe(4);
+		expect(rows('c3.up')[8][8]).toBe(2);
 	});
 	test('turned parts are judged by where they really are, cut-outs cast no shadow', () => {
 		const down = lit(model({ from: [0, 0, 0], to: [8, 8, 8], rotation: [180, 0, 0] }), 'soft')('c1.north');

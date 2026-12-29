@@ -35,9 +35,17 @@ function invert(m: Matrix): Matrix {
 	return [r[0], r[1], r[2], -(r[0] * x + r[1] * y + r[2] * z), r[3], r[4], r[5], -(r[3] * x + r[4] * y + r[5] * z), r[6], r[7], r[8], -(r[6] * x + r[7] * y + r[8] * z)];
 }
 
+interface Solid {
+	uuid: string;
+	inverse: Matrix;
+	min: Vec3;
+	max: Vec3;
+}
+
 /** The whole model as something that casts shadows. */
 export class Form {
-	readonly #solids: { uuid: string; inverse: Matrix; min: Vec3; max: Vec3 }[] = [];
+	readonly #solids: Solid[] = [];
+	readonly #shells: Solid[] = [];
 	readonly #transforms = new Map<string, Matrix>();
 
 	constructor(snapshot: Snapshot) {
@@ -45,11 +53,11 @@ export class Form {
 		for (const cube of snapshot.cubes) {
 			const transform = cubeTransform(snapshot, cube, bones);
 			this.#transforms.set(cube.uuid, transform);
-			// Flat cut-outs such as hair and grass cast no shadow worth painting. A shell (moss, a sleeve) will be torn or worn through:
-			// what lies under it has to be finished as well.
-			if (cube.inflate > 0 && cube.inflate <= 1) continue;
+			// Flat cut-outs such as hair and grass cast no shadow worth painting.
 			if (!cube.visible || cube.to.some((v, i) => v - cube.from[i] + 2 * cube.inflate < 0.2)) continue;
-			this.#solids.push({ uuid: cube.uuid, inverse: invert(transform), min: cube.from.map((v) => v - cube.inflate) as Vec3, max: cube.to.map((v) => v + cube.inflate) as Vec3 });
+			// A shell (moss, a sleeve) will be torn or worn through: what lies under it has to be finished as well.
+			const shell = cube.inflate > 0 && cube.inflate <= 1;
+			(shell ? this.#shells : this.#solids).push({ uuid: cube.uuid, inverse: invert(transform), min: cube.from.map((v) => v - cube.inflate) as Vec3, max: cube.to.map((v) => v + cube.inflate) as Vec3 });
 		}
 	}
 	plot(cube: Cube, face: FaceName, width: number, height: number): Plot {
@@ -70,10 +78,9 @@ export class Form {
 			world: (x, y) => along(along(tl, right, (x + 0.5) / width), down, (y + 0.5) / height),
 		};
 	}
-	/** Is this point inside the model? `only` looks at some cubes. */
+	/** Is this point inside the model? Shells do not count, unless `only` names the cubes to look at. */
 	inside(point: Vec3, only?: ReadonlySet<string>): boolean {
-		for (const { uuid, inverse, min, max } of this.#solids) {
-			if (only && !only.has(uuid)) continue;
+		for (const { uuid, inverse, min, max } of only ? [...this.#solids, ...this.#shells].filter((solid) => only.has(solid.uuid)) : this.#solids) {
 			const [x, y, z] = apply(inverse, point);
 			if (x > min[0] && x < max[0] && y > min[1] && y < max[1] && z > min[2] && z < max[2]) return true;
 		}
@@ -115,8 +122,8 @@ export const toothAt = (at: number) => pick(TEETH, at);
 export type Edges = 'hard' | 'soft' | 'none';
 const UP: Vec3 = [0, 1, 0], DOWN: Vec3 = [0, -1, 0];
 
-/** Steps along the ramp for every pixel of a face, or null where the face is covered by another part. */
-export function lightOn(form: Form, plot: Plot, edges: Edges): (x: number, y: number) => number | null {
+/** Steps along the ramp for every pixel of a face. */
+export function lightOn(form: Form, plot: Plot, edges: Edges): (x: number, y: number) => number {
 	const { width, height, out, right, up } = plot;
 	const unitPx = 1 / plot.density;
 	const left = right.map((v) => -v) as Vec3, down = up.map((v) => -v) as Vec3;
@@ -128,7 +135,8 @@ export function lightOn(form: Form, plot: Plot, edges: Edges): (x: number, y: nu
 	return (x, y) => {
 		const at = plot.world(x, y);
 		const front = along(at, out, 0.4 * unitPx), within = along(at, out, -0.4 * unitPx);
-		if (form.inside(front)) return null;
+		// Covered by another part. Where turned parts overlap a sliver of it still shows, and must not shine as a bright line.
+		if (form.inside(front)) return out[1] > 0.5 ? -2 : -1;
 		let step = 0;
 		// What stands above or on the left keeps the light away. On a floor every wall does.
 		const beside = !steep ? [left, right, up, down] : narrow ? [up] : [left, up];
