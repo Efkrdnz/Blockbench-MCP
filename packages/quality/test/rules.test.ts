@@ -140,6 +140,20 @@ describe('the strike', () => {
 		expect(chain([mover('head', 5), mover('jaw', 4)], 'bite')).toEqual(['head', 'jaw']);
 		expect(chain([mover('chest', 4), mover('arm', 6), mover('forearm', 5), mover('head', 3)])).toEqual(['chest', 'arm', 'forearm']);
 	});
+	test('a hammer is wound up by the arm that carries it behind the back', () => {
+		const said = (arm: [number, number, number, number][], hammer: [number, number, number, number][]) => {
+			const s = build({
+				target: 'geckolib4.entity', texture: 256,
+				bones: [{ name: 'body', pivot: [0, 12, 0] }, { name: 'arm', parent: 'body', pivot: [6, 22, 0] }, { name: 'hammer', parent: 'arm', pivot: [6, 13, 0] }],
+				parts: [{ name: 'torso', bone: 'body', from: [-4, 12, -2], size: [8, 12, 4] }, { name: 'arm', bone: 'arm', from: [4, 12, -2], size: [4, 12, 4] }, { name: 'shaft', bone: 'hammer', from: [5, 12, -16], size: [2, 2, 18] }, { name: 'face', bone: 'hammer', from: [3, 10, -20], size: [6, 6, 4] }],
+				clips: [{ name: 'attack.slam', length: 24, tracks: { 'arm.rotation': arm, 'hammer.rotation': hammer } }],
+			});
+			return review(s, { stage: 'final', rules: ['anim.no_anticipation'] }).findings.map((f) => f.message);
+		};
+		// In the hand it turns only one way, from the first tick to the blow.
+		expect(said([[0, 40, 0, 0], [9, 150, 0, 0], [12, 60, 0, 0], [24, 40, 0, 0]], [[0, 0, 0, 0], [9, -10, 0, 0], [12, -60, 0, 0], [24, 0, 0, 0]])).toEqual([]);
+		expect(said([[0, 150, 0, 0], [4, 60, 0, 0], [24, 150, 0, 0]], [[0, 0, 0, 0], [4, -60, 0, 0], [24, 0, 0, 0]])).toEqual([expect.stringMatching(/^attack\.slam strikes from tick 0.*hammer never moves the other way first/)]);
+	});
 	test('is a tail or a leg when the clip is called after one', () => {
 		expect(chain([mover('body', 6), mover('tail', 5)])).toEqual(['body']);
 		expect(chain([mover('body', 6), mover('tail', 5)], 'attack.tail_swipe')).toEqual(['body', 'tail']);

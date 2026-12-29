@@ -1,7 +1,7 @@
 import type { Animation, Key, Matrix, Ref, Vec3 } from './contract.ts';
 import type { CubeFacts, Facts } from './facts.ts';
 import { names, num, plural } from './geometry.ts';
-import { clipFacts, inStep, lowest, posed, strikingChain, stutterOf, twins, type BoneMotion, type ClipFacts } from './motion.ts';
+import { clipFacts, farEnd, inStep, lowest, posed, strikingChain, stutterOf, twins, type BoneMotion, type ClipFacts } from './motion.ts';
 import { boxOf, overlapDepth } from './space.ts';
 import type { Finding, Rule, Severity } from './types.ts';
 
@@ -123,8 +123,18 @@ function turnsBack({ clip }: ClipFacts, s: Strike): Finding | null {
 		fix: 'Make it one movement that speeds up until the blow lands: delete the keys in between, or give the strike poses before the hit no overshoot.',
 	}) : null;
 }
-const anticipation = attacks('anim.no_anticipation', 'attacks without a wind-up', 'note', ({ clip }, s) =>
-	s.back < 0.08 && s.from < 2 && find('anim.no_anticipation', 'note', [clip.ref, s.bone.bone.ref], `${short(clip)} strikes from tick ${s.from} without winding up: ${s.bone.bone.name} never moves the other way first.`, { fix: `Pull ${s.bone.bone.name} back by a fifth to a third of the swing for 3 to 6 ticks before the strike. The player needs it to react.` }));
+/** Does what hits first go away from where it will land? The arm or the whole body may have carried it back, which its own angles do not show. */
+function windsUp(c: ClipFacts, { bone }: Strike, facts: Facts): boolean {
+	const path = farEnd(facts, c.motion!, bone.bone), apart = (a: Vec3, b: Vec3) => Math.hypot(...a.map((v, k) => v - b[k]));
+	const speed = path.slice(1).map((p, i) => apart(p, path[i])), peak = speed.indexOf(Math.max(...speed));
+	// It lands where it is braked or turns back. A swing over the head bends, so its direction says less than how far there is to go.
+	let end = peak + 1;
+	while (end < speed.length && speed[end] > speed[peak] / 4 && apart(path[end + 1], path[peak]) > apart(path[end], path[peak])) end++;
+	const left = path.slice(0, peak + 1).map((p) => apart(p, path[end]));
+	return Math.max(...left) > left[0] * 1.08;
+}
+const anticipation = attacks('anim.no_anticipation', 'attacks without a wind-up', 'note', (c, s, facts) =>
+	s.back < 0.08 && s.from < 2 && !windsUp(c, s, facts) && find('anim.no_anticipation', 'note', [c.clip.ref, s.bone.bone.ref], `${short(c.clip)} strikes from tick ${s.from} without winding up: ${s.bone.bone.name} never moves the other way first.`, { fix: `Pull ${s.bone.bone.name} back by a fifth to a third of the swing for 3 to 6 ticks before the strike. The player needs it to react.` }));
 const settle = attacks('anim.no_settle', 'attacks that end in full motion', 'tell', ({ clip }, s) =>
 	clip.loop === 'once' && s.ending > 0.9 && s.snap > 1.05 && find('anim.no_settle', 'tell', [clip.ref, s.bone.bone.ref], `${short(clip)} ends in full motion and then freezes.`, { measured: `${num(s.ending * 100, 0)}% of top speed on the last tick`, limit: '90%', fix: 'Add a recovery: a small overshoot of 5 to 15 degrees, then 3 to 6 ticks easing back to rest.' }));
 
