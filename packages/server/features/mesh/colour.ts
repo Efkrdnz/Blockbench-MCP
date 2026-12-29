@@ -14,17 +14,19 @@ export function pickTexture(snapshot: Snapshot) {
 	if (!snapshot.project.singleTexture && plain.length > 1) throw new ToolError('AMBIGUOUS', 'This model has several textures.', 'Colours from a file go onto one. Remove the others or paint by hand.');
 	return plain[0];
 }
-export function paintOn(snapshot: Snapshot, known: Snapshot['textures'][number] | undefined, uuid: string, skins: Skin[], freed: Set<string>): Pick<Sketch, 'texture' | 'patches' | 'size'> {
+/** Texture pixels per model pixel: what the texture has, else what the brief asks for. */
+export const fineOf = (snapshot: Snapshot, known: Snapshot['textures'][number] | undefined): number => (known ? Math.max(1, Math.round(known.width / snapshot.project.uvWidth)) : (snapshot.meta.brief?.pixels ?? 1));
+export function paintOn(snapshot: Snapshot, known: Snapshot['textures'][number] | undefined, uuid: string, skins: Skin[], freed: Set<string>, fine = 1): Pick<Sketch, 'texture' | 'patches' | 'size'> {
 	for (const { cube, faces } of skins) for (const face of Object.keys(cube.faces) as FaceName[]) {
 		if (cube.boxUv) cube.faces[face] = { ...cube.faces[face], texture: uuid };
 		else cube.faces[face] = { ...cube.faces[face], texture: faces[face] ? uuid : null, rotation: 0, ...(faces[face] ? {} : { uv: [0, 0, 0, 0] }) };
 	}
 	// Large ones first: small ones find a gap.
 	const order = skins.slice().sort((a, b) => area(b.faces) - area(a.faces));
-	const layout = layOut(snapshot, known, order, freed, snapshot.project.format === 'java_block');
+	const layout = layOut(snapshot, known, order, freed, snapshot.project.format === 'java_block', fine);
 	const grown = layout.size[0] !== snapshot.project.uvWidth || layout.size[1] !== snapshot.project.uvHeight;
 	const name = snapshot.project.name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') || 'texture';
-	return { texture: { uuid, ...(known ? {} : { create: { name, width: layout.size[0], height: layout.size[1] } }) }, patches: layout.patches, ...(grown ? { size: layout.size } : {}) };
+	return { texture: { uuid, ...(known ? {} : { create: { name, width: layout.size[0] * fine, height: layout.size[1] * fine } }) }, patches: layout.patches, ...(grown ? { size: layout.size } : {}) };
 }
 const area = (faces: Skin['faces']) => Object.values(faces).reduce((sum, picture) => sum + (picture as Picture).w * (picture as Picture).h, 0);
 
@@ -38,13 +40,13 @@ export async function colour(ctx: ToolContext, memory: Memory, { label, parts, r
 		}));
 		const cubes = snapshot.cubes.filter((cube) => !wanted || wanted.has(cube.uuid));
 		if (!cubes.length) throw new ToolError('BAD_INPUT', 'There are no cubes to colour.', 'Make them first with bb_cast shape.');
-		const { pictures, palette, share } = reduce(sample(opened, cloud, snapshot, cubes), { ramps, names: ramp_names, materials: opened.stage.mesh.materials.map(({ name }) => name) });
-		const known = pickTexture(snapshot), uuid = known?.uuid ?? randomUUID();
+		const known = pickTexture(snapshot), uuid = known?.uuid ?? randomUUID(), fine = fineOf(snapshot, known);
+		const { pictures, palette, share } = reduce(sample(opened, cloud, snapshot, cubes, fine), { ramps, names: ramp_names, materials: opened.stage.mesh.materials.map(({ name }) => name) });
 		const skins = cubes.flatMap((cube): Skin[] => {
 			const faces = pictures.get(cube.uuid);
 			return faces ? [{ cube: draft.nodes.get(cube.uuid) as DraftCube, faces }] : [];
 		});
-		const layout = paintOn(snapshot, known, uuid, skins, new Set(cubes.map((cube) => cube.uuid)));
+		const layout = paintOn(snapshot, known, uuid, skins, new Set(cubes.map((cube) => cube.uuid)), fine);
 		const change = draft.change(label ?? `Colours from ${basename(opened.path)}`);
 		const { value } = await ctx.call<Sketched>('flat.apply', { label: change.label, basis: change.basis, create: [], update: change.update, remove: [], ...layout } satisfies Sketch);
 		if (value.stale) continue;

@@ -3,11 +3,12 @@ import { LEVELS, type Detail } from '@bbmcp/quality';
 import { align, keepInside } from './axes.ts';
 import { bendOf, corners, fitBent, middleLine } from './bent.ts';
 import { both, closePairs, Field, fitBoxes, isStraight, settle, straight, weigh, type Box, type Fitted, type Frame } from './fit.ts';
-import { allowed, axesToAngles, columnsOf, isSheet, seat, shapeOf, type Shape, type Turning } from './frame.ts';
-import { errorOf, reach, trim, unflush } from './space.ts';
+import { allowed, axesToAngles, columnsOf, isSheet, seat, pointOf, shapeOf, type Shape, type Turning } from './frame.ts';
+import { formOf, ROLES, torso, type Role } from './forms.ts';
+import { errorOf, meet, reach, Solid, trim, unflush, type Placed } from './space.ts';
 import type { Volume } from './volume.ts';
 
-export const FORMS = ['auto', 'boxes', 'bent', 'sheet', 'skip'] as const;
+export const FORMS = ['auto', 'boxes', 'bent', 'sheet', 'skip', ...ROLES, 'head'] as const;
 export type Form = (typeof FORMS)[number];
 
 /** One bone of the model to be. */
@@ -27,14 +28,16 @@ export interface Part {
 	pivot?: Vec3;
 	/** Which one, for the movements. */
 	joint?: number;
+	/** Its cubes go into the bone of this part: a snout moves with the head. */
+	inside?: string;
 	/** Name of the bone made of it last time, when it has another name now. */
 	made?: string;
 }
 export interface Cast {
 	part: Part;
-	form: Exclude<Form, 'auto' | 'skip'>;
+	form: Exclude<Form, 'auto' | 'skip' | 'head' | Role>;
 	/** Cubes with the axes they are turned to. Pairs are already written out. */
-	cubes: { frame: Frame; box: Box; side?: 'left' | 'right' }[];
+	cubes: { frame: Frame; box: Box; side?: 'left' | 'right'; name?: string }[];
 	shape: Shape;
 	/** Copied from the twin. */
 	mirrored?: boolean;
@@ -66,13 +69,46 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 
 	interface Work { part: Part; shape: Shape; form: Cast['form']; why: string; field?: Field; boxes: Fitted[]; middle: number | null; row?: Cast['cubes'] }
 	const heights = active.map(({ cells }) => shapeOf(volume, cells)), floor = Math.min(...heights.map(({ min }) => min[1])), tall = Math.max(...heights.map(({ max }) => max[1])) - floor;
+	const owner = new Map<number, Part>();
+	for (const part of parts) for (const i of part.cells) owner.set(i, part);
+	/** Where a part meets what it hangs on, or what hangs on it. */
+	const touching = (part: Part): Vec3 | null => {
+		const { n } = volume, spots = new Map<string, { sum: Vec3; count: number }>();
+		for (const i of part.cells) for (const s of [1, -1, n[0], -n[0], n[0] * n[1], -n[0] * n[1]]) {
+			const other = owner.get(i + s) ?? owner.get(i + 2 * s);
+			if (!other || other === part) continue;
+			const spot = spots.get(other.name) ?? { sum: [0, 0, 0] as Vec3, count: 0 }, p = pointOf(volume, i);
+			spots.set(other.name, { sum: spot.sum.map((v, k) => v + p[k]) as Vec3, count: spot.count + 1 });
+		}
+		const best = (part.parent && spots.get(part.parent)) || [...spots.values()].sort((a, b) => b.count - a.count)[0];
+		if (best) return best.sum.map((v) => v / best.count) as Vec3;
+		const holder = part.parent && byName.get(part.parent);
+		if (!holder || !holder.cells.length) return part.pivot ?? null;
+		const middle = shapeOf(volume, holder.cells).mean;
+		let near = Infinity, spot: Vec3 | null = null;
+		for (const i of part.cells) {
+			const p = pointOf(volume, i), d = Math.hypot(...p.map((v, k) => v - middle[k]));
+			if (d < near) [near, spot] = [d, p];
+		}
+		return spot;
+	};
 	const works = active.map((part): Work => {
 		const shape = shapeOf(volume, part.cells), own = symmetric && part.twin === part.name ? middle : evenAbout(volume, part.cells, shape);
 		const flat = isSheet(shape);
-		let form = part.form === 'auto' ? (flat ? 'sheet' : 'boxes') : (part.form as Cast['form']);
+		const asked = ROLES.find((role) => role === part.form), leg = options.kind === 'entity' && own === null && shape.max[1] < floor + 0.6 * tall && Math.max(0, shape.min[1] - floor) < 0.35 * tall;
+		// What a thing is decides how it is built, as far as anybody knows.
+		const role = asked ?? ((part.form === 'auto') && !flat && !part.turn && !(part.boxes === 1) && detail !== 'plain' ? roleOf(part, shape, { leg, kind: options.kind, share: part.cells.length / volume.count }) : null);
+		if (role) {
+			const made = formOf(volume, part.cells, shape, { role, name: part.name, detail, turning, root: touching(part), middle: own, pieces: part.boxes, floor: leg ? floor : undefined });
+			if (made) {
+				const { missed, air } = errorOf(volume, part.cells, made);
+				if (asked || missed + air * 0.7 < (role === 'blade' ? 0.95 : 0.75) * shape.volume + 3) return { part, shape, form: 'bent', why: `built as a ${role}`, boxes: [], middle: own, row: made };
+			}
+		}
+		const blocks = options.kind === 'entity' && !part.parent && own !== null && part.form === 'auto' && !part.turn && (detail === 'detailed' || detail === 'showpiece') ? torso(volume, part.cells, shape, own, part.boxes ?? (detail === 'showpiece' ? 3 : 2)) : null;
+		if (blocks) return { part, shape, form: 'boxes', why: '', boxes: [], middle: own, row: blocks.map((box) => ({ frame: straight, box })) };
+		let form = part.form === 'auto' || part.form === 'head' || asked ? (flat ? 'sheet' : 'boxes') : (part.form as Cast['form']);
 		let why = form === 'sheet' ? `${round(shape.thick)} px thin` : '';
-		// A leg has a knee and no more, whatever its muscles do.
-		const leg = options.kind === 'entity' && own === null && shape.max[1] < floor + 0.6 * tall && Math.max(0, shape.min[1] - floor) < 0.35 * tall;
 		if (form === 'sheet') {
 			const row = own === null && !part.turn ? fold(volume, part.cells, shape, turning, part.boxes ?? step.folds) : [sheetOf(shape, turning, own, part.turn)];
 			return { part, shape, form, why: `${why || 'flat'}${isStraight(row[0].frame) ? '' : `, turned ${row.map(({ frame }) => frame.rotation.map(round).join(', ')).join(' and ')}`}`, boxes: [], middle: own, row };
@@ -159,12 +195,19 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 		cast.cubes = [...rest.slice(0, i), ...(held ? own : []), ...rest.slice(i)];
 		if (!held) i--;
 	}
-	// Whole pixels leave gaps where the file has none: a leg has to reach its body.
-	for (const cast of out) {
+	if (options.kind === 'entity') stand(out, floor);
+	// Whole pixels leave gaps where the file has none: a leg has to reach its body. From the trunk outwards, so that nothing comes loose again.
+	const level = (cast: Cast): number => {
 		const holder = out.find(({ part }) => part.name === cast.part.parent);
-		// A plane is held by its edge, it needs no more room than it has.
-		if (holder && cast.form !== 'sheet' && holder.form !== 'sheet') cast.gap = !reach(cast.cubes, holder.cubes, options.kind === 'entity' ? 4 : 6);
+		return holder && holder !== cast ? 1 + level(holder) : 0;
+	};
+	for (const cast of out.slice().sort((a, b) => level(a) - level(b))) {
+		const holder = out.find(({ part }) => part.name === cast.part.parent);
+		if (holder && holder.cubes.length && cast.cubes.length) hold(cast, holder, out, options.kind === 'entity' ? 4 : 6);
 	}
+	// An ear one pixel wide is a stick.
+	for (const { part, cubes: [ear] } of out) if (ear && /(^|_)ear$/.test(part.name) && ear.box.size[0] === 1 && ear.box.size[1] >= 2 && isStraight(ear.frame)) ear.box = { from: [ear.box.from[0] - (ear.box.from[0] > middle ? 1 : 0), ear.box.from[1], ear.box.from[2]], size: [2, ear.box.size[1], ear.box.size[2]] };
+	if (options.kind === 'entity' && symmetric && (detail === 'detailed' || detail === 'showpiece')) out.push(...crests(volume, parts, out, middle));
 	for (const cast of out) if (cast.form === 'boxes') trim(cast.cubes);
 	unflush(out.filter(({ form }) => form === 'boxes').map(({ cubes }) => cubes));
 	if (options.room) keepInside(out, ...options.room);
@@ -174,6 +217,79 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 		if (model) out.push({ ...model, part, mirrored: true, shape: shapeOf(volume, part.cells), cubes: model.cubes.map((cube) => flip(cube, middle)) });
 	}
 	return out;
+}
+/** Spines and a mane along the back are too fine for cubes. They become one drawn plane in the middle, standing on the back. */
+function crests(volume: Volume, parts: Part[], casts: Cast[], middle: number): Cast[] {
+	const solids = casts.filter(({ form }) => form !== 'sheet').flatMap(({ part, cubes }) => cubes.map((cube) => Object.assign(new Solid(cube), { cube, part }))), left: { i: number; p: Vec3; home: unknown }[] = [];
+	const backs = solids.filter(({ part }) => part.twin === part.name && !/head|snout|jaw|horn|ear/.test(part.name));
+	for (const part of parts) if (part.twin === part.name && part.form !== 'skip') for (const i of part.cells) {
+		const p = pointOf(volume, i);
+		if (Math.abs(p[0] - middle) < 0.76 && !solids.some((solid) => solid.holds(p, 0.2))) {
+			let near = 6, home: unknown;
+			for (const solid of backs) {
+				const { from, size } = solid.cube.box, d = Math.hypot(...solid.local(p).map((v, k) => Math.max(0, from[k] - v, v - from[k] - size[k])));
+				if (d < near) [near, home] = [d, solid.cube];
+			}
+			left.push({ i, p, home });
+		}
+	}
+	return casts.flatMap((cast): Cast[] => {
+		if (cast.part.twin !== cast.part.name || cast.form === 'sheet' || /head|snout|jaw/.test(cast.part.name)) return [];
+		return cast.cubes.flatMap((cube, k): Cast[] => {
+			if (cube.side || cube.box.size[2] < 4 || Math.abs(cube.frame.rotation[0]) > 50) return [];
+			const solid = new Solid(cube), { from, size } = cube.box, top = from[1] + size[1], rows: number[] = [], cells: number[] = [];
+			for (const { i, p, home } of left) {
+				if (home !== cube) continue;
+				const q = solid.local(p), z = Math.floor(q[2] - from[2]);
+				if (z < 0 || z >= size[2] || q[1] < top || q[1] > top + 6) continue;
+				rows[z] = Math.max(rows[z] ?? 0, q[1] - top + 0.5 / volume.res);
+				cells.push(i);
+			}
+			const all = Array.from({ length: size[2] }, (_, z) => rows[z] ?? 0), high = Math.max(...all), low = Math.min(...all);
+			// A round back that rises above its box is no comb.
+			if (high < 1.7 || high - low < 1.2 || all.filter((v) => v > 1).length < 2) return [];
+			const shape = shapeOf(volume, cells), name = `${cast.part.name}_crest${k ? k + 1 : ''}`;
+			return [{ part: { name, cells, parent: cast.part.name, twin: name, from: [], form: 'sheet', inside: cast.part.inside ?? cast.part.name }, form: 'sheet', shape, why: 'fine points along the back, drawn', missed: 0, air: 0, cubes: [{ frame: cube.frame, box: { from: [middle, top - 1, from[2]], size: [0, Math.ceil(high) + 1, size[2]] } }] }];
+		});
+	});
+}
+/** What a part is, from its name or, where that says nothing, from its shape. */
+function roleOf(part: Part, shape: Shape, { leg, kind, share }: { leg: boolean; kind: Kind; share: number }): Role | null {
+	const { extent, thick } = shape, name = part.name.replace(/^(left|right)_/, ''), slender = extent[0] / Math.max(1, Math.sqrt(shape.volume / extent[0]));
+	const flat = extent[0] > 2.6 * extent[1] && thick < 0.62 * extent[1] && extent[1] >= 2 && extent[0] >= 10;
+	if (/blade|katana|sword/.test(name) || (kind === 'item' && flat && !/guard|grip|handle|hilt|string|limb/.test(name) && share > 0.25)) return flat ? 'blade' : null;
+	if (/horn|tusk|fang|claw|spike|spur|antler|talon|thorn/.test(name)) return slender > 1.8 ? 'horn' : null;
+	if (/tail/.test(name)) return slender > 2 ? 'tail' : null;
+	if (kind === 'entity' && (leg || /(^|_)(leg|arm|thigh|shin|calf|limb|hand|foot)/.test(name)) && slender > 2) return 'limb';
+	return null;
+}
+/** A foot that ends above the ground in the model while it stands in the file is pulled down. */
+function stand(casts: Cast[], floor: number): void {
+	for (const cast of casts) {
+		if (cast.form === 'sheet' || cast.shape.min[1] > floor + 0.6) continue;
+		const low = cast.cubes.filter(({ frame }) => isStraight(frame)).sort((a, b) => a.box.from[1] - b.box.from[1])[0];
+		if (!low) continue;
+		const gap = low.box.from[1] - floor;
+		if (gap > 0 && gap <= 1.5) (low.box = { from: [low.box.from[0], floor, low.box.from[2]], size: [low.box.size[0], Math.round(low.box.size[1] + gap), low.box.size[2]] });
+	}
+}
+/** Nothing floats: what does not reach its holder by growing a little is moved there, with everything that hangs on it. */
+function hold(cast: Cast, holder: Cast, all: Cast[], most: number): void {
+	const plane = cast.form === 'sheet' || holder.form === 'sheet';
+	if (meet(cast.cubes, holder.cubes) || (!plane && reach(cast.cubes, holder.cubes, most))) return;
+	const spots = (cubes: Placed[]) => cubes.flatMap((cube) => [...new Solid(cube).points(1)]), [a, b] = [spots(cast.cubes), spots(holder.cubes)];
+	let least = Infinity, way: Vec3 = [0, 0, 0];
+	for (const p of a) for (const q of b) {
+		const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+		if (d < least) (least = d), (way = q.map((v, k) => v - p[k]) as Vec3);
+	}
+	const move = way.map((v, k) => (k === 0 && cast.part.twin === cast.part.name ? 0 : Math.round(v * 2) / 2)) as Vec3, under = (one: Cast): boolean => one === cast || all.some((up) => up !== one && up.part.name === one.part.parent && up !== holder && under(up));
+	for (const one of all) if (under(one)) for (const cube of one.cubes) {
+		cube.box = { from: cube.box.from.map((v, k) => v + move[k]) as Vec3, size: cube.box.size };
+		if (!isStraight(cube.frame)) cube.frame = { rotation: cube.frame.rotation, pivot: cube.frame.pivot.map((v, k) => v + move[k]) as Vec3 };
+	}
+	cast.gap = !meet(cast.cubes, holder.cubes);
+	if (cast.gap && !plane) cast.gap = !reach(cast.cubes, holder.cubes, 8);
 }
 /** A flat part that is bent, a wing or a cape, as planes one after the other. */
 function fold(volume: Volume, cells: number[], shape: Shape, turning: Turning, most: number): Cast['cubes'] {

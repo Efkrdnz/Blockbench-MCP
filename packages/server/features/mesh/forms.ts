@@ -1,0 +1,283 @@
+import type { Vec3 } from '@bbmcp/contract';
+import type { Detail } from '@bbmcp/quality';
+import { planChain } from '../modeling/chain.ts';
+import { chainInput } from '../modeling/schema.ts';
+import { Snaps, type Limits } from '../modeling/snap.ts';
+import { corners, middleLine } from './bent.ts';
+import type { Box, Frame } from './fit.ts';
+import { pointOf, type Shape, type Turning } from './frame.ts';
+import type { Volume } from './volume.ts';
+
+/** What a part is, as far as it decides how somebody would build it. */
+export const ROLES = ['blade', 'horn', 'tail', 'limb'] as const;
+export type Role = (typeof ROLES)[number];
+export interface FormCube {
+	frame: Frame;
+	box: Box;
+	name: string;
+}
+interface FormOptions {
+	role: Role;
+	name: string;
+	detail: Detail;
+	turning: Turning;
+	/** Where it hangs on the rest. */
+	root: Vec3 | null;
+	/** x of the middle when it lies there. */
+	middle: number | null;
+	/** Wanted number of pieces. */
+	pieces?: number;
+	/** Height of the ground, for feet. */
+	floor?: number;
+}
+
+const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub = (a: readonly number[], b: readonly number[]) => a.map((v, k) => v - b[k]) as Vec3;
+const add = (a: readonly number[], b: readonly number[], by = 1) => a.map((v, k) => v + b[k] * by) as Vec3;
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (v: Vec3): Vec3 => {
+	const l = Math.hypot(...v) || 1;
+	return v.map((x) => x / l) as Vec3;
+};
+const median = (list: number[]) => list.slice().sort((a, b) => a - b)[list.length >> 1] ?? 0;
+const DEGREES = 180 / Math.PI;
+const PIECES: Record<Exclude<Role, 'blade'>, Record<Detail, number>> = {
+	horn: { plain: 1, standard: 2, detailed: 3, showpiece: 4 },
+	tail: { plain: 2, standard: 3, detailed: 4, showpiece: 6 },
+	limb: { plain: 1, standard: 2, detailed: 2, showpiece: 3 },
+};
+const limits = ({ angles, singleAxis }: Turning): Limits => ({ label: 'this target', bounds: null, angles, singleAxis, bones: false, creature: false });
+
+/** An axis of the model, where the target knows nothing else or the direction is as good as that. */
+function settle(v: Vec3, turning: Turning, within: number): Vec3 {
+	const k = [0, 1, 2].reduce((a, b) => (Math.abs(v[b]) > Math.abs(v[a]) ? b : a)), axis: Vec3 = [0, 0, 0];
+	axis[k] = Math.sign(v[k]);
+	return turning.singleAxis || turning.angles || Math.acos(Math.min(1, Math.abs(v[k]))) * DEGREES < within ? axis : v;
+}
+type Chain = Omit<Parameters<typeof chainInput.parse>[0] & object, never>;
+function build(input: Chain, turning: Turning): FormCube[] | null {
+	try {
+		const { cubes } = planChain(chainInput.parse(input), limits(turning), 'ZYX', new Snaps());
+		return cubes.map(({ name, from, size, pivot, rotation }) => {
+			// Numbers somebody could have typed. A hair of a pixel is not worth more digits.
+			const joint = (pivot ?? [0, 0, 0]) as Vec3, tidy = joint.map((v) => Math.round(v * 10) / 10) as Vec3;
+			return { name, frame: { pivot: tidy, rotation: ((rotation ?? [0, 0, 0]) as Vec3).map((v) => Math.round(v * 2) / 2 || 0) as Vec3 }, box: { from: (from as Vec3).map((v, k) => Math.round((v + tidy[k] - joint[k]) * 100) / 100) as Vec3, size: size as Vec3 } };
+		});
+	} catch {
+		return null;
+	}
+}
+
+/** The part as a form that somebody would choose for it: a sword blade, or a tapering row. Null when it does not suit. */
+export function formOf(volume: Volume, cells: number[], shape: Shape, options: FormOptions): FormCube[] | null {
+	return options.role === 'blade' ? blade(volume, cells, shape, options) : row(volume, cells, shape, options);
+}
+
+function blade(volume: Volume, cells: number[], shape: Shape, { name, turning, root, middle }: FormOptions): FormCube[] | null {
+	const line = middleLine(volume, cells, root, shape).map(({ at }) => at);
+	if (line.length < 5) return null;
+	const flat = shape.axes[2], start = line[0];
+	let t = settle(unit(sub(line[Math.max(2, Math.round(line.length * 0.4))], start)), turning, 12);
+	const normal = settle(unit(sub(flat, t.map((v) => v * dot(flat, t)) as Vec3)), turning, 12);
+	t = unit(sub(t, normal.map((v) => v * dot(t, normal)) as Vec3));
+	const wide = cross(normal, t);
+	// Slices of a pixel, seen flat on: from where to where, and how thick at both sides and in the middle.
+	const slices: { low: number; high: number; own: [number, number][] }[] = [];
+	for (const i of cells) {
+		const p = sub(pointOf(volume, i), start), u = Math.floor(dot(p, t) + 0.5), v = dot(p, wide);
+		if (u < 0) continue;
+		const slice = (slices[u] ??= { low: Infinity, high: -Infinity, own: [] });
+		slice.low = Math.min(slice.low, v - 0.5 / volume.res);
+		slice.high = Math.max(slice.high, v + 0.5 / volume.res);
+		slice.own.push([v, dot(p, normal)]);
+	}
+	const full = slices.filter(Boolean), length = Math.round(slices.length), breadth = (a: number, b: number) => median(full.slice(Math.floor(full.length * a), Math.max(1, Math.ceil(full.length * b))).map(({ low, high }) => high - low));
+	if (length < 8 || length > 80) return null;
+	const width = Math.round(breadth(0.05, 0.3)), upper = Math.round(breadth(0.4, 0.7));
+	if (width < 2 || width > 12) return null;
+	// Cut off straight at its end it is a bar, and a box is right for it.
+	if (full.at(-1)!.high - full.at(-1)!.low > 0.75 * width) return null;
+	const mid = ({ low, high }: { low: number; high: number }) => (low + high) / 2, base = full.slice(0, Math.max(2, Math.round(full.length * 0.15))), foot = base.reduce((sum, slice) => sum + mid(slice), 0) / base.length;
+	const tip = mid(full.at(-1)!) - foot;
+	/** How much stuff lies in the outer third on either side. */
+	const third = [0, 0, 0];
+	for (const { low, high, own } of full.slice(0, Math.ceil(full.length * 0.7))) for (const [v] of own) third[Math.min(2, Math.floor(((v - low) / (high - low || 1)) * 3))]++;
+	const curved = Math.abs(tip) >= Math.max(1.5, length * 0.05), sharp = third.map((n) => n / (third[1] || 1));
+	const double = !curved && sharp[0] < 0.75 && sharp[2] < 0.75 && width >= 3;
+	// The point lies towards the back, away from the side that cuts.
+	const side = curved ? -Math.sign(tip) : sharp[0] < sharp[2] - 0.05 ? -1 : 1;
+	const at = add(add(start, wide, foot), t, -0.5);
+	const depths = full.flatMap(({ own }) => own.map(([, d]) => d)), centre = (Math.min(...depths) + Math.max(...depths)) / 2;
+	const on = add(at, normal, centre).map((v, k) => (k === 0 && middle !== null ? middle : Math.round(v * 2) / 2)) as Vec3;
+	const thick = Math.max(2, Math.min(4, Math.round(shape.thick * 1.15)));
+	return build({
+		name, at: on, direction: t, toward: wide.map((v) => v * side) as Vec3,
+		sword: { length, width: Math.max(double ? 3 : 2, width), upper: Math.max(2, Math.min(14, curved ? Math.min(width + 1, upper) : upper)), thickness: thick, ...(curved ? { curve: Math.max(-24, Math.min(24, Math.round(Math.abs(tip)))) } : {}), double },
+	}, turning) ?? build({ name, at: on, direction: t, toward: wide.map((v) => v * side) as Vec3, sword: { length, width: Math.max(double ? 3 : 2, width), thickness: thick, ...(curved ? { curve: Math.round(Math.abs(tip)) } : {}), double } }, turning);
+}
+
+/** Horns, tails and legs: straight pieces along the middle line, each no thicker than the one before. */
+function row(volume: Volume, cells: number[], shape: Shape, options: FormOptions): FormCube[] | null {
+	const { role, name, detail, turning, root, middle, floor } = options, half = 0.5 / volume.res;
+	let own = cells, foot: FormCube | null = null;
+	const on = (box: Box): FormCube => ({ name: `${name}_foot`, frame: { pivot: [0, 0, 0], rotation: [0, 0, 0] }, box });
+	if (role === 'limb' && floor !== undefined && detail !== 'plain' && shape.min[1] < floor + 1) {
+		const extent = (from: number, to: number) => {
+			const list = cells.map((i) => pointOf(volume, i)).filter((p) => p[1] >= from && p[1] < to), out = [0, 2].map((k) => [Math.min(...list.map((p) => p[k])) - half, Math.max(...list.map((p) => p[k])) + half]);
+			return list.length > 3 ? out : null;
+		};
+		const low = extent(floor - 1, floor + 1), above = extent(floor + 2.5, floor + 4.5);
+		// Toes reach further to the front than the leg above them.
+		if (low && above && above[1][0] - low[1][0] >= 0.8) {
+			const high = shape.max[1] - floor > 14 ? 2 : 1, wide = Math.max(1, Math.round(low[0][1] - low[0][0])), deep = Math.max(2, Math.round(low[1][1] - low[1][0]));
+			const x = Math.round(((low[0][0] + low[0][1]) / 2) * 2 - wide) / 2;
+			foot = on({ from: [x, floor, Math.round(low[1][0] * 2) / 2], size: [wide, high, deep] });
+			own = cells.filter((i) => pointOf(volume, i)[1] >= floor + high);
+		}
+	}
+	if (own.length < 8) return null;
+	const from = role === 'limb' ? ([shape.mean[0], shape.max[1], shape.mean[2]] as Vec3) : root, line = middleLine(volume, own, from, shape);
+	if (role === 'limb' && shape.max[1] - shape.min[1] > 0.7 * shape.extent[0]) {
+		// A leg is read from the top down, whatever the shoulder does sideways.
+		const slices: { sum: Vec3; count: number }[] = [];
+		for (const i of own) {
+			const p = pointOf(volume, i), slice = (slices[Math.floor(shape.max[1] - p[1])] ??= { sum: [0, 0, 0], count: 0 });
+			slice.sum = add(slice.sum, p);
+			slice.count++;
+		}
+		line.splice(0, line.length, ...slices.filter((slice) => slice?.count).map(({ sum, count }) => ({ at: sum.map((v) => v / count) as Vec3, area: count / volume.res ** 3 })));
+	}
+	if (line.length < 3) return null;
+	let points = line.map(({ at }, i) => {
+		const near = line.slice(Math.max(0, i - 1), i + 2);
+		return at.map((_, k) => near.reduce((sum, one) => sum + one.at[k], 0) / near.length) as Vec3;
+	});
+	points[0] = line[0].at;
+	points[points.length - 1] = line.at(-1)!.at;
+	const total = points.slice(1).reduce((sum, p, i) => sum + Math.hypot(...sub(p, points[i])), 0), leaning = Math.abs(points.at(-1)![0] - points[0][0]);
+	if (middle !== null) points = points.map(([, y, z]) => [middle, y, z]);
+	else if (role === 'limb' && leaning < 0.3 * total) {
+		const x = points.reduce((sum, p) => sum + p[0], 0) / points.length;
+		points = points.map(([, y, z]) => [x, y, z]);
+	}
+	const thick = Math.sqrt(Math.max(1, median(line.map(({ area }) => area)))), most = options.pieces ?? PIECES[role as 'horn'][detail];
+	const cuts = corners(points, Math.max(0.5, thick * 0.18), most, Math.max(2, thick * 0.8));
+	// What gets thinner needs a second piece even when it is straight.
+	const areas = line.map(({ area }) => area), slim = role !== 'limb' && median(areas.slice(Math.floor(areas.length * 0.85))) < 0.45 * median(areas) ? 1 : 0;
+	while (cuts.length - 1 < Math.min(most, role === 'limb' ? 1 : Math.max(2, slim + Math.round(total / Math.max(5, thick * 2.2))))) {
+		const k = cuts.slice(1).map((_, i) => i).reduce((a, b) => (cuts[b + 1] - cuts[b] > cuts[a + 1] - cuts[a] ? b : a));
+		if (cuts[k + 1] - cuts[k] < 4) break;
+		cuts.splice(k + 1, 0, (cuts[k] + cuts[k + 1]) >> 1);
+	}
+	const nodes = cuts.map((i) => points[i]);
+	// The line ends in the middle of the last slice.
+	const lengths = nodes.slice(1).map((p, i) => Math.hypot(...sub(p, nodes[i])));
+	const first = unit(sub(nodes[1], nodes[0])), last = nodes.at(-1)!;
+	let t = settle(first, turning, role === 'limb' ? 10 : 6);
+	if (Math.abs(t[0]) < 1e-6 && !turning.angles) {
+		const lean = Math.round(Math.atan2(t[2], t[1]) * DEGREES / 2.5) * 2.5 / DEGREES;
+		t = [0, Math.cos(lean), Math.sin(lean)];
+	}
+	// The plane it bends in: across the largest turn.
+	let n = nodes.slice(2).map((p) => sub(p, add(nodes[0], t, dot(sub(p, nodes[0]), t)))).reduce((a, b) => (Math.hypot(...b) > Math.hypot(...a) ? b : a), [0, 0, 0] as Vec3);
+	if (Math.hypot(...n) < 0.3) {
+		const spare = shape.axes.map((axis) => sub(axis, t.map((v) => v * dot(axis, t)) as Vec3)).reduce((a, b) => (Math.hypot(...b) > Math.hypot(...a) + 0.05 ? b : a));
+		n = middle !== null || role === 'limb' ? (Math.abs(t[1]) > 0.7 ? [0, 0, -1] : [0, 1, 0]) : spare;
+	}
+	n = settle(unit(sub(n, t.map((v) => v * dot(n, t)) as Vec3)), turning, 10);
+	if (Math.abs(dot(n, t)) > 0.95) return null;
+	n = unit(sub(n, t.map((v) => v * dot(n, t)) as Vec3));
+	const w = cross(t, n), off = Math.max(...nodes.map((p) => Math.abs(dot(sub(p, nodes[0]), w))));
+	if (off > Math.max(1.6, total * 0.14)) return null;
+	// Every cell to its piece, then how wide and how deep the piece is.
+	const spans = nodes.slice(1).map((): [number[], number[]] => [[], []]), ways = nodes.slice(1).map((p, i) => unit(sub(p, nodes[i])));
+	let end = 0;
+	for (const i of own) {
+		const p = pointOf(volume, i);
+		let k = 0, near = Infinity;
+		ways.forEach((way, j) => {
+			const u = Math.max(0, Math.min(lengths[j], dot(sub(p, nodes[j]), way))), d = Math.hypot(...sub(p, add(nodes[j], way, u)));
+			if (d < near) (near = d), (k = j);
+		});
+		const v = sub(p, nodes[k]), up = cross(w, ways[k]);
+		spans[k][0].push(dot(v, w));
+		spans[k][1].push(dot(v, up));
+		if (k === ways.length - 1) end = Math.max(end, dot(sub(p, last), ways[k]) + half);
+	}
+	const size = (list: number[]) => {
+		list.sort((a, b) => a - b);
+		return list.length ? (list[Math.floor(list.length * 0.95)] - list[Math.floor(list.length * 0.05)]) * 1.04 + 2 * half : 1;
+	};
+	let [width, depth] = [Infinity, Infinity], angle = 0;
+	const turn = (v: Vec3) => Math.atan2(dot(v, n), dot(v, t)) * DEGREES, segments = ways.map((way, k) => {
+		const slim = role === 'limb' ? 0.35 : 0.1;
+		width = Math.max(1, Math.min(width, Math.round(size(spans[k][0]) - slim)));
+		depth = Math.max(1, Math.min(depth, Math.round(size(spans[k][1]) - slim)));
+		let to = Math.round(turn(way) / 2.5) * 2.5;
+		if (role === 'limb' && Math.abs(to) < 7.5) to = 0;
+		const bend = to - angle;
+		angle = to;
+		return { length: Math.max(1, Math.round(lengths[k] + (k === ways.length - 1 ? end : 0) + (k ? 0 : 0.8))), bend, width, depth };
+	});
+	if (segments.some(({ bend }) => Math.abs(bend) > 90)) return null;
+	// A shoulder that reaches sideways into the body is no thigh.
+	if (role === 'limb' && segments.length > 1 && segments.some(({ bend }) => Math.abs(bend) > 50)) return row(volume, cells, shape, { ...options, pieces: segments.length - 1 });
+	// Two pieces that differ in nothing are one.
+	for (let k = segments.length - 1; k > 0; k--) if (!segments[k].bend && segments[k].width === segments[k - 1].width && segments[k].depth === segments[k - 1].depth) (segments[k - 1].length += segments[k].length), segments.splice(k, 1);
+	const at = add(nodes[0], t, -0.8), odd = (v: number, s: number) => Math.round(v - s / 2) + s / 2;
+	const [k] = [0, 1, 2].filter((axis) => Math.abs(w[axis]) > 0.99);
+	for (const axis of [0, 1, 2]) if (axis !== k) at[axis] = Math.round(at[axis] * 2) / 2;
+	if (k !== undefined) at[k] = k === 0 && middle !== null ? middle : odd(at[k], segments[0].width);
+	const cubes = build({ name, at, direction: t, toward: n, edge: 'center', segments }, turning);
+	if (!cubes) return null;
+	if (middle !== null && segments.some(({ width: v }, i) => i && (v - segments[0].width) % 2)) for (const { box, frame } of cubes) if (Math.abs(box.from[0] + box.size[0] / 2 - middle) > 0.06 && !frame.rotation[1] && !frame.rotation[2]) box.from[0] = middle - box.size[0] / 2;
+	if (foot) cubes.push(foot);
+	return cubes;
+}
+
+/** A body that lies along z in two or three blocks: chest, belly, hips. Null when one block says it all. */
+export function torso(volume: Volume, cells: number[], shape: Shape, middle: number, blocks: number): Box[] | null {
+	const [height, length] = [shape.max[1] - shape.min[1], shape.max[2] - shape.min[2]], low = Math.round(shape.min[2]);
+	if (length < 1.25 * height || length < 10) return null;
+	const slices: { x: number[]; y: number[] }[] = [];
+	for (const i of cells) {
+		const p = pointOf(volume, i), slice = (slices[Math.max(0, Math.floor(p[2] - low))] ??= { x: [], y: [] });
+		slice.x.push(Math.abs(p[0] - middle));
+		slice.y.push(p[1]);
+	}
+	const at = (list: number[], q: number) => list[Math.min(list.length - 1, Math.floor(list.length * q))], half = 0.5 / volume.res;
+	const all = Array.from({ length: slices.length }, (_, k) => {
+		const slice = slices[k];
+		if (!slice || slice.x.length < 4) return null;
+		for (const list of [slice.x, slice.y]) list.sort((a, b) => a - b);
+		return [at(slice.x, 0.93) + half, at(slice.y, 0.04) - half, at(slice.y, 0.96) + half];
+	});
+	// Thin ends are no block of their own.
+	const tall = Math.max(...all.map((v) => (v ? v[2] - v[1] : 0)));
+	let [from, to] = [0, all.length];
+	while (from < to && (!all[from] || all[from]![2] - all[from]![1] < 0.45 * tall)) from++;
+	while (to > from && (!all[to - 1] || all[to - 1]![2] - all[to - 1]![1] < 0.45 * tall)) to--;
+	const fit = (a: number, b: number) => {
+		const list = all.slice(a, b).filter((v): v is number[] => !!v), mean = [0, 1, 2].map((k) => list.reduce((sum, v) => sum + v[k], 0) / (list.length || 1));
+		return { mean, cost: list.reduce((sum, v) => sum + v.reduce((s, x, k) => s + (x - mean[k]) ** 2, 0), 0) };
+	};
+	let best: number[] = [from, to], least = fit(from, to).cost;
+	const least1 = Math.max(4, Math.round((to - from) * 0.22));
+	for (let a = from + least1; a <= to - least1; a++) {
+		const two = fit(from, a).cost + fit(a, to).cost + 3;
+		if (two < least) [least, best] = [two, [from, a, to]];
+		if (blocks > 2) for (let b = a + least1; b <= to - least1; b++) {
+			const three = fit(from, a).cost + fit(a, b).cost + fit(b, to).cost + 6;
+			if (three < least) [least, best] = [three, [from, a, b, to]];
+		}
+	}
+	if (best.length < 3) return null;
+	const wide = Math.round(fit(from, to).mean[0] * 2) % 2;
+	const out = best.slice(1).map((end, k): Box => {
+		const [x, y0, y1] = fit(best[k], end).mean, w = Math.max(2, 2 * Math.round((x * 2 - wide) / 2) + wide), bottom = Math.round(y0 * 2) / 2, h = Math.max(1, Math.round(y1 - bottom));
+		return { from: [middle - w / 2, bottom, low + best[k]], size: [w, h, end - best[k]] };
+	});
+	// The larger one reaches a pixel into its neighbour. What does not differ was no block.
+	if (out.slice(1).every(({ size, from: at }, k) => size[0] === out[k].size[0] && size[1] === out[k].size[1] && at[1] === out[k].from[1])) return null;
+	return out;
+}

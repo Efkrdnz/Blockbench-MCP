@@ -9,7 +9,7 @@ import { planBuild } from '../modeling/build.ts';
 import type { DraftCube } from '../modeling/draft.ts';
 import { cloudOf, reduce, sample } from './bake.ts';
 import { castAll } from './cast.ts';
-import { paintOn, pickTexture } from './colour.ts';
+import { fineOf, paintOn, pickTexture } from './colour.ts';
 import { compared, keep, kindOf, turningOf, type Memory } from './memory.ts';
 import type { Opened } from './open.ts';
 import { toBuild } from './plan.ts';
@@ -72,9 +72,9 @@ function isInside(snapshot: Snapshot, ref: string, uuid: string): boolean {
 function sketchSheets(opened: Opened, snapshot: Snapshot, change: ReturnType<typeof planBuild>['change'], flat: Extract<Creation, { kind: 'cube' }>[]): Sketch {
 	const cubes = flat.map(({ uuid, parent, fields }): DraftCube => ({ kind: 'cube', uuid, parent, ...structuredClone(fields), faces: Object.fromEntries((['north', 'east', 'south', 'west', 'up', 'down'] as FaceName[]).map((face) => [face, { uv: [0, 0, 0, 0], rotation: 0, cullface: '', tint: -1, ...fields.faces[face] }])) as DraftCube['faces'] }));
 	const like = asSnapshotCubes(snapshot, change.create, cubes);
-	const { pictures } = reduce(sample(opened, cloudOf(opened), like.snapshot, like.cubes), { ramps: 4 });
-	const known = pickTexture(snapshot), uuid = known?.uuid ?? randomUUID();
-	const layout = paintOn(snapshot, known, uuid, cubes.map((cube) => ({ cube, faces: pictures.get(cube.uuid) ?? {} })), new Set());
+	const known = pickTexture(snapshot), uuid = known?.uuid ?? randomUUID(), fine = fineOf(snapshot, known);
+	const { pictures } = reduce(sample(opened, cloudOf(opened), like.snapshot, like.cubes, fine), { ramps: 4 });
+	const layout = paintOn(snapshot, known, uuid, cubes.map((cube) => ({ cube, faces: pictures.get(cube.uuid) ?? {} })), new Set(), fine);
 	for (const one of flat) {
 		const cube = cubes.find((c) => c.uuid === one.uuid)!;
 		one.fields.uvOffset = cube.uvOffset;

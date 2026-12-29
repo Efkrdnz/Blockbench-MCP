@@ -100,6 +100,7 @@ const mesh = defineTool({
 			if (facts.open > 0.25) doubts.push(`${Math.round(facts.open * 100)}% of the surface has no inside at this size: thin sheets or an open shell. Such parts become planes or 1 px plates.`);
 			if (facts.enclosed > 0.15) doubts.push(`${Math.round(facts.enclosed * 100)}% of the inside was found only because no air gets in: the surface is broken or turned inside out in places. The shape is right, check for lumps.`);
 			if (!mesh.color && !images.some(Boolean) && mesh.materials.every(({ color }) => color.slice(0, 3).every((v) => Math.abs(v - color[0]) < 12))) doubts.push('The file has no colours. bb_cast colour would make it grey, so paint it yourself.');
+			if (opened.guessed?.length) guesses.push(`names from where the parts are: ${opened.guessed.join(', ')} (correct them)`);
 			const glowing = glows(opened);
 			if (glowing.length) doubts.push(`It glows in the file at ${glowing.map(({ part, color, at }) => `${part} (${color}, around ${at.join(', ')})`).join('; ')}. Afterwards bb_texture glow can do the same.`);
 			return {

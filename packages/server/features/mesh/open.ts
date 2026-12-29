@@ -2,8 +2,10 @@ import { ToolError, type Vec3 } from '@bbmcp/contract';
 import type { Detail } from '@bbmcp/quality';
 import { atomsOf, findTwins, likeness, readTags } from './atoms.ts';
 import type { Kind, Part } from './cast.ts';
-import type { Turning } from './frame.ts';
+import { pointOf, shapeOf, type Turning } from './frame.ts';
 import { contacts, groupAtoms, nameGroups, treeOf } from './group.ts';
+import { guessNames } from './guess.ts';
+import { isHead, splitHead } from './head.ts';
 import { setStage, shiftStage, transform, type Bitmap, type Placement, type Stage } from './stage.ts';
 import type { SourceMesh } from './source.ts';
 import { fill, gridFor, type Volume } from './volume.ts';
@@ -17,6 +19,10 @@ export interface Opened {
 	symmetric: boolean;
 	alike: number;
 	parts: Part[];
+	/** The level of detail it was opened for. */
+	detail: Detail;
+	/** Names that nobody gave: from where the parts are. */
+	guessed?: string[];
 	/** Index into parts per cell, -1 for air. */
 	at: Int16Array;
 }
@@ -59,7 +65,10 @@ export function openMesh(path: string, mesh: SourceMesh, images: (Bitmap | null)
 		};
 	});
 	if (symmetric) splitPairs(volume, parts, stage.middle);
-	const out: Opened = { path, place, stage, volume, symmetric, alike, parts, at: new Int16Array(volume.solid.length) };
+	const out: Opened = { path, place, stage, volume, symmetric, alike, parts, detail: options.detail, at: new Int16Array(volume.solid.length) };
+	if (options.kind === 'entity') out.guessed = guessNames(out);
+	const head = parts.find(isHead);
+	if (head) splitHead(out, head, options.detail);
 	relabel(out);
 	return out;
 }
@@ -68,7 +77,10 @@ function splitPairs(volume: Volume, parts: Part[], middle: number): void {
 	for (const part of parts.slice()) {
 		if (part.twin !== part.name || !part.parent || part.pivot) continue;
 		const x = (i: number) => ((i % volume.n[0]) + 0.5) / volume.res + volume.lo[0] - middle;
-		if (part.cells.filter((i) => Math.abs(x(i)) < 0.75).length > 0.04 * part.cells.length) continue;
+		// They may meet at their roots. What counts is that there is air between them further out.
+		const holder = parts.find(({ name }) => name === part.parent)!, home = shapeOf(volume, holder.cells).mean, far = (i: number) => Math.hypot(...pointOf(volume, i).map((v, k) => v - home[k]));
+		const outer = part.cells.slice().sort((a, b) => far(b) - far(a)).slice(0, part.cells.length >> 1), inner = (cells: number[]) => cells.filter((i) => Math.abs(x(i)) < 0.75).length / (cells.length || 1);
+		if (inner(part.cells) > 0.3 || inner(outer) > 0.04) continue;
 		const [left, right] = [`left_${part.name}`, `right_${part.name}`];
 		parts.splice(parts.indexOf(part), 1, { ...part, name: left, twin: right, cells: part.cells.filter((i) => x(i) < 0) }, { ...part, name: right, twin: left, cells: part.cells.filter((i) => x(i) >= 0) });
 		for (const other of parts) if (other.parent === part.name) other.parent = other.cells.reduce((sum, i) => sum + x(i), 0) < 0 ? left : right;

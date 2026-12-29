@@ -1,6 +1,8 @@
 import { boneTransforms, cubeTransform, faceCorners, FACES, type Cube, type FaceName, type Palette, type Ref, type Snapshot, type Vec3 } from '@bbmcp/contract';
 import type { Picture } from '../flat/drawing.ts';
 import { formatRgb, makeRamp, parseRgb, type Rgb } from '../texture/ramp.ts';
+import { clusters, finish, type Finish } from '../reference/finish.ts';
+import { pointOf, shapeOf } from './frame.ts';
 import { surfaceColor } from './picture.ts';
 import { cleanName } from './group.ts';
 import type { Opened } from './open.ts';
@@ -85,30 +87,70 @@ export interface FaceMap {
 	solid: Uint8Array;
 	/** Material of the file per pixel, -1 when guessed. */
 	stuff: Int16Array;
+	/** Texture pixels per model pixel. */
+	fine: number;
+	/** How somebody would draw this surface. */
+	kind: Exclude<Finish, 'picture'>;
+	/** 0 at the root to 1 at the tip, for horns. */
+	along?: Float32Array;
+}
+
+/** What a thing is decides which shapes its light is drawn in. */
+function kindOf(part: string): FaceMap['kind'] {
+	if (/horn|tusk|fang|claw|spike|spur|antler|talon|tooth|teeth/.test(part)) return 'horn';
+	if (/grip|handle|hilt|wrap/.test(part)) return 'wrap';
+	if (/guard|armou?r|plate|helmet|pommel|bolt|band|gear|rock|stone|base|metal|iron|steel/.test(part)) return 'planes';
+	return 'soft';
+}
+
+/** Small marks that stand out, eyes first of all: too small to win a pixel by majority, and the first thing anybody looks at. */
+function marksOf(opened: Opened, cloud: Cloud): Uint8Array {
+	const out = new Uint8Array(cloud.part.length), faces = opened.parts.map(({ name }, i) => (/head|face|skull|snout|eye/.test(name) ? i : -1)).filter((i) => i >= 0), wanted = new Set(faces);
+	if (!wanted.size) return out;
+	const groups = new Map<string, { list: number[]; lab: Lab }>(), labs = new Map<number, Lab>();
+	for (let i = 0; i < cloud.part.length; i++) {
+		if (!wanted.has(cloud.part[i])) continue;
+		const lab = toLab(cloud.color[i * 3], cloud.color[i * 3 + 1], cloud.color[i * 3 + 2]), key = lab.map((v) => Math.round(v / 0.09)).join(), group = groups.get(key) ?? { list: [], lab };
+		labs.set(i, lab);
+		group.list.push(i);
+		groups.set(key, group);
+	}
+	const total = [...groups.values()].reduce((sum, { list }) => sum + list.length, 0), large = [...groups.values()].filter(({ list }) => list.length > 0.06 * total);
+	for (const { list, lab } of groups.values()) {
+		// Points lie a quarter of a pixel apart. More than a dozen square pixels is no mark, a tenth of one is dirt.
+		const size = list.length * 0.24 ** 2 * 0.5;
+		if (size < 0.12 || size > 12 || list.length > 0.06 * total || large.some((other) => apart(other.lab, lab) < 0.22)) continue;
+		for (const i of list) out[i] = 1;
+	}
+	return out;
 }
 
 /** Colour of every texture pixel of these cubes, taken from the surface behind it. */
-export function sample(opened: Opened, cloud: Cloud, snapshot: Snapshot, cubes: Cube[]): FaceMap[] {
+export function sample(opened: Opened, cloud: Cloud, snapshot: Snapshot, cubes: Cube[], fine = 1): FaceMap[] {
+	const marks = marksOf(opened, cloud);
 	const bones = boneTransforms(snapshot), out: FaceMap[] = [], names = new Map(opened.parts.map((part, i) => [part.name, i]));
 	const boneName = new Map(snapshot.bones.map((bone) => [bone.ref, bone.name]));
 	const mean = opened.parts.map(() => [0, 0, 0, 0]), oneSided = snapshot.project.format === 'modded_entity';
 	for (let i = 0; i < cloud.part.length; i++) if (cloud.part[i] >= 0) for (let k = 0; k < 4; k++) mean[cloud.part[i]][k] += k < 3 ? cloud.color[i * 3 + k] : 1;
 	for (const cube of cubes) {
-		const turn = cubeTransform(snapshot, cube, bones), own = names.get((cube.parent && boneName.get(cube.parent)) || '') ?? -1;
+		const turn = cubeTransform(snapshot, cube, bones), bone = (cube.parent && boneName.get(cube.parent)) || '', guest = opened.parts.find((part) => part.inside === bone && (cube.name === part.name || cube.name.startsWith(`${part.name}_`))), own = names.get(guest?.name ?? bone) ?? -1;
 		const size = cube.to.map((v, k) => Math.round(v - cube.from[k])), flat = size.some((v) => v === 0);
 		for (const face of FACES) {
 			if (!cube.boxUv && !cube.faces[face].enabled) continue;
-			const [w, h] = face === 'up' || face === 'down' ? [size[0], size[2]] : face === 'east' || face === 'west' ? [size[2], size[1]] : [size[0], size[1]];
+			const [w, h] = (face === 'up' || face === 'down' ? [size[0], size[2]] : face === 'east' || face === 'west' ? [size[2], size[1]] : [size[0], size[1]]).map((v) => v * fine);
 			if (!w || !h) continue;
 			// Vanilla draws both sides of a plane into the same depth, and two painted ones flicker. One is seen from both.
 			if (flat && oneSided && (face === 'down' || face === 'south' || face === 'west')) continue;
 			const [a, b, , d] = faceCorners(cube, face, turn), across = b.map((v, k) => (v - a[k]) / w) as Vec3, down = d.map((v, k) => (v - a[k]) / h) as Vec3;
-			const normal: Vec3 = [down[1] * across[2] - down[2] * across[1], down[2] * across[0] - down[0] * across[2], down[0] * across[1] - down[1] * across[0]];
+			const normal = [down[1] * across[2] - down[2] * across[1], down[2] * across[0] - down[0] * across[2], down[0] * across[1] - down[1] * across[0]].map((v) => v * fine * fine) as Vec3;
 			const thick = face === 'up' || face === 'down' ? size[1] : face === 'east' || face === 'west' ? size[0] : size[2];
-			const map: FaceMap = { cube, face, w, h, rgb: new Float32Array(w * h * 3), solid: new Uint8Array(w * h).fill(1), stuff: new Int16Array(w * h).fill(-1) }, missing: number[] = [];
+			const map: FaceMap = { cube, face, w, h, rgb: new Float32Array(w * h * 3), solid: new Uint8Array(w * h).fill(1), stuff: new Int16Array(w * h).fill(-1), fine, kind: kindOf(own >= 0 ? opened.parts[own].name : cube.name) }, missing: number[] = [];
+			const reach = map.kind === 'horn' && own >= 0 ? spanOf(opened, own) : null;
+			if (reach) map.along = new Float32Array(w * h);
 			for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
 				const at = y * w + x, p = a.map((v, k) => v + across[k] * (x + 0.5) + down[k] * (y + 0.5)) as Vec3;
-				const color = texel(cloud, p, across, down, normal, own, flat ? (own >= 0 ? 7 : 1) : Math.max(1, Math.min(3.5, thick / 2 + 0.5)), flat);
+				if (reach) map.along![at] = Math.max(0, Math.min(1, Math.hypot(...p.map((v, k) => v - reach.root[k])) / reach.length));
+				const color = texel(cloud, marks, fine, p, across, down, normal, own, flat ? (own >= 0 ? 7 : 1) : Math.max(1, Math.min(3.5, thick / 2 + 0.5)), flat);
 				if (color) map.rgb.set(color.rgb, at * 3), (map.stuff[at] = color.stuff);
 				else if (flat) map.solid[at] = 0;
 				else missing.push(at);
@@ -120,14 +162,23 @@ export function sample(opened: Opened, cloud: Cloud, snapshot: Snapshot, cubes: 
 	}
 	return out;
 }
-function texel(cloud: Cloud, p: Vec3, across: Vec3, down: Vec3, normal: Vec3, own: number, deep: number, flat: boolean): { rgb: number[]; stuff: number } | null {
+/** Where a part begins and how far it goes. */
+function spanOf(opened: Opened, own: number): { root: Vec3; length: number } | null {
+	const part = opened.parts[own], holder = opened.parts.find(({ name }) => name === part.parent);
+	if (!holder?.cells.length || !part.cells.length) return null;
+	const home = shapeOf(opened.volume, holder.cells).mean, far = (p: Vec3, q: Vec3) => Math.hypot(...p.map((v, k) => v - q[k])), points = part.cells.map((i) => pointOf(opened.volume, i));
+	const root = points.reduce((a, b) => (far(b, home) < far(a, home) ? b : a)), length = Math.max(...points.map((p) => far(p, root)));
+	return length > 2 ? { root, length } : null;
+}
+function texel(cloud: Cloud, marks: Uint8Array, fine: number, p: Vec3, across: Vec3, down: Vec3, normal: Vec3, own: number, deep: number, flat: boolean): { rgb: number[]; stuff: number } | null {
 	for (const [wide, facing, same] of flat ? [[0.5, -2, own >= 0]] as const : [[0.5, 0.35, own >= 0], [0.8, 0.1, own >= 0], [0.6, 0.1, false], [1.3, -0.3, own >= 0]] as const) {
+		// `across` is as long as a texture pixel, `wide` counts in them.
 		const found: { i: number; depth: number }[] = [];
 		let top = -Infinity;
 		for (const i of around(cloud, p, Math.max(wide, deep))) {
 			if (same && cloud.part[i] !== own) continue;
 			const d = [cloud.at[i * 3] - p[0], cloud.at[i * 3 + 1] - p[1], cloud.at[i * 3 + 2] - p[2]];
-			if (Math.abs(d[0] * across[0] + d[1] * across[1] + d[2] * across[2]) > wide || Math.abs(d[0] * down[0] + d[1] * down[1] + d[2] * down[2]) > wide) continue;
+			if (Math.abs(d[0] * across[0] + d[1] * across[1] + d[2] * across[2]) * fine * fine > wide || Math.abs(d[0] * down[0] + d[1] * down[1] + d[2] * down[2]) * fine * fine > wide) continue;
 			const depth = d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2];
 			if (depth > (flat ? deep : 2.5) || depth < -deep) continue;
 			if (cloud.normal[i * 3] * normal[0] + cloud.normal[i * 3 + 1] * normal[1] + cloud.normal[i * 3 + 2] * normal[2] < facing) continue;
@@ -136,8 +187,10 @@ function texel(cloud: Cloud, p: Vec3, across: Vec3, down: Vec3, normal: Vec3, ow
 		}
 		if (!found.length) continue;
 		// A pixel of a leaf is there when half of it is covered, or the outline would grow by one all around.
-		if (flat && new Set(found.map(({ i }) => [across, down].map((axis) => Math.floor(((cloud.at[i * 3] - p[0]) * axis[0] + (cloud.at[i * 3 + 1] - p[1]) * axis[1] + (cloud.at[i * 3 + 2] - p[2]) * axis[2]) * 2.999 + 1.5)).join())).size < 4) continue;
+		if (flat && new Set(found.map(({ i }) => [across, down].map((axis) => Math.floor(((cloud.at[i * 3] - p[0]) * axis[0] + (cloud.at[i * 3 + 1] - p[1]) * axis[1] + (cloud.at[i * 3 + 2] - p[2]) * axis[2]) * fine * fine * 2.999 + 1.5)).join())).size < 4) continue;
 		const seen = found.filter(({ depth }) => flat || depth > top - 0.8).map(({ i }) => i), step = Math.max(1, Math.floor(seen.length / 24)), few = seen.filter((_, k) => k % step === 0);
+		const marked = seen.filter((i) => marks[i]);
+		if (marked.length > 0.22 * seen.length) return { rgb: [0, 1, 2].map((k) => marked.reduce((sum, i) => sum + cloud.color[i * 3 + k], 0) / marked.length), stuff: cloud.stuff[marked[0]] };
 		// The most typical colour, not the mean: an eye on fur stays an eye, and no colour is made up.
 		let best = few[0], least = Infinity;
 		for (const i of few) {
@@ -178,7 +231,7 @@ export interface Baked {
 }
 
 /** All colours down to a few ramps, in clean patches. */
-export function reduce(maps: FaceMap[], options: { ramps: number; names?: string[]; materials?: string[] }): Baked {
+export function reduce(maps: FaceMap[], options: { ramps: number; names?: string[]; materials?: string[]; raw?: boolean }): Baked {
 	// 1. Every pixel as Lab, thinned out into groups of nearly equal colours.
 	const labs = maps.map(({ rgb, w, h }) => Array.from({ length: w * h }, (_, i) => toLab(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2])));
 	const bins = new Map<string, { sum: Lab; count: number; stuff: number }>();
@@ -220,7 +273,8 @@ export function reduce(maps: FaceMap[], options: { ramps: number; names?: string
 				if (value < least) (least = value), (best = [a, b]);
 			}
 		});
-		if (!best || (least > 0.075 && groups.length <= options.ramps)) break;
+		// Dark iron on dark wood is iron, even when that makes one ramp more than asked for.
+		if (!best || (least > 0.075 && groups.length <= options.ramps) || (least > 0.095 && groups.length <= options.ramps + 2)) break;
 		const [a, b] = best as [Group, Group];
 		groups = [...groups.filter((g) => g !== a && g !== b), { sum: a.sum.map((v, k) => v + b.sum[k]) as Lab, count: a.count + b.count, low: Math.min(a.low, b.low), high: Math.max(a.high, b.high), stuff: new Map([...a.stuff, ...b.stuff].map(([key]) => [key, (a.stuff.get(key) ?? 0) + (b.stuff.get(key) ?? 0)])) }];
 	}
@@ -285,6 +339,15 @@ export function reduce(maps: FaceMap[], options: { ramps: number; names?: string
 		const shades = ramps.map(({ colors }) => colors.map((hex) => toLab(...(parseRgb(hex) as [number, number, number]))[0]));
 		const step = ramp.map((r, i) => shades[r].reduce((best, l, k) => (Math.abs(l - labs[m][i][0]) < Math.abs(shades[r][best] - labs[m][i][0]) ? k : best), 0));
 		for (let round = 0; round < 2; round++) calm(step, ramp, w, h);
+		if (!options.raw) for (const r of new Set(ramp)) {
+			// Sampled pixels are a small photo. Drawn, the same light becomes the few shapes that belong to the thing.
+			const on = Uint8Array.from(ramp, (v, i) => Number(v === r && solid[i])), count = on.reduce((sum, v) => sum + v, 0), scale = shades[r];
+			if (count < 8 * map.fine || w < 3 || h < 3 || scale.length < 3) continue;
+			const [dark, bright] = [scale[0], scale.at(-1)!], light = Float32Array.from(labs[m], ([l]) => Math.max(0, Math.min(1, (l - dark) / (bright - dark || 1))));
+			const metal = /iron|steel|metal|silver|gold|stone|rock|grey|black/.test(ramps[r].name), kind = map.kind === 'soft' && metal ? 'planes' : map.kind;
+			const rough = finish(kind, { w, h, on, light, fine: map.fine, ...(map.along ? { along: map.along } : {}) }, scale.length), drawn = kind === 'soft' ? clusters({ w, h, on }, rough, 5 * map.fine) : rough;
+			on.forEach((v, i) => v && (step[i] = drawn[i]));
+		}
 		const data = new Uint8Array(w * h * 4);
 		ramp.forEach((r, i) => solid[i] && data.set([...parseRgb(ramps[r].colors[step[i]]), 255], i * 4));
 		const own = pictures.get(cube.uuid) ?? {};
