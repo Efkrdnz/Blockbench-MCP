@@ -28,6 +28,12 @@ const SLACK = 0.35;
 const CUTS = /sword|blade|katana|odachi|sab(er|re)|scimitar|dagger|knife|cleaver|glaive|spear|scythe|sickle|(^|[^x])axe(?!l)|halberd|trident|lance|rapier|k[ıi]l[ıi][cç]|balta|han[cç]er|m[ıi]zrak|t[ıi]rpan|b[ıi][cç]a[kğ]/i;
 const BLUNT = /(^|[^a-z])(war_?hammer|hammer|great_?hammer|mace|club|staff|gun|cannon|rifle|pistol|crossbow|wand|orb|saw|shield|[cç]eki[cç]|g[üu]rz|t[üu]fek|kalkan|rack|stand|stone|table)/i;
 export const EFFECT = /lightning|spark|bolt|aura|glow|flame|smoke|trail|effect/i;
+const SHIELD = /shield|buckler|kalkan/i;
+/** A board to stand behind: wide both ways and thin by nature. It has no blade, and what is round on it is a disc, a rim or a boss. */
+export function isShield({ snapshot, brief, min, max }: Facts): boolean {
+	const names = [snapshot.project.name, ...snapshot.bones.map(({ name }) => name), ...snapshot.cubes.map(({ name }) => name), brief?.idea ?? ''].join(' '), [, across, long] = max.map((v, i) => v - min[i]).sort((a, b) => a - b);
+	return SHIELD.test(names) && across >= long * 0.4;
+}
 const PARTS: [SlimPart, RegExp][] = [
 	['claw', /claw|spike|fang|thorn|talon|tooth|teeth|barb/i],
 	['grip', /grip|handle|hilt|shaft|haft|wrap|pommel/i],
@@ -173,6 +179,7 @@ export const thickRule: Rule = {
 			// What a boss holds is often a slab, by hand as well: 5 of 9 measured ones. So only its thin parts are judged.
 			return sheets(facts);
 		}
+		if (isShield(facts)) return [];
 		const names = [snapshot.project.name, ...snapshot.bones.map(({ name }) => name), ...snapshot.cubes.map(({ name }) => name)].join(' ');
 		const says = `${names} ${facts.brief?.idea ?? ''}`;
 		if (!facts.brief?.forms?.some(({ section }) => section === 'flat') && (!CUTS.test(says) || BLUNT.test(names))) return [];

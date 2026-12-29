@@ -37,7 +37,7 @@ function plan(snapshot: Snapshot, asked: BuildInput): Plan {
 	const { exact, replace } = asked;
 	if (!asked.bones.length && !asked.cubes.length && !asked.chain.length && !asked.trim.length) throw new ToolError('BAD_INPUT', 'Nothing to build: bones, cubes, chain and trim are empty.');
 	const named = exact ? asked : plainNames(asked, snaps);
-	const { cubes: rows, aside } = spreadCubes(named.cubes);
+	const { cubes: rows, aside, swung } = spreadCubes(named.cubes);
 	const input = { ...named, cubes: rows, chain: spreadChains(named.chain) };
 	const chains = input.chain.map((item) => planChain(item, limits, snapshot.project.eulerOrder, snaps));
 	const bones = [...input.bones, ...chains.flatMap((chain) => chain.bones)], cubes = inOrder([...input.cubes, ...chains.flatMap((chain) => chain.cubes)]);
@@ -85,7 +85,7 @@ function plan(snapshot: Snapshot, asked: BuildInput): Plan {
 		}
 		const reuse = replace ? candidate(draft, item, listed, exact) : undefined;
 		const parent = parentFor(draft, item.bone, reuse);
-		const placed = placeCube(draft, item, snaps, given, !limits.angles), { size } = placed, from = add(placed.from, aside.get(item) ?? [0, 0, 0]);
+		const placed = placeCube(draft, item, snaps, given, !limits.angles), { size } = placed, from = add(swung.get(item)?.(placed.from) ?? placed.from, aside.get(item) ?? [0, 0, 0]);
 		const to = tidy(add(from, size));
 		const cube = reuse ?? draft.insert(draft.newCube({ name: item.name, parent, from, to }));
 		if (reuse) {

@@ -27,7 +27,7 @@ export const boneInput = z.strictObject({
 const repeat = z.strictObject({
 	count: z.number().int().min(2).max(32),
 	step: vec3.optional().describe('From one copy to the next'),
-	around: z.strictObject({ center: vec3, axis: z.enum(['x', 'y', 'z']), degrees: z.number().min(-1440).max(1440).default(360) }).optional().describe('A ring or an arch. The first copy stands where it is, the others turn around that point, 360 all the way round, less for an arch from the first to the last. Cubes: instead of `step`. Chains: thorns around a club, horns of a crown; together with `step` each copy also moves on along the body, a spiral (degrees 720: twice around). Where the target turns cubes by one axis only, chains take count 2 or 4'),
+	around: z.strictObject({ center: vec3, axis: z.enum(['x', 'y', 'z']), degrees: z.number().min(-1440).max(1440).default(360) }).optional().describe('A ring or an arch. The first copy stands where it is, with its own `rotation`, the others turn around that point, 360 all the way round, less for an arch from the first to the last. Cubes: instead of `step`. Chains: thorns around a club, horns of a crown; together with `step` each copy also moves on along the body, a spiral (degrees 720: twice around). Where the target turns cubes by one axis only, chains take count 2 or 4'),
 	longer: z.array(z.number().int().min(0).max(16)).min(1).max(32).optional().describe('Pixels added per copy, used in turn: [0, 1, 0, 2]. Grows away from what it stands on. Teeth, spines and fingers are never all equal'),
 	turn: vec3.optional().describe('Cubes: degrees from one copy to the next, the middle one keeps `rotation`: a fan'),
 	skip: z.array(z.number().int().min(1)).optional().describe('Copies left out, counted from 1: a missing tooth'),

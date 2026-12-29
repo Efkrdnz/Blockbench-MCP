@@ -29,6 +29,19 @@ describe('clean models', () => {
 		expect(say_(mixedWeapon(2)())).toEqual([]);
 		expect(say_(mixedWeapon(6)()).map(({ rule, refs }) => [rule, refs.length])).toEqual([['geo.thick', 1]]);
 	});
+	test('a shield is no weapon with a blade, and round on it means a disc', () => {
+		const make = (idea: string, handle = 3) => {
+			const s = build({ target: 'geckolib4.item', texture: 256, bones: [{ name: 'item', pivot: [0, 0, 0] }], parts: [
+				{ name: 'board', bone: 'item', from: [-12, 0, -2], size: [24, 24, 4] }, { name: 'rim_top', bone: 'item', from: [-8, 24, -3], size: [16, 3, 6] }, { name: 'rim_bottom', bone: 'item', from: [-8, -3, -3], size: [16, 3, 6] },
+				{ name: 'boss', bone: 'item', from: [-4, 8, -7], size: [8, 8, 5] }, { name: 'grip', bone: 'item', from: [-handle / 2, 3, 3], size: [handle, 18, 3] },
+			] });
+			s.meta.brief = { idea, forms: [{ part: 'board', section: 'flat' }, { part: 'rim', section: 'round' }, { part: 'boss', section: 'round' }, { part: 'grip', section: 'round' }] };
+			return review(s, { stage: 'final', rules: ['geo.thick', 'geo.flat_body'] }).findings.map(({ rule, message }) => `${rule} ${message}`);
+		};
+		expect(make('a round shield')).toEqual([]);
+		expect(make('ahşap kalkan', 6)).toEqual([expect.stringMatching(/^geo.flat_body grip/)]);
+		expect(make('a thing').length).toBeGreaterThan(0);
+	});
 	test('a low square pommel is looked at along the weapon, not along itself', () => {
 		const s = goodClub();
 		s.meta.brief!.forms = [{ part: 'collar', section: 'square' }];

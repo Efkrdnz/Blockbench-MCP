@@ -1,5 +1,5 @@
 import type { CubeFacts, Facts } from './facts.ts';
-import { declared, EFFECT, middle, nameOf, slices, type Section } from './slim.ts';
+import { declared, EFFECT, isShield, middle, nameOf, slices, type Section } from './slim.ts';
 import type { Finding, Rule } from './types.ts';
 import type { Vec3 } from './contract.ts';
 
@@ -76,7 +76,10 @@ export const bodyRule: Rule = {
 			const form = known.get(cube);
 			if (form) groups.set(form.part, { section: form.section, cubes: [...(groups.get(form.part)?.cubes ?? []), cube] });
 		}
-		const reach = facts.max.map((v, i) => v - facts.min[i]), out = [...plates(groups, reach.indexOf(Math.max(...reach))), ...rings(groups)];
+		const reach = facts.max.map((v, i) => v - facts.min[i]), shield = isShield(facts);
+		// The board, the rim and the boss of a shield are round from the front, not along a length. Only its handle is a body.
+		if (shield) for (const [part, { cubes }] of groups) { const spans = [0, 1, 2].map((i) => { const [from, to] = spanOf(cubes, i); return to - from; }).sort((a, b) => b - a); if (spans[0] < spans[1] * 2.5) groups.delete(part); }
+		const out = [...plates(groups, reach.indexOf(Math.max(...reach))), ...(shield ? [] : rings(groups))];
 		if (brief?.forms?.length) {
 			const lost = facts.stage === 'blockout' ? [] : brief.forms.filter(({ part }) => ![...known.values()].some((form) => form.part === part));
 			if (lost.length) out.push({ rule: 'geo.flat_body', severity: 'note', refs: [], message: `The brief says how ${lost.map(({ part }) => part).join(', ')} should be, but no bone or cube has such a name, so nobody can check it.`, fix: 'Name the bones after the parts in forms, or correct forms in bb_brief.' });
@@ -86,7 +89,7 @@ export const bodyRule: Rule = {
 		if (facts.kind === 'entity' || (facts.kind === 'block' && size <= 18)) return out;
 		if (brief && snapshot.meta.ext?.reference) out.push({
 			rule: 'geo.flat_body', severity: 'tell', refs: [], message: 'It is made from a picture, and nobody has decided yet which of its parts are flat and which are bodies. A picture does not show depth, so a club easily becomes a board.',
-			fix: 'Write it down with forms in bb_brief: flat for blades and axe heads, round or square for clubs, hammer heads, shafts and orbs, around for thorns and flanges on a body.',
+			fix: 'Write it down with forms in bb_brief: flat for blades and axe heads, round or square for clubs, hammer heads, shafts and orbs, around for thorns and flanges on a body. The board, rim and boss of a shield are flat.',
 		});
 		const names = [snapshot.project.name, ...snapshot.bones.map(({ name }) => name), ...snapshot.cubes.map(({ name }) => name)].join(' ');
 		if (BODIES.test(names) || BODIES.test(brief?.idea ?? '')) {

@@ -26,9 +26,9 @@ function beside({ size, rotation = [0, 0, 0], repeat }: CubeInput, index: number
 	return map3((i) => (tilt.length === 1 && i === tilt[0] && Math.abs(repeat!.step![i]) < size[i] && Math.hypot(...repeat!.step!) < reach ? ASIDE[index % ASIDE.length] : 0));
 }
 
-/** A row of teeth, ribs or rivets as ordinary cubes: name_1, name_2, ... `aside` is added after their places are on the grid. */
-export function spreadCubes(items: readonly CubeInput[]): { cubes: CubeInput[]; aside: Map<CubeInput, Vec3> } {
-	const aside = new Map<CubeInput, Vec3>();
+/** A row of teeth, ribs or rivets as ordinary cubes: name_1, name_2, ... `aside` is added after their places are on the grid, and `swung` says where a tilted copy of a ring lands. */
+export function spreadCubes(items: readonly CubeInput[]): { cubes: CubeInput[]; aside: Map<CubeInput, Vec3>; swung: Map<CubeInput, (from: Vec3) => Vec3> } {
+	const aside = new Map<CubeInput, Vec3>(), swung = new Map<CubeInput, (from: Vec3) => Vec3>();
 	const cubes = items.flatMap((item) => {
 		if (!item.repeat) return [item];
 		const { repeat: { count, step = [0, 0, 0] as Vec3, turn, around }, ...plain } = item;
@@ -41,16 +41,25 @@ export function spreadCubes(items: readonly CubeInput[]): { cubes: CubeInput[]; 
 			if (item.pivot) out.pivot = add(item.pivot, times(step, index));
 			if (around) {
 				if (item.rotation?.some((v, i) => v && AXES[i] !== around.axis)) throw new ToolError('BAD_INPUT', `${item.name}: a ring around ${around.axis} takes cubes that are tilted around ${around.axis} only.`);
-				out.pivot = around.center;
-				const each = around.degrees / (Math.abs(around.degrees) === 360 ? count : count - 1);
-				out.rotation = map3((i) => (AXES[i] === around.axis ? ((((item.rotation?.[i] ?? 0) + each * index + 540) % 360) + 360) % 360 - 180 : 0));
+				const each = around.degrees / (Math.abs(around.degrees) === 360 ? count : count - 1), tilt = item.rotation?.[AXES.indexOf(around.axis)] ?? 0;
+				if (!tilt) out.pivot = around.center;
+				else {
+					// Tilted where it stands first, then carried around the ring. Its own middle is its pivot.
+					delete out.pivot;
+					swung.set(out, (from) => {
+						const half = times(out.size, 0.5), about = item.pivot ?? add(from, half), middle = add(about, swing(add(add(from, half), times(about, -1)), around.axis, tilt)), way = add(middle, times(around.center, -1)), at = add(add(around.center, swing(way, around.axis, each * index)), times(half, -1));
+						const step = (tilt + each * index) % 90 ? 10 : 1;
+						return map3((i) => (AXES[i] === around.axis ? from[i] : Math.round(at[i] * step) / step));
+					});
+				}
+				out.rotation = map3((i) => (AXES[i] === around.axis ? (((tilt + each * index + 540) % 360) + 360) % 360 - 180 : 0));
 			}
 			aside.set(out, beside(item, index));
 			if (turn) out.rotation = add(item.rotation ?? [0, 0, 0], times(turn, index - (count - 1) / 2));
 			return out;
 		});
 	});
-	return { cubes, aside };
+	return { cubes, aside, swung };
 }
 const vectorOf = (way: ChainInput['direction']): Vec3 => (typeof way === 'string' ? map3((i) => (i === SIDE[way].axis ? SIDE[way].sign : 0)) : way);
 /** A way that points to a side is called by its name, because some targets know only those. */

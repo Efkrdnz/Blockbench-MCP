@@ -408,6 +408,11 @@ test('a ring and an arch turn around their centre', () => {
 	const middle = (name: string) => { const c = get(after, 'cubes', name), points = cubeCorners(c, cubeTransform(after, c)); return [0, 1].map((i) => Math.round(points.reduce((sum, p) => sum + p[i], 0) / 8 * 10) / 10 + 0); };
 	expect([middle('spoke_1'), middle('spoke_3'), middle('spoke_5')]).toEqual([[0, 14.5], [-6.5, 8], [0, 1.5]]);
 	expect([middle('stone_1'), middle('stone_3'), middle('stone_5')]).toEqual([[6.5, 8], [0, 14.5], [-6.5, 8]]);
+	// Tilted by itself, the first one stays where it was asked for as well: rivets on a rim, blades of a fan.
+	const tilted = build(mob(), { label: 'x', cubes: [{ name: 'spoke', from: [-1, 13, -1], size: [2, 3, 2], rotation: [0, 0, 30], repeat: { count: 8, around: { center: [0, 8, 0], axis: 'z' } } }, { name: 'hub', from: [-2, 6, 2], size: [4, 4, 2] }, { name: 'rivet', on: { cube: 'hub', side: 'front', shift: [5, 0, 0] }, size: [2, 2, 1], rotation: [0, 0, 45], repeat: { count: 4, around: { center: [0, 8, 0], axis: 'z' } } }] }).after;
+	const spot = (name: string) => { const c = get(tilted, 'cubes', name), points = cubeCorners(c, cubeTransform(tilted, c)); return [...[0, 1].map((i) => Math.round(points.reduce((sum, p) => sum + p[i], 0) / 8 * 10) / 10 + 0), c.rotation[2]]; };
+	expect(['spoke_1', 'spoke_3', 'spoke_5'].map(spot)).toEqual([[0, 14.5, 30], [-6.5, 8, 120], [0, 1.5, -150]]);
+	expect(['rivet_1', 'rivet_2', 'rivet_3', 'rivet_4'].map(spot).map(([x, y]) => [x, y])).toEqual([[5, 8], [0, 13], [-5, 8], [0, 3]]);
 });
 
 test('a border follows its plate, angle and all', () => {
