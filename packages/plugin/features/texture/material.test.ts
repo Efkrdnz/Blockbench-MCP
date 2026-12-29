@@ -4,7 +4,8 @@ import { describe, expect, test } from 'vitest';
 import { Colors } from './color.ts';
 import { Form } from './form.ts';
 import { MATERIALS } from './material.ts';
-import { applyOps, readPixel, type Bitmap, type PaintOp } from './ops.ts';
+import { FINE_TILES } from './fine.ts';
+import { applyOps, closeSeams, readPixel, type Bitmap, type PaintOp } from './ops.ts';
 import { sideSurface, type Side } from './side.ts';
 import { faceSurface, type Sheet, type Surface } from './surface.ts';
 import { TILES } from './tiles.ts';
@@ -26,15 +27,15 @@ function model(...boxes: { from: Vec3; to: Vec3; rotation?: Vec3 }[]): Snapshot 
 	});
 	return { ...fixture('creature'), bones: [], others: [], cubes: cubes.map((c) => ({ ...c, parent: null })) };
 }
-function painter(snapshot: Snapshot) {
-	const bitmap: Bitmap = { width: 256, height: 256, data: new Uint8ClampedArray(256 * 256 * 4) };
+function painter(snapshot: Snapshot, sheet: Sheet = SHEET) {
+	const bitmap: Bitmap = { width: sheet.width, height: sheet.height, data: new Uint8ClampedArray(sheet.width * sheet.height * 4) };
 	const colors = new Colors(PALETTE), form = new Form(snapshot), notes: string[] = [];
 	const known = new Map<Surface, { cube: Cube; face: FaceName }>();
 	const surfaceOf = (target: string) => {
 		const [name, face] = target.split('.') as [string, FaceName | 'all'];
 		const part = snapshot.cubes.find((c) => c.name === name)!;
 		return (face === 'all' ? FACES : [face]).flatMap((side) => {
-			const surface = faceSurface(part, side, SHEET);
+			const surface = faceSurface(part, side, sheet);
 			if (surface) known.set(surface, { cube: part, face: side });
 			return surface ?? [];
 		});
@@ -46,6 +47,7 @@ function painter(snapshot: Snapshot) {
 	const seenFrom = (side: Side, on: string[]) => sideSurface(side, on.flatMap(surfaceOf).map((surface) => ({ surface, plot: plot(surface)! })), form)!;
 	return {
 		notes, seenFrom,
+		seams: () => snapshot.cubes.forEach((part) => closeSeams(part, { face: (c, side) => surfaceOf(`${c.name}.${side}`)[0] ?? null, plot, form: () => form, colors, bitmap }, (at, color) => void bitmap.data.set(color, at * 4))),
 		paint: (...steps: PaintOp[]) =>
 			applyOps(steps, { bitmap, colors, notes, touched: new Set(), surfaces: (on, side) => (side ? [seenFrom(side, on)] : on.flatMap(surfaceOf)), form: () => form, plot, face: (part, side) => surfaceOf(`${part.name}.${side}`)[0] ?? null }),
 		/** Shade numbers from 1, 0 for empty. */
@@ -292,5 +294,86 @@ describe('drawn form', () => {
 			p.paint({ op: 'material', kind: 'wrap', on: ['c1.north'], ramp: 'hide', level: 4 });
 			expect(p.rows('c1.north')).toEqual([[4, 4, 4, 4, 4, 4], [2, 2, 2, 2, 2, 2]]);
 		}
+	});
+});
+
+describe('twice as fine', () => {
+	/** The same painter with two texture pixels per model pixel. */
+	const FINE: Sheet = { ...SHEET, width: 512, height: 512 };
+	const block = model({ from: [0, 0, 0], to: [16, 16, 16] });
+	const paint = (sheet: Sheet, step: Partial<PaintOp>) => {
+		const p = painter(block, sheet);
+		p.paint({ op: 'material', on: ['c1.all'], ramp: 'hide', level: 4, ...step });
+		return p.rows('c1.north');
+	};
+	/** Rows in which nearly everything is a dark joint. */
+	const joints = (rows: number[][]) => rows.filter((row) => row.filter((step) => step <= 2).length > row.length * 0.8).length;
+
+	test('every tile has a fine drawing of its own, not an enlarged one', () => {
+		for (const [name, tile] of Object.entries(FINE_TILES)) {
+			const { rows, run } = tile, coarse = TILES[name as keyof typeof TILES];
+			expect(new Set(rows.map((row) => row.length)).size, name).toBe(1);
+			expect(rows.join(''), name).toMatch(/^[DdlL.,'_]+$/);
+			expect(run, name).toBe(coarse.run);
+			expect(rows[0].length * rows.length, name).toBeGreaterThanOrEqual(coarse.rows.length * coarse.rows[0].length * 2);
+			const doubled = rows.every((row, y) => y % 2 === 0 || row === rows[y - 1]);
+			expect(doubled, name).toBe(false);
+		}
+	});
+	test('boards and bricks keep their size on the model', () => {
+		for (const kind of ['wood', 'bricks'] as const) expect(joints(paint(FINE, { kind })), kind).toBe(joints(paint(SHEET, { kind })));
+	});
+	test('no lonely pixels on large planes', () => {
+		for (const kind of ['metal', 'boulder', 'stone', 'bone', 'fur', 'leather'] as const) {
+			const rows = paint(FINE, { kind });
+			const alone = rows.flatMap((row, y) => row.filter((step, x) => x > 0 && y > 0 && [-1, 0, 1].every((dy) => [-1, 0, 1].every((dx) => (!dx && !dy) || (rows[y + dy]?.[x + dx] ?? -1) !== step)))).length;
+			expect(alone / (32 * 32), kind).toBeLessThan(0.01);
+		}
+	});
+	test('a contact shadow is as wide on the model as before', () => {
+		const step = model({ from: [0, 0, 0], to: [16, 4, 16] }, { from: [4, 4, 4], to: [12, 12, 12] });
+		for (const [sheet, far] of [[SHEET, 2], [FINE, 4]] as const) {
+			const p = painter(step, sheet);
+			p.paint({ op: 'fill', on: ['c1.up'], color: 'hide.5' }, { op: 'light', on: ['c1.up'], edges: 'none' });
+			const row = p.rows('c1.up')[p.rows('c1.up').length >> 1], wall = 4 * (sheet.width / 256);
+			expect(row[wall - 1]).toBeLessThan(5);
+			expect(row[wall - 1 - far]).toBe(5);
+		}
+	});
+});
+
+describe('fitting and seams', () => {
+	test('only the outermost cube of a blade gets the sharp border', () => {
+		// A thin edge in front of a thick bit, as on an axe.
+		const p = painter(model({ from: [7, 0, 2], to: [9, 16, 8] }, { from: [7.5, 1, 0], to: [8.5, 15, 2] }));
+		p.paint({ op: 'material', on: ['c1.all', 'c2.all'], kind: 'blade', ramp: 'hide', level: 3, edge: 'front' });
+		const brightest = (rows: number[][]) => Math.max(...rows[3]);
+		expect(brightest(p.rows('c2.west'))).toBe(5);
+		expect(brightest(p.rows('c1.west'))).toBeLessThan(5);
+	});
+	test('a pommel has a lit rim, a dark foot and three facets', () => {
+		const p = painter(model({ from: [0, 0, 0], to: [6, 3, 6] }));
+		p.paint({ op: 'material', kind: 'fitting', on: ['c1.all'], ramp: 'hide', level: 4 });
+		const [rim, middle, foot] = p.rows('c1.north');
+		expect(Math.min(...rim.slice(1, -1))).toBeGreaterThan(Math.max(...foot));
+		expect(middle[2]).toBeGreaterThan(middle[0]);
+		expect(middle[0]).toBeGreaterThan(middle[5]);
+	});
+	test('a sliver takes the shade that looks like the side beside it', () => {
+		// The upper piece is a hair narrower: 0.1 px of the lower one's top stays in sight.
+		const blade = model({ from: [0, 0, 0], to: [4, 6, 4] }, { from: [0.1, 6, 0.1], to: [3.9, 12, 3.9] });
+		const p = painter(blade);
+		p.paint({ op: 'fill', on: everything(blade), color: 'hide.5' });
+		p.seams();
+		// The top is lit fully, the sides at 60 or 80%: it has to be painted darker.
+		expect(Math.max(...p.rows('c1.up')[0], ...p.rows('c1.up').map((row) => row[0]))).toBeLessThan(5);
+		// What nobody sees keeps its colour: an animation may open it.
+		expect(p.rows('c1.up')[1][1]).toBe(5);
+		expect(p.rows('c1.north').flat().every((step) => step === 5)).toBe(true);
+		// A real ledge stays as it was painted.
+		const step = model({ from: [0, 0, 0], to: [8, 4, 8] }, { from: [2, 4, 2], to: [6, 8, 6] }), q = painter(step);
+		q.paint({ op: 'fill', on: everything(step), color: 'hide.5' });
+		q.seams();
+		expect(q.rows('c1.up')[0].every((shade) => shade === 5)).toBe(true);
 	});
 });

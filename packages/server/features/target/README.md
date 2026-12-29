@@ -52,6 +52,16 @@ lies on no face. `bb_texture glow` makes them.
 | `java_block.*`, Forge and NeoForge | `<texture>_emissive.png` | the export: faces with shining pixels are written a second time with the mask and `forge_data` / `neoforge_data` light 15 |
 | `java_block.*`, elsewhere | the same | nothing. The game has no such thing, and the answer says so |
 
+## Effects
+
+Parts of `bb_effect` are known by the note `ext.effects` in the project and by their names.
+
+- **Block and item models**: elements of a glowing effect get light 15, no shade, and the model `render_type` cutout. For Fabric the answer says that it does not shine.
+- **GeckoLib**: texture and mask are strips of the same size. Only the texture gets a `.mcmeta`; frames that are not square carry `width` and `height`.
+- **Entities of the game**: `<texture>_fx_1..N.png`, `<Name>EffectLayer.java` that changes the picture with the age of the entity, and the line that adds it.
+  The body's own texture is written without the pixels of the frames.
+- Effect planes count neither for the VoxelShape of a block nor as a free colour that somebody forgot.
+
 ## Display values
 
 `fit: handheld` starts from vanilla's `item/handheld` values: the fist closes at the same place, the blade points the same way,

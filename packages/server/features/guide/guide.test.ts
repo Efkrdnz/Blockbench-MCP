@@ -16,7 +16,7 @@ test.each(Object.entries({ ...MATERIALS, ...CUTOUTS }))('%s: both swatches are c
 
 test('without topics it lists them, and a project handle does no harm', async () => {
 	const { run } = fakeRunner(guide, fixture('creature'));
-	expect((await run('bb_guide', {})).text).toMatch(/Topics: design.*flat\.\nMaterials to paint: .*\nOutlines to draw: /);
+	expect((await run('bb_guide', {})).text).toMatch(/Topics: design.*flat.*effects.*\.\nMaterials to paint: .*\nOutlines to draw: /);
 	expect(await run('bb_guide', { topics: ['flat'], project: 'creature~123456' })).toMatchObject({ ok: true, text: expect.stringContaining('FLAT') });
 	expect((await run('bb_guide', { topics: ['flat'], colour: 'red' })).error!.code).toBe('BAD_INPUT');
 });

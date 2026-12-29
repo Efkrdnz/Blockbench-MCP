@@ -46,12 +46,12 @@ export default defineFeature({
 	},
 });
 
-function setBone(bone: BB.Group, fields: Partial<BoneFields>): void {
+export function setBone(bone: BB.Group, fields: Partial<BoneFields>): void {
 	if (fields.name !== undefined) bone.name = fields.name;
 	if (fields.pivot) bone.origin = [...fields.pivot];
 	if (fields.rotation) bone.rotation = [...fields.rotation];
 }
-function setCube(cube: BB.Cube, fields: Partial<CubeFields>): void {
+export function setCube(cube: BB.Cube, fields: Partial<CubeFields>): void {
 	// First, because it decides what the faces below mean.
 	if (fields.boxUv !== undefined) cube.box_uv = fields.boxUv;
 	for (const key of ['from', 'to', 'origin', 'rotation'] as const) if (fields[key]) cube[key] = [...fields[key]];
@@ -62,7 +62,7 @@ function setCube(cube: BB.Cube, fields: Partial<CubeFields>): void {
 	if (fields.shade !== undefined) cube.shade = fields.shade;
 	if (fields.faces) setFaces(cube, fields.faces);
 }
-function setFaces(cube: BB.Cube, faces: CubeFields['faces']): void {
+export function setFaces(cube: BB.Cube, faces: CubeFields['faces']): void {
 	for (const [name, data] of Object.entries(faces)) {
 		const face = cube.faces[name as FaceName];
 		if (data.uv) face.uv = [...data.uv];
@@ -73,7 +73,7 @@ function setFaces(cube: BB.Cube, faces: CubeFields['faces']): void {
 }
 
 /** A larger UV space with everything where it was. Each frame of an animated texture gets the new room at its right and lower edge. */
-function grow(project: BB.Project, [width, height]: [number, number]): void {
+export function grow(project: BB.Project, [width, height]: [number, number]): void {
 	const [oldWidth, oldHeight] = [project.texture_width, project.texture_height];
 	for (const texture of Texture.all) {
 		const fine = texture.canvas.width / oldWidth, frames = Math.max(1, Math.round(texture.canvas.height / (oldHeight * fine)));
@@ -102,17 +102,17 @@ function drawOn(texture: BB.Texture, patches: readonly Patch[], uvWidth: number)
 		surface.ctx.putImageData(old, 0, 0);
 		surface.offset = [0, 0];
 	}
-	for (const { x, y, w, h, rgba } of patches) {
+	for (const { x, y, w, h, rgba, fine: own = 1 } of patches) {
 		const small = Uint8ClampedArray.from(atob(rgba), (c) => c.charCodeAt(0)), large = new ImageData(w * fine, h * fine);
 		for (let row = 0; row < h * fine; row++) for (let col = 0; col < w * fine; col++) {
-			const from = (Math.floor(row / fine) * w + Math.floor(col / fine)) * 4;
+			const from = (Math.floor((row * own) / fine) * w * own + Math.floor((col * own) / fine)) * 4;
 			large.data.set(small.subarray(from, from + 4), (row * w * fine + col) * 4);
 		}
 		for (let frame = 0; frame < frames; frame++) surface.ctx.putImageData(large, x * fine, y * fine + (frame * height) / frames);
 	}
 	finish(texture, width, height);
 }
-function finish(texture: BB.Texture, width: number, height: number): void {
+export function finish(texture: BB.Texture, width: number, height: number): void {
 	texture.width = width;
 	texture.height = height;
 	texture.keep_size = true;

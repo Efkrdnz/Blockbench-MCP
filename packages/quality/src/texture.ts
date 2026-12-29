@@ -36,7 +36,9 @@ const density: Rule = {
 				limit: `${num(usual)} texture pixels per model pixel, like the rest`, fix: `Give each face a UV area of its own size: ${label(first)} is ${num(first.size[0])}x${num(first.size[1])}.`,
 			}));
 		}
-		if (usual > 1.01) out.push(find('uv.density', 'note', [], `The texture is ${num(usual)} times as fine as Minecraft's own.`, { measured: `${num(usual)} per px`, limit: '1', fix: 'Fine for a deliberate high resolution style. Next to vanilla it looks foreign: 1 texture pixel per model pixel blends in.' }));
+		// Asked for: nothing to say.
+		const wanted = (facts.snapshot.meta.brief as { pixels?: number } | undefined)?.pixels ?? 1;
+		if (usual > wanted + 0.01) out.push(find('uv.density', 'note', [], `The texture is ${num(usual)} times as fine as Minecraft's own.`, { measured: `${num(usual)} per px`, limit: '1', fix: 'Fine for a deliberate high resolution style, if the whole mod has it. Next to vanilla it looks foreign: 1 texture pixel per model pixel blends in.' }));
 		return out;
 	},
 };

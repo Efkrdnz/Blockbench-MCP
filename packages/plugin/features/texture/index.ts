@@ -5,7 +5,7 @@ import { createTexture, defineFeature, defineMethod, type MethodContext } from '
 import { hasFraction, sharedIslands, uvProblems, type UvProblem } from './check.ts';
 import { CLEAR, Colors, keyOf, parseHex, toHex, type Rgba } from './color.ts';
 import { Form, type Edges, type Plot } from './form.ts';
-import { applyOps, lightFace, readPixel, type Bitmap, type PaintOp } from './ops.ts';
+import { applyOps, closeSeams, lightFace, readPixel, type Bitmap, type Maker, type PaintOp } from './ops.ts';
 import { mirrorPairs, pack, projectedUv, type CubeUv } from './pack.ts';
 import { sideSurface, type Side } from './side.ts';
 import { netPicture, palettePicture, surfacePicture } from './picture.ts';
@@ -468,6 +468,29 @@ function countColors(bitmap: Bitmap): Map<number, { color: Rgba; count: number }
 	return out;
 }
 
+/** Thin lines between overlapping parts, where a material step of this call left them. What a hand painted is never touched. */
+function repairSeams(scene: ReturnType<typeof openScene>, snapshot: Snapshot, colors: Colors, bitmap: Bitmap, fresh: ReadonlyMap<number, Maker>): void {
+	const laid = [...fresh].filter(([, maker]) => maker === 'ground');
+	if (!laid.length) return;
+	const ground = new Set(laid.map(([at]) => at)), open = new Set<number>();
+	const painted: Cube[] = [];
+	for (const cube of snapshot.cubes) for (const face of FACES) {
+		const surface = scene.face(cube, face);
+		if (!surface) continue;
+		const narrow = scene.form().sliver(scene.plot(surface)!);
+		for (let y = 0; y < surface.height; y++) for (let x = 0; x < surface.width; x++) {
+			const at = surface.at(x, y);
+			if (!ground.has(at)) continue;
+			if (painted.at(-1) !== cube) painted.push(cube);
+			// Pixels that a twin shows openly stay.
+			if (!narrow(x, y)) open.add(at);
+		}
+	}
+	for (const cube of painted) closeSeams(cube, { face: scene.face, plot: scene.plot, form: scene.form, colors, bitmap }, (at, color) => {
+		if (ground.has(at) && !open.has(at)) bitmap.data.set(color, at * 4);
+	});
+}
+
 function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 	const targets = params.steps.flatMap((step) => step.on);
 	const scene = openScene(ctx, targets, params);
@@ -481,7 +504,7 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 	ctx.transact({ label: params.label, textures: [texture] }, () => {
 		const bitmap = readBitmap(texture, layer);
 		const original: Bitmap = { ...bitmap, data: bitmap.data.slice() };
-		const fresh = new Map<number, 'ground' | 'hand'>();
+		const fresh = new Map<number, Maker>();
 		applyOps(params.steps, {
 			bitmap, colors, touched, fresh, notes, legend: params.legend, plot: scene.plot, form: scene.form, face: scene.face,
 			surfaces: (on, side) => {
@@ -497,6 +520,7 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 				if (surface) lightFace(surface, scene.plot(surface)!, params.light, { form: scene.form, colors, bitmap }, done, (at, color) => void bitmap.data.set(color, at * 4), fresh);
 			}
 		}
+		repairSeams(scene, snapshot, colors, bitmap, fresh);
 		for (const at of [...touched]) if (keyOf(readPixel(bitmap, at)) === keyOf(readPixel(original, at))) touched.delete(at);
 		if (!touched.size) return;
 		const visible = layer && readBitmap(texture);
@@ -598,6 +622,8 @@ interface TextureParams {
 	name?: string;
 	size?: Vec2;
 	color?: string;
+	/** create: texture pixels per model pixel. */
+	density?: number;
 	parts?: string[];
 	/** import: PNG as base64. */
 	png?: string;
@@ -634,7 +660,8 @@ async function runTexture(params: TextureParams, ctx: MethodContext): Promise<Re
 		case 'create': {
 			const name = bareName(params.name ?? snapshot.project.name);
 			if (snapshot.textures.some((t) => bareName(t.name) === name)) throw new ToolError('BAD_INPUT', `There is already a texture called ${name}.`, 'Paint on it, or choose another name.');
-			const [width, height] = params.size ?? [snapshot.project.uvWidth, snapshot.project.uvHeight];
+			const density = params.density ?? (snapshot.meta.brief as { pixels?: number } | undefined)?.pixels ?? 1;
+			const [width, height] = params.size ?? [snapshot.project.uvWidth * density, snapshot.project.uvHeight * density];
 			if (width * snapshot.project.uvHeight !== height * snapshot.project.uvWidth) throw new ToolError('BAD_INPUT', `A ${width}x${height} texture does not have the shape of the ${snapshot.project.uvWidth}x${snapshot.project.uvHeight} UV space.`, 'Leave size out, or lay out the UVs in the size you want with bb_uv first.');
 			const color = params.color ? colors.parse(params.color) : CLEAR;
 			const pixels = new Uint8Array(width * height * 4);
