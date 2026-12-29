@@ -216,7 +216,7 @@ test('a sword reads as one clean blade: closed, outlines without steps, no flick
 	];
 	for (const [model, most] of [[block(), 13], [mob(), 22]] as const) for (const shape of shapes) {
 		const label = `${model.project.format} ${JSON.stringify(shape)}`, { after, text, snaps } = sword(model, shape);
-		expect(after.cubes.length, label).toBeLessThanOrEqual(most);
+		expect(after.cubes.length, label).toBeLessThanOrEqual(shape.curve && most === 13 ? 36 : most);
 		expect(after.cubes.every(({ name }) => /^blade_((edge|tip)_)?\d+$/.test(name)), label).toBe(true);
 		expect(text, label).toMatch(/^blade: \d+ cubes, \d+ for the back, \d+ for the edge/);
 		expect([text.includes('stays open'), snaps.list], label).toEqual([false, []]);
@@ -237,9 +237,19 @@ test('a sword reads as one clean blade: closed, outlines without steps, no flick
 	}
 });
 
+test('on a block a curved sword is an arc: one joint, and quarter pixels to one side below it and back above it', () => {
+	const shape = { length: 36, width: 4, curve: 7 }, { after } = chain(block(), { name: 'blade', at: [8, -10, 8], direction: 'top', toward: 'front', sword: shape });
+	const back = after.cubes.filter(({ name }) => /^blade_\d/.test(name));
+	expect(new Set(back.map((c) => c.rotation[0]))).toEqual(new Set([0, 22.5]));
+	expect(back.map((c) => c.rotation[0])).toEqual(back.map((c) => c.rotation[0]).sort((a, b) => a - b));
+	// The outline of the back stays by the curve that was asked for.
+	const { rows } = sideView({ ...after, cubes: back }, 0.5);
+	for (const { y, runs } of rows.filter((row) => row.y < 20)) expect(Math.abs(Math.max(...runs[0]) - (10 + 7 * ((y + 10) / 36) ** 2)), `at ${y}`).toBeLessThan(0.7);
+});
+
 test('a sword bends away from its edge, in one joint on a block and in many where angles are free', () => {
 	const backs = (s: Snapshot) => s.cubes.filter(({ name }) => /^blade_\d/.test(name)), shape = { length: 30, width: 4, curve: 5 };
-	expect(backs(sword(block(), shape).after).map((c) => c.rotation)).toEqual([[0, 0, 0], [22.5, 0, 0]]);
+	expect(backs(sword(block(), { ...shape, arc: false }).after).map((c) => c.rotation)).toEqual([[0, 0, 0], [22.5, 0, 0]]);
 	const angles = backs(sword(mob(), shape).after).map((c) => c.rotation[0]);
 	expect(angles.length).toBeGreaterThanOrEqual(5);
 	expect([...angles].sort((a, b) => a - b)).toEqual(angles);
