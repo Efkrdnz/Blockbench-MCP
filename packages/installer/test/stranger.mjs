@@ -101,6 +101,28 @@ async function installed(first) {
 	check(`Codex itself lists the tools (${codex.tools.length})`, codex.tools.includes('bb_status') && codex.tools.includes('bb_build'), JSON.stringify(codex));
 	check('Codex itself lists the skill', codex.skills.includes('blockbench-modeling'), JSON.stringify(codex.skills));
 }
+/** Unpacks the extension and starts it as Claude Desktop does, with a folder the user chose. */
+async function desktop() {
+	const file = readFileSync(join(app, 'Blockbench-MCP.mcpb'));
+	const folder = mkdtempSync(join(tmpdir(), 'extension-'));
+	for (let at = 0; file.readUInt32LE(at) === 0x04034b50; ) {
+		const [size, name] = [file.readUInt32LE(at + 18), file.readUInt16LE(at + 26)];
+		writeFileSync(join(folder, file.toString('utf8', at + 30, at + 30 + name)), file.subarray(at + 30 + name, at + 30 + name + size));
+		at += 30 + name + size;
+	}
+	const { mcp_config } = JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8')).server;
+	const child = spawn(process.execPath, mcp_config.args.map((arg) => arg.replace('${__dirname}', folder)), { cwd: tmpdir(), env: { ...env, BBMCP_ROOTS: folder }, stdio: ['pipe', 'pipe', 'inherit'] });
+	const answers = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+	const ask = async (id, method, params) => {
+		child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+		return JSON.parse((await answers.next()).value).result;
+	};
+	await ask(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'desktop', version: '1' } });
+	child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+	const { isError, content } = await ask(2, 'tools/call', { name: 'bb_status', arguments: {} });
+	child.kill();
+	return { fine: !isError, text: content?.[0]?.text };
+}
 async function gone(answer) {
 	check('uninstall says so', answer.text.includes('Program and plugin removed'), answer.text);
 	const claude = await tool('claude', 'mcp', 'list');
@@ -120,8 +142,12 @@ const uninstall = async () => {
 };
 const part = (title) => console.log(`\n== ${title}`);
 
-// Both programs make their files at the first start.
+// Both programs make their files at the first start. A person also says there that they trust the folder.
 await tool('claude', 'mcp', 'list');
+const settings = join(home, '.claude.json');
+const claude = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {};
+for (const folder of new Set([process.cwd(), process.cwd().replaceAll('\\', '/')])) (claude.projects ??= {})[folder] = { ...claude.projects[folder], hasTrustDialogAccepted: true };
+writeFileSync(settings, JSON.stringify(claude));
 mkdirSync(join(home, '.codex'), { recursive: true });
 check('a clean machine', !existsSync(join(home, '.blockbench-mcp')));
 
@@ -131,6 +157,9 @@ console.log(line);
 const first = await shell(line);
 console.log(first.text);
 await installed(first);
+
+const extension = await desktop();
+check('the extension for Claude Desktop reaches Blockbench', extension.fine, extension.text);
 
 part('Update: the same line again, with Blockbench open');
 const again = await shell(line);

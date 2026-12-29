@@ -55,7 +55,8 @@ async function install(): Promise<void> {
   - add its plugin${flag('no-geckolib') ? '' : ', and the GeckoLib plugin if it is missing,'} to Blockbench, which opens and closes once for that
   - add "${NAME}" and a skill for modelling to Claude Code and Codex, whichever you have
 It runs on this computer only and opens nothing to the network.\n`);
-	await ask('Press Enter to start, or close this window. ');
+	// Whoever pasted the line from the README has decided already.
+	if (!flag('go')) await ask('Press Enter to start, or close this window. ');
 
 	let binary = findBlockbench(env);
 	while (!binary && process.stdin.isTTY && !flag('yes')) {
@@ -109,8 +110,9 @@ It runs on this computer only and opens nothing to the network.\n`);
 }
 function finish(clients: ClientState[]): void {
 	if (failed) return say('\nNot finished: see the lines marked X.');
-	const restart = clients.some(({ state }) => state === 'added') ? 'Close and reopen it if it is running now. ' : '';
-	say(`\nDone. ${restart}Start your AI program in the folder of your mod and ask, for example:\n  "Look at what is open in Blockbench"`);
+	const names = clients.map(({ client }) => client).join(' or ') || 'your AI program';
+	const restart = clients.some(({ state }) => state === 'added') ? `If ${names} is running now, close it. ` : '';
+	say(`\nDone. ${restart}Start ${names} in the folder of your mod and ask, for example:\n  "Look at what is open in Blockbench"`);
 }
 
 function report(clients: ClientState[]): void {

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { buildInstaller } from '../../../packages/installer/build.mjs';
+import { connect } from '../harness/cdp.mjs';
 import { installBlockbench } from '../harness/install.mjs';
 import { freePort } from '../harness/launch.mjs';
 
@@ -112,6 +113,18 @@ test('install, repeat, check, repair, remove', async () => {
 	expect(existsSync(join(home, '.blockbench-mcp'))).toBe(false);
 	expect(JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8')).mcpServers).toEqual({ other: { type: 'stdio', command: 'x', args: [] } });
 	expect(readFileSync(join(home, '.codex', 'config.toml'), 'utf8')).toBe('');
+
+	// Blockbench takes the missing plugin off its list by itself, without a word to the user.
+	const port = await freePort();
+	const child = spawn(env.BBMCP_BLOCKBENCH, [...JSON.parse(env.BBMCP_BLOCKBENCH_ARGS), `--remote-debugging-port=${port}`], { env, stdio: 'ignore', detached: true });
+	const page = await connect(port);
+	const list = () => page.eval(() => localStorage.getItem('StateMemory.installed_plugins') ?? '[]');
+	for (let i = 0; i < 50 && (await list()).includes('blockbench_mcp'); i++) await wait(300);
+	expect(await list()).not.toContain('blockbench_mcp');
+	expect(page.dialogs).toEqual([]);
+	page.close();
+	child.unref();
+	await stopBlockbench();
 }, 240_000);
 
 test('an open Blockbench without the plugin is not closed under the user', async () => {

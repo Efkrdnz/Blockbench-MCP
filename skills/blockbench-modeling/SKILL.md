@@ -20,5 +20,6 @@ The tools explain themselves. This is the order that worked in trials, and where
 - A finding is a question, not an order. If following it makes the picture worse, keep the picture and say why with `bb_waive`.
 - A clean `bb_review` says nothing about taste. Judge the picture as a strict art director would.
 - Show the user a picture and ask before large changes to something they made.
+- No connection, or the user wants to update or remove these tools: `node ~/.blockbench-mcp/app/blockbench-mcp.mjs doctor`, `update` or `uninstall`. Tell the user to save first, Blockbench may have to be closed.
 
 If the `minecraft-mod-anti-ai` skills are installed, they cover the rest of the mod (code, names, texts, sounds); this one covers what happens in Blockbench.

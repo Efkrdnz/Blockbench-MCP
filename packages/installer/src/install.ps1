@@ -11,7 +11,7 @@
     [void][IO.Directory]::CreateDirectory($folder)
     [Net.WebClient]::new().DownloadFile("$from/Install-Blockbench-MCP.cmd", $file)
     $env:BBMCP_NO_PAUSE = '1'
-    & $file
+    & $file --go
   } finally {
     $env:BBMCP_NO_PAUSE = $pause
     if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder, $true) }
