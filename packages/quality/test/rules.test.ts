@@ -1,10 +1,10 @@
-import type { Snapshot, Vec3 } from '@bbmcp/contract';
+import type { Brief, Snapshot, Vec3 } from '@bbmcp/contract';
 import { cube, FIXTURES, fixture } from '@bbmcp/contract/fixtures';
 import { describe, expect, test } from 'vitest';
-import { covers, guessStage, keyOf, review, RULES } from '../src/index.ts';
+import { covers, DETAIL, guessStage, keyOf, LEVELS, review, RULES } from '../src/index.ts';
 import { strikingChain, stutterOf } from '../src/motion.ts';
 import { DEFECTS, goodFigure, goodFin, goodSprig, goodVanillaFin } from './defects.ts';
-import { build, lamp, toad, type PartSpec } from './samples.ts';
+import { build, lamp, toad, toadSpec, type PartSpec } from './samples.ts';
 
 const nameOf = (s: Snapshot, ref: string) => [...s.cubes, ...s.bones, ...s.textures, ...s.animations].find((item) => item.ref === ref)?.name;
 const say = (s: Snapshot, options = {}) => review(s, { stage: 'final', ...options }).findings.map((f) => `${f.severity} ${f.rule}: ${f.message}`);
@@ -37,6 +37,47 @@ describe('planted defects', () => {
 	});
 	test('every rule has a planted defect, and only known rules are planted', () => {
 		expect([...new Set(DEFECTS.map((d) => d.rule))].sort()).toEqual(RULES.map((r) => r.id).sort());
+	});
+});
+
+describe('level of detail', () => {
+	const at = (detail: string | undefined, cubes: number, limits?: Record<string, number>) => {
+		const spec = { ...toadSpec(), texture: 256 };
+		for (let i = spec.parts.length; i < cubes; i++) spec.parts.push({ name: `spine_${i}`, bone: 'body', from: [-6 + (i % 10), 10, -4 + Math.floor(i / 10)], size: [1, 1 + (i % 4), 1] });
+		const s = build(spec);
+		s.meta.brief = { idea: 'x', limits, ...(detail ? { detail } : {}) } as Brief;
+		return review(s, { stage: 'final', rules: ['geo.budget'] }).findings[0];
+	};
+	test('moves the number from which the count is worth a word, and nothing said is standard', () => {
+		expect(at(undefined, 38)).toBeUndefined();
+		expect(at(undefined, 45)!.limit).toBe('40');
+		expect(at('nonsense', 45)!.limit).toBe('40');
+		expect(at('plain', 30)!.message).toContain('Plain ones usually have 4 to 15');
+		expect(at('detailed', 90)).toBeUndefined();
+		expect(at('standard', 90)!.fix).toContain('detail: "detailed"');
+		expect(at('detailed', 100)!.fix).toContain('detail: "showpiece"');
+		expect(at('showpiece', 110)).toBeUndefined();
+		expect(at('showpiece', 30, { cubes: 20 })!.message).toContain('more than the brief agrees on');
+	});
+	test('levels only go up', () => {
+		for (const kind of ['entity', 'block', 'item'] as const) DETAIL.slice(1).forEach((level, i) => {
+			const [low, high] = [LEVELS[DETAIL[i]], LEVELS[level]];
+			expect(high.most[kind]).toBeGreaterThan(low.most[kind]);
+			expect(high.usual[kind][1]).toBeGreaterThan(low.usual[kind][1]);
+			expect(high.usual[kind][1]).toBeLessThanOrEqual(high.most[kind]);
+		});
+	});
+	test('plain boxes and single crumbs are fine where nobody asked for more', () => {
+		const figure = goodFigure();
+		expect(review(figure, { stage: 'final', rules: ['geo.bare_sides'] }).findings).toEqual([]);
+		const wart = DEFECTS.find((d) => d.what === 'warts instead of detail')!.make();
+		delete wart.meta.brief;
+		expect(new Set(review(wart, { stage: 'final', rules: ['geo.silhouette_useless'] }).findings.map((f) => f.severity))).toEqual(new Set(['note']));
+	});
+	test('a rim on a limb is no thin limb', () => {
+		const spec = toadSpec();
+		spec.parts.push({ name: 'head_mass', bone: 'head', from: [-4, 12, -10], size: [8, 10, 7] }, { name: 'left_rim', bone: 'left_front_leg', from: [-8, 0, -3], size: [1, 6, 1] });
+		expect(review(build(spec), { stage: 'final', rules: ['geo.thin_limb'] }).findings).toEqual([]);
 	});
 });
 

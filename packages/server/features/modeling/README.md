@@ -15,6 +15,7 @@ snapshot -> Draft -> tool logic changes the draft -> change() -> modeling.apply 
 | `joints.ts` | where a part turns |
 | `chain.ts` | horns, tails and branches: a bent, tapering row of cubes |
 | `blade.ts` | fangs, claws and tusks: two rows, back and edge, with smooth outlines |
+| `rows.ts` | `repeat` (rows, arches, rings) and `trim` (raised borders), written out as ordinary cubes |
 | `uv.ts` | what a new size does to the texture area |
 | `mirror.ts`, `names.ts` | the other side, and which name belongs to which side |
 | `snap.ts` | whole pixels, half-pixel positions, angles and bounds of the target |
@@ -44,6 +45,10 @@ If the model changes between reading and writing, the plugin answers `stale` and
   Such a box UV cube moves by 0.0001. Too little to see, so it is not reported.
 - **Replacing keeps twins.** The mirrored cubes of a rebuilt part are reshaped, not made anew, so they keep their UV.
 - **Blocks bend as far as they like, in steps of 22.5 degrees.** Beyond 45 the box lies on its side and turns by the rest.
+- **Rows are for detail that costs little.** `repeat` makes name_1, name_2, ... On another cube the whole row is centred. `longer` keeps teeth and spines uneven, `skip` leaves a gap.
+  Tilted copies that overlap share planes, so every second and third one sits 0.05 further along the tilt axis. In `around` the copies turn about one point.
+- **A border belongs to its plate.** `trim` copies angle and pivot of the cube, and its strips meet without overlapping. Outer sides run on flush.
+- **How many cubes is not decided here.** The level of detail in the brief is, and the quality rules hold the numbers.
 - **One voice per subject.** The number of cubes and empty names are judged by the quality rules only. A name that Java cannot
   use is changed and reported, never refused.
 - **`from` in bb_edit places a cube like bb_build does.** Its pivot comes along. A turned cube that only grows keeps its pivot.
@@ -56,7 +61,6 @@ If the model changes between reading and writing, the plugin answers `stale` and
 ## Not verified
 
 - Nothing was loaded in Minecraft. Whether a model works in game is for the export feature.
-- No AI has used the tools on its own yet. The descriptions were tried by hand only.
 - Meshes, texture meshes and armatures are moved and removed with their bone, but only locators were tested.
 
 ## Known limits

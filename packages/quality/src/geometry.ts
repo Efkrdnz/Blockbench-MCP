@@ -1,5 +1,6 @@
 import type { Bone, FaceName, Ref, Vec3 } from './contract.ts';
 import { apply, boneTransforms, FACES, rotation } from './contract.ts';
+import { DETAIL, detailOf, LEVELS } from './detail.ts';
 import { contains, dot, pointOn, type CubeFacts, type FaceFacts, type Facts } from './facts.ts';
 import { boxOf, outlines, overlapDepth, sharedPlanes, type Clash } from './space.ts';
 import type { Finding, Rule, Severity } from './types.ts';
@@ -36,6 +37,8 @@ function relief(cube: CubeFacts, cubes: readonly CubeFacts[]): number {
 	}));
 }
 const FLAT = 3;
+/** Share of such cubes that hand-made detailed models rarely pass. */
+const CRUMBS = 0.3;
 
 /** Cubes, and bones with cubes, that continue each other in one curve: horn, tail, blade. Their angles belong together. */
 function curves(facts: Facts): Set<Ref> {
@@ -59,21 +62,41 @@ function curves(facts: Facts): Set<Ref> {
 	return out;
 }
 
-/** Where a model of this kind starts to get busy. The one number for it: tools that talk about the count ask this rule. */
-const MOST = { entity: 40, block: 30, item: 30 };
+/** Where a model of this kind starts to get busy, at the level of detail the user asked for. The one voice for it: tools that talk about the count ask this rule. */
 const budget: Rule = {
 	id: 'geo.budget', area: 'geometry', severity: 'tell', from: 'blockout',
-	about: 'too many cubes for the kind of model',
+	about: 'too many cubes for the kind of model and the level of detail',
 	check(facts) {
-		const agreed = facts.limit('cubes'), count = facts.cubes.length;
-		const limit = typeof agreed === 'number' ? agreed : MOST[facts.kind];
+		const agreed = facts.limit('cubes'), count = facts.cubes.length, level = detailOf(facts.brief);
+		const limit = typeof agreed === 'number' ? agreed : LEVELS[level].most[facts.kind];
 		if (count <= limit) return [];
 		const share = outlineShare(facts);
 		const least = solid(facts).filter((cube) => share(cube) < 0.75 && relief(cube, facts.cubes) < FLAT).sort((a, b) => a.volume - b.volume);
+		const higher = DETAIL[DETAIL.indexOf(level) + 1];
+		const usual = level !== 'standard' ? `${level} ones usually have ${LEVELS[level].usual[facts.kind].join(' to ')}` : `Vanilla ${facts.kind === 'entity' ? 'mobs use 4 to 23' : 'blocks rarely need more than 16'}, and without a wish for more detail it stays calm up to about ${limit}`;
 		// No parts, so that this stays one finding, said once, while the count changes.
-		return [find('geo.budget', 'tell', [], typeof agreed === 'number' ? `${count} cubes, more than the brief agrees on.` : `${count} cubes. Vanilla ${facts.kind === 'entity' ? 'mobs use 4 to 23' : 'blocks rarely need more than 16'}, detailed ones by hand stay calm up to about ${limit}.`, {
+		return [find('geo.budget', 'tell', [], typeof agreed === 'number' ? `${count} cubes, more than the brief agrees on.` : `${count} cubes. ${usual[0].toUpperCase()}${usual.slice(1)}.`, {
 			measured: `${count} cubes`, limit: String(limit),
-			fix: `${least.length ? `Paint what adds nothing to the shape: ${names(least.map((c) => c.cube.name), 6)}. ` : 'Every cube shows in the outline or in relief, so cut none blindly; merge neighbours that form one shape. '}If the model needs them, agree on a number in the brief (limits.cubes).`,
+			fix: `${least.length ? `Paint what adds nothing to the shape: ${names(least.map((c) => c.cube.name), 6)}. ` : 'Every cube shows in the outline or in relief, so cut none blindly; merge neighbours that form one shape. '}${typeof agreed !== 'number' && higher ? `If the user asked for more detail than "${level}", set detail: "${higher}" in the brief. ` : ''}If the model needs them, agree on a number there (limits.cubes).`,
+		})];
+	},
+};
+
+/** A side that nothing covers and nothing stands on. */
+const bareSides: Rule = {
+	id: 'geo.bare_sides', area: 'geometry', severity: 'tell', from: 'form',
+	about: 'large plain boxes on a model that was meant to be detailed',
+	check(facts) {
+		const level = detailOf(facts.brief), limit = LEVELS[level].bare?.[facts.kind];
+		if (!limit) return [];
+		const surface = facts.cubes.flatMap((cube) => cube.faces).reduce((sum, face) => sum + face.area * face.exposed, 0);
+		const bare = solid(facts).filter((cube) => !cube.overlay).flatMap((cube) => cube.faces).filter((face) => face.exposed >= 0.9 && face.normal[1] > -0.7).sort((a, b) => b.area - a.area).slice(0, 4);
+		const share = bare.reduce((sum, face) => sum + face.area, 0) / surface;
+		if (share <= limit) return [];
+		// No parts, for the same reason as the budget: while the model grows this stays one finding.
+		return [find('geo.bare_sides', 'tell', [], `The brief says ${level}, but four plain sides make up ${num(share * 100, 0)}% of what can be seen: ${names(bare.map((face) => `${face.cube.cube.name} ${face.face} ${num(face.size[0])}x${num(face.size[1])}`))}.`, {
+			measured: `${num(share * 100, 0)}%`, limit: `${num(limit * 100, 0)}%`,
+			fix: 'Break these up with form that has a reason: split at a joint, taper in two steps, a plate, strap or rim 1 px proud. No warts or loose bits.',
 		})];
 	},
 };
@@ -86,13 +109,19 @@ const useless: Rule = {
 		const share = outlineShare(facts), curved = curves(facts);
 		const total = facts.cubes.reduce((sum, cube) => sum + cube.volume, 0);
 		const wrapped = (cube: CubeFacts) => facts.cubes.some((other) => other !== cube && other.overlay && cube.corners.every((corner) => contains(other, corner, 0.01)));
-		return solid(facts).filter((cube) => cube.opaque && !cube.overlay && !curved.has(cube.ref) && !wrapped(cube) && share(cube) < 0.75).flatMap((cube) => {
+		const found = solid(facts).filter((cube) => cube.opaque && !cube.overlay && !curved.has(cube.ref) && !wrapped(cube) && share(cube) < 0.75).flatMap((cube) => {
 			const shown = cube.faces.reduce((sum, face) => sum + face.exposed * face.area, 0);
 			if (shown < 0.5) return [find('geo.silhouette_useless', 'tell', [cube.ref], `${cube.cube.name} (${dims(cube)}) is completely inside other cubes. Nobody can see it.`, { fix: 'Delete it.' })];
 			// Large cubes hidden behind others in outline (a body under wings) still carry the model. Small ones are decoration.
 			if (cube.volume > total * 0.05 || relief(cube, facts.cubes) >= FLAT) return [];
 			return [find('geo.silhouette_useless', 'note', [cube.ref], `${cube.cube.name} (${dims(cube)}) shows neither in the outline nor in relief.`, { fix: 'Paint it onto the cube behind it, or make it bigger so that it earns its place.' })];
 		});
+		// More detail is no licence for crumbs. One or two do no harm on a large model, a quarter of it is clutter.
+		const crumbs = found.filter(({ severity }) => severity === 'note');
+		if (!LEVELS[detailOf(facts.brief)].bare || crumbs.length < 8 || crumbs.length <= facts.cubes.length * CRUMBS) return found;
+		return [...found.filter((f) => !crumbs.includes(f)), find('geo.silhouette_useless', 'tell', crumbs.flatMap(({ refs }) => refs), `${crumbs.length} of ${facts.cubes.length} cubes show neither in the outline nor in relief: ${names(crumbs.map(({ refs }) => facts.byCube.get(refs[0])!.cube.name), 6)}. That is clutter, not detail.`, {
+			measured: `${num((crumbs.length / facts.cubes.length) * 100, 0)}%`, limit: `${CRUMBS * 100}%`, fix: 'Paint them, or merge several into one form that stands at least 1 px proud and 3 px wide.',
+		})];
 	},
 };
 
@@ -357,13 +386,41 @@ const thinLimb: Rule = {
 	check(facts) {
 		if (facts.kind !== 'entity') return [];
 		const height = facts.max[1] - facts.min[1];
-		const thin = facts.snapshot.bones.filter((bone) => LIMB.test(plainName(bone.name))).flatMap((bone) => facts.inBone.get(bone.ref) ?? []).filter((cube) => {
+		// The rim of a plate is no limb: only the largest box of a bone says how thick the arm is.
+		const main = facts.snapshot.bones.filter((bone) => LIMB.test(plainName(bone.name))).flatMap((bone) => (facts.inBone.get(bone.ref) ?? []).filter((cube) => !cube.plane).sort((a, b) => b.volume - a.volume).slice(0, 1));
+		const thin = main.filter((cube) => {
 			const [a, b, c] = [...cube.size].sort((x, y) => x - y);
-			return !cube.plane && height >= 20 && b < 2 && c >= 6 && a > 0;
+			return height >= 20 && b < 2 && c >= 6 && a > 0;
 		});
 		return thin.length ? [find('geo.thin_limb', 'tell', thin.map((c) => c.ref), `Limbs thinner than any large vanilla mob has: ${names(thin.map((c) => `${c.cube.name} ${dims(c)}`))}.`, { limit: '2 px', fix: 'Make them 3 or 4 px thick. Chunky limbs are what reads as Minecraft.' })] : [];
 	},
 };
+const slabLimb: Rule = {
+	id: 'geo.slab_limb', area: 'geometry', severity: 'tell', from: 'form',
+	about: 'a thigh or shoulder that is a flat plate against the body',
+	check(facts) {
+		if (facts.kind !== 'entity') return [];
+		const boxes = solid(facts).filter((cube) => !cube.overlay);
+		const limbs = facts.snapshot.bones.filter((bone) => LIMB.test(plainName(bone.name))).flatMap((bone) => facts.inBone.get(bone.ref) ?? []);
+		const found = limbs.flatMap((cube) => cube.plane || cube.overlay ? [] : cube.faces.flatMap((face) => {
+			// The side that looks away from the body, upright, large and with nothing on it.
+			if (face.area < 40 || Math.min(...face.size) < 5 || face.exposed < 0.9 || Math.abs(face.normal[1]) > 0.5) return [];
+			for (const body of boxes) {
+				if (limbs.includes(body) || body.volume < cube.volume * 2) continue;
+				const depths = SPOTS.map(([s, t]) => { const at = pointOn(face, s, t); return PROUD.find((d) => contains(body, at.map((v, i) => v - face.normal[i] * d) as Vec3)); }).filter((d) => d !== undefined);
+				const proud = depths.reduce((sum, d) => sum + d, 0) / depths.length;
+				if (depths.length >= 5 && proud < 1.75) return [{ cube, face, body, proud }];
+			}
+			return [];
+		}));
+		return found.map(({ cube, face, body, proud }) => find('geo.slab_limb', 'tell', [cube.ref], `${cube.cube.name} (${dims(cube)}) lies on ${body.cube.name} like a plate: a plain side of ${num(face.size[0])}x${num(face.size[1])} px, ${num(proud, 1)} px in front of the body.`, {
+			measured: `${num(proud, 1)} px`, limit: '2 px',
+			fix: 'Give the thigh or shoulder a form of its own: 2 to 3 px proud of the body, turned 10 to 20 degrees along the leg, narrower towards the knee, with its lower half clear of the belly. A chain going down with two or three segments does that in one go. Or let the leg start under the body, as vanilla cows and pigs do.',
+		}));
+	},
+};
+const SPOTS = [0.2, 0.5, 0.8].flatMap((s) => [0.2, 0.5, 0.8].map((t) => [s, t] as const));
+const PROUD = [0.05, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const smallHead: Rule = {
 	id: 'geo.small_head', area: 'geometry', severity: 'tell', from: 'blockout',
 	about: 'realistic instead of Minecraft proportions on a two-legged figure',
@@ -432,7 +489,10 @@ export function jointOf(facts: Facts, bone: Bone, own: CubeFacts[]): Vec3 | null
 			const volume = lo.reduce((product, v, i) => product * (Math.max(0, hi[i] - v) + 0.1), 1);
 			if (!best || volume > best.volume) best = { volume, centre: lo.map((v, i) => Math.round((v + hi[i])) / 2) as Vec3 };
 		}
-		return best?.centre ?? null;
+		if (!best) return null;
+		// A jaw in the middle may touch most on one cheek. Its hinge is in the middle all the same.
+		const middle = (Math.min(...own.map((c) => c.min[0])) + Math.max(...own.map((c) => c.max[0]))) / 2;
+		return Math.abs(middle - mirrorPlane(facts)) < 0.6 ? [Math.round(middle * 2) / 2, best.centre[1], best.centre[2]] : best.centre;
 	}
 	return null;
 }
@@ -459,4 +519,4 @@ const naming: Rule = {
 	},
 };
 
-export const geometryRules: Rule[] = [bounds, zfight, angles, budget, useless, subpixel, manyAngles, floating, sameSize, thinLimb, smallHead, pivots, naming, symmetry];
+export const geometryRules: Rule[] = [bounds, zfight, angles, budget, useless, subpixel, manyAngles, floating, sameSize, bareSides, thinLimb, slabLimb, smallHead, pivots, naming, symmetry];

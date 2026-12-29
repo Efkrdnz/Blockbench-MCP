@@ -340,6 +340,40 @@ test.each(['vanilla_entity.1_20_1', 'vanilla_entity.1_21_1', 'geckolib4.block', 
 	expect(shape(await snapshot())).toEqual(shape(before));
 });
 
+test('detail: rows, borders and rings arrive as planned, and the level in the brief moves the checks', async () => {
+	await fresh();
+	const brief = await rig.tool('bb_brief', { idea: 'An old boar in plates', detail: 'showpiece', stage: 'form' });
+	expect(brief.text).toMatch(/Detail showpiece[^]*above 220/);
+	const empty = await model();
+	const built = await rig.tool('bb_build', {
+		label: 'plated leg',
+		bones: [{ name: 'body' }],
+		cubes: [
+			{ name: 'torso', bone: 'body', from: [-6, 12, -8], size: [12, 10, 16] },
+			{ name: 'spine', bone: 'body', on: { cube: 'torso', side: 'top', shift: [0, -1, 0] }, size: [2, 4, 3], rotation: [-30, 0, 0], repeat: { count: 4, step: [0, 0, 2.5], longer: [1, 3, 2, 0] } },
+			{ name: 'left_plate', bone: 'left_shoulder', on: { cube: 'left_shoulder', side: 'left', shift: [1, 2, 0] }, size: [3, 5, 9], mirror: true },
+			{ name: 'halo', bone: 'body', from: [-2.5, 23, 7], size: [5, 2, 2], repeat: { count: 8, around: { center: [0, 18, 8], axis: 'z' } } },
+		],
+		chain: [{ name: 'left_leg', bone: 'body', at: [-5, 17, -4], direction: 'bottom', toward: 'back', edge: 'center', bones: true, mirror: true, segments: [{ name: 'left_shoulder', length: 9, width: 5, depth: 7, bend: 15 }, { name: 'left_shin', length: 9, width: 4, depth: 4, bend: -20 }] }],
+		trim: [{ name: 'left_rim', cube: 'left_plate', side: 'left', edges: ['bottom', 'front', 'back'], mirror: true }],
+	});
+	expect(built.envelope.ok).toBe(true);
+	const s = await snapshot(), all = (word: RegExp) => s.cubes.filter((c) => word.test(c.name));
+	expect([all(/^spine_/), all(/^halo_/), all(/_rim_/), all(/_plate$/)].map((list) => list.length)).toEqual([4, 8, 6, 2]);
+	expect((await rig.tool('bb_review', { rules: ['geo.zfight', 'geo.floating', 'geo.thin_limb', 'geo.slab_limb'], notes: false })).text).toContain('0 errors, 0 tells');
+	await picture('detail', { yaw: 40, show: 'clay' });
+	const after = await model();
+	await rig.tool('bb_undo');
+	expect(await model()).toEqual(empty);
+	await rig.tool('bb_undo', { direction: 'redo' });
+	expect(await model()).toEqual(after);
+	// Sixty small plates: nothing to say for a showpiece, a question for a model without such a wish.
+	const scales = { label: 'scales', cubes: Array.from({ length: 60 }, (_, i) => ({ name: `scale_${i}`, bone: 'body', from: [-6 + (i % 6) * 2, 22, -8 + Math.floor(i / 6) * 1.5], size: [2, 1 + (i % 3), 1] })) };
+	expect((await rig.tool('bb_build', scales)).text).not.toContain('geo.budget');
+	await rig.tool('bb_brief', { detail: 'standard' });
+	expect((await rig.tool('bb_review', { rules: ['geo.budget'] })).text).toMatch(/geo.budget[^]*detail: "detailed"/);
+});
+
 test('200 cubes: building, editing, mirroring and measuring stay quick', async () => {
 	await fresh();
 	const cubes = Array.from({ length: 100 }, (_, i) => ({ name: `left_scale_${i}`, bone: 'left_side', from: [-2 * (1 + (i % 5)), 2 * Math.floor(i / 25), 2 * (Math.floor(i / 5) % 5)], size: [2, 2, 2] }));

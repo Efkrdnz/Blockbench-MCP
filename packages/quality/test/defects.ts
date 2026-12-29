@@ -1,4 +1,4 @@
-import type { Snapshot } from '@bbmcp/contract';
+import type { Brief, Snapshot } from '@bbmcp/contract';
 import { byHand, build, dice, lampSpec, RAMPS, shade, toadSpec, type ModelSpec, type Painter } from './samples.ts';
 
 export interface Defect {
@@ -45,6 +45,8 @@ const figure = (head: [number, number, number], legs: number, arm = 4): ModelSpe
 		{ name: 'left_leg', bone: 'left_leg', from: [-4, 0, -2], size: [4, legs, 4] }, { name: 'right_leg', bone: 'right_leg', from: [0, 0, -2], size: [4, legs, 4], skin: 'left_leg' },
 	],
 });
+/** The same model with a wish for more or less detail in its brief. */
+const atLevel = (detail: string, make: () => Snapshot) => after(make, (s) => void (s.meta.brief = { idea: 'x', ...s.meta.brief, detail } as Brief));
 export const goodFigure = () => build(figure([8, 8, 8], 12));
 
 /** A fin on the back of the toad, drawn: its tip leans back, and from behind it is the mirror image. `x` counts from the front edge. */
@@ -98,6 +100,9 @@ export const DEFECTS: Defect[] = [
 	{ rule: 'geo.floating', what: 'a horn in the air', on: ['horn'], severity: 'tell', make: toadWith((s) => void s.parts.push({ name: 'horn', bone: 'head', from: [-1, 14, -8], size: [2, 3, 2] })) },
 	{ rule: 'geo.same_size', what: 'a stack of equal boxes', on: ['box_0'], severity: 'tell', make: () => build({ target: 'geckolib4.entity', bones: [{ name: 'body', pivot: [0, 0, 0] }], parts: Array.from({ length: 6 }, (_v, i) => ({ name: `box_${i}`, bone: 'body', from: [(i % 2) * 4 - 4, Math.floor(i / 2) * 4, -2], size: [4, 4, 4 + (i % 2)] })) }) },
 	{ rule: 'geo.thin_limb', what: 'arms like sticks', on: ['left_arm', 'right_arm'], severity: 'tell', make: () => build(figure([8, 8, 8], 12, 1)) },
+	{ rule: 'geo.bare_sides', what: 'four big boxes that were meant to be detailed', on: [], severity: 'tell', make: atLevel('detailed', goodFigure) },
+	{ rule: 'geo.slab_limb', what: 'a thigh that lies on the flank', on: ['left_back_leg'], severity: 'tell', make: toadWith((s) => void Object.assign(part(s, 'left_back_leg'), { from: [-6, 1, 0], size: [4, 8, 8] })) },
+	{ rule: 'geo.silhouette_useless', what: 'warts instead of detail', on: ['wart_0', 'wart_9'], severity: 'tell', make: atLevel('showpiece', toadWith((s) => { for (let i = 0; i < 10; i++) s.parts.push({ name: `wart_${i}`, bone: 'body', from: [4.3, 7 + (i % 2) * 2, -3 + Math.floor(i / 2) * 2], size: [1, 1, 1] }); })) },
 	{ rule: 'geo.small_head', what: 'a head like a real person', on: ['head'], severity: 'tell', make: () => build(figure([5, 5, 5], 18)) },
 	{ rule: 'rig.pivot', what: 'a pivot that was never set', on: ['tail'], severity: 'tell', make: toadWith((s) => void (s.bones!.find((b) => b.name === 'tail')!.pivot = [0, 0, 0])) },
 	{ rule: 'rig.pivot', what: 'a leg that turns around its middle', on: ['left_arm'], severity: 'tell', make: () => { const spec = figure([8, 8, 8], 12); spec.bones!.find((b) => b.name === 'left_arm')!.pivot = [-6, 18, 0]; part(spec, 'torso').from = [-4, 20, -2]; part(spec, 'torso').size = [8, 4, 4]; return build(spec); } },
