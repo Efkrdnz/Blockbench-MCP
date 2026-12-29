@@ -128,3 +128,21 @@ test('two texture pixels per model pixel: faces, material and light follow the f
 	expect(rows).toHaveLength(20);
 	expect((await rig.tool('bb_uv', { action: 'view' })).text).toContain('2 texture pixels per unit');
 });
+
+test('what a hand painted stays, also beside overlapping parts, and only named faces are reported', async () => {
+	await rig.tool('bb_project', { action: 'new', name: 'seam', target: 'geckolib4.item', texture_size: [64, 64] });
+	await rig.tool('bb_build', { label: 'blade', cubes: [{ name: 'low', from: [-2, 0, -2], size: [4, 6, 4] }, { name: 'high', from: [-1.9, 6, -1.9], size: [3.8, 6, 3.8] }] });
+	await rig.tool('bb_uv', { action: 'pack', size: [64, 64] });
+	await rig.tool('bb_palette', { ramps: [{ name: 'steel', base: '#8a929c', shades: 6, contrast: 'medium' }, { name: 'gold', base: '#c09040', shades: 6 }] });
+	await rig.tool('bb_texture', { action: 'create', name: 'seam', density: 2 });
+	await rig.tool('bb_paint', { label: 'ground', light: 'hard', steps: [{ op: 'material', on: ['low.all', 'high.all'], kind: 'metal', ramp: 'steel', level: 4 }] });
+	const rows = async () => (await rig.tool('bb_texture', { action: 'view', parts: ['low.up'], grid: true })).text.split('\n').filter((line) => /^\s+[a-z]{8}$/.test(line)).map((line) => line.trim());
+	// By light the thin strip is far brighter than the side below it, so it was laid darker than an ordinary top.
+	const { text } = await rig.tool('bb_paint', { label: 'by hand', steps: [{ op: 'fill', on: 'low.up', color: 'gold.5' }] });
+	expect(text).not.toContain('Also visible');
+	const gold = await rows();
+	expect(new Set(gold.join('')).size).toBe(1);
+	// Another part painted later leaves it alone too.
+	await rig.tool('bb_paint', { label: 'side', light: 'hard', steps: [{ op: 'material', on: 'low.sides', kind: 'metal', ramp: 'steel', level: 3 }] });
+	expect(await rows()).toEqual(gold);
+});
