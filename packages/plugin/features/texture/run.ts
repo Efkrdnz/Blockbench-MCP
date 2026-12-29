@@ -299,8 +299,10 @@ function middleLine(form: Form, cubes: readonly Cube[], points: readonly Vec3[],
 	// As broad as long: a plate, not something that runs along a bend.
 	const wide = bins.filter((bin) => bin.length).map((bin) => Math.max(...bin.map((p) => size(sub(p, mean(bin)))))).sort((a, b) => a - b);
 	if (total < wide[wide.length >> 1] * 3) return straight();
-	const chord = sub(line[line.length - 1], line[0]), way = unit(chord);
-	if (Math.max(...line.map((p) => size(cross(sub(p, line[0]), way)))) < Math.max(0.6, size(chord) * 0.05)) return straight();
+	// The walk starts and ends in a corner, so the outermost places lie beside the middle and do not count.
+	const chord = sub(line[line.length - 1], line[0]), way = unit(chord), inner = line.length > 4 ? line.slice(1, -1) : line;
+	const beside = (from: Vec3, axis: Vec3) => Math.max(...inner.map((p) => size(cross(sub(p, from), axis))));
+	if (Math.min(beside(line[0], way), beside(mean(points), axes[2].axis)) < Math.max(0.6, size(chord) * 0.05)) return straight();
 	for (let round = 0; round < 3; round++) line = line.map((p, i) => (i && i < line.length - 1 ? ([0, 1, 2].map((k) => (line[i - 1][k] + 2 * p[k] + line[i + 1][k]) / 4) as Vec3) : p));
 	// The outermost cells are cut off by their own middle. The line goes on to the ends of the thing.
 	const reach = (from: Vec3, to: Vec3) => {

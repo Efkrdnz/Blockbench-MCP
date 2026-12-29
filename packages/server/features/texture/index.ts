@@ -178,6 +178,7 @@ const paint = defineTool({
 	description: [
 		'Paints cube faces. Each face is upright as seen from outside, 0,0 top left; UV mirroring is handled. A call is one undo step.',
 		'Work over the whole model, stage by stage: 1. Which large part is light, which middle, which dark? That order comes first, marks second. 2. material steps lay the ground on many cubes at once, with light: "hard" or "soft" for the call: shadows where parts meet, worn edges, dark undersides. 3. By hand with grid, line, shade the things that show somebody made it: a face, a sign, a split board, a scar, dirt where it stands. Keep light on in those calls too, it reaches only pixels painted in the call; without it new paint covers the shadows. bb_guide has a recipe per material.',
+		'Cubes that are one surface (the pieces of a ring, a blade, a tail, a curved rim) are painted as one: material with surface, then drawing with side along. A pattern that starts again on every cube gives a generated model away first; see bb_guide surface.',
 		'Two materials on a face: sketch both areas in their ramps, then material with from. Do not repeat a mark on every cube, frame every face or scatter single pixels.',
 		'Returns the model from two sides, a view in three tones and the painted faces laid flat: look at all. More marks are not better: what looks grainy from 16 blocks (bb_look show game) needs fewer.',
 	].join('\n'),

@@ -99,36 +99,37 @@ export interface Joint {
 	line: number;
 	pixels: number;
 }
-/** What the paint does where two cubes of a chain meet, on the sides that look the same way. */
+/** What the paint does where two cubes of a chain meet, on all sides that look the same way. A side in one plain colour says nothing, such as the back of a ring. */
 export function joint(a: CubeFacts, b: CubeFacts): Joint | null {
-	const over: number[] = [], inside: number[] = [], darker: [number, number][] = [];
-	for (const fa of a.faces) for (const fb of b.faces) {
-		if (!fa.grid || !fb.grid || dot(fa.normal, fb.normal) < 0.8) continue;
-		const [da, db] = [dots(fa), dots(fb)], step = 1 / Math.max(fa.density[0], 0.2);
-		if (!da.length || !db.length) continue;
-		const pairs = da.flatMap((p) => {
-			const q = db.reduce((best, d) => (size(sub(d.at, p.at)) < size(sub(best.at, p.at)) ? d : best));
-			return size(sub(q.at, p.at)) < step * 1.35 ? [[p, q] as const] : [];
+	const all = a.faces.flatMap((fa) => b.faces.flatMap((fb) => (fa.grid && fb.grid && dot(fa.normal, fb.normal) >= 0.8 ? (border(a, b, fa, fb) ?? []) : [])));
+	const drawn = all.filter(({ over, inside }) => over > 0.004 || inside > 0.004), sides = drawn.length ? drawn : all, pixels = sides.reduce((sum, j) => sum + j.pixels, 0);
+	const pool = (of: (j: Joint) => number) => sides.reduce((sum, j) => sum + of(j) * j.pixels, 0) / pixels;
+	return sides.length ? { cubes: [a, b], over: pool((j) => j.over), inside: pool((j) => j.inside), line: pool((j) => j.line), pixels } : null;
+}
+function border(a: CubeFacts, b: CubeFacts, fa: FaceFacts, fb: FaceFacts): Joint | null {
+	const over: number[] = [], inside: number[] = [];
+	const [da, db] = [dots(fa), dots(fb)], step = 1 / Math.max(fa.density[0], 0.2);
+	if (!da.length || !db.length) return null;
+	const pairs = da.flatMap((p) => {
+		const q = db.reduce((best, d) => (size(sub(d.at, p.at)) < size(sub(best.at, p.at)) ? d : best));
+		return size(sub(q.at, p.at)) < step * 1.35 ? [[p, q] as const] : [];
+	});
+	if (pairs.length < 2) return null;
+	for (const [p, q] of pairs) over.push(Math.abs(p.L - q.L));
+	const way = sub(mix(b.corners[0], b.corners[7], 0.5), mix(a.corners[0], a.corners[7], 0.5));
+	const drops = ([[fa, da, 1, pairs.map(([p]) => p)], [fb, db, -1, pairs.map(([, q]) => q)]] as const).map(([face, list, sign, edge]) => {
+		const [tl, tr, , bl] = face.corners, right = sub(tr, tl), down = sub(bl, tl);
+		const sideways = Math.abs(dot(right, way)) / size(right) > Math.abs(dot(down, way)) / size(down), axis = sideways ? right : down;
+		const inward = dot(axis, way) * sign > 0 ? -1 : 1, map = new Map(list.map((d) => [`${d.x},${d.y}`, d]));
+		for (const d of list) {
+			const next = map.get(sideways ? `${d.x + 1},${d.y}` : `${d.x},${d.y + 1}`);
+			if (next) inside.push(Math.abs(next.L - d.L));
+		}
+		return edge.flatMap((d) => {
+			const deep = map.get(sideways ? `${d.x + 2 * inward},${d.y}` : `${d.x},${d.y + 2 * inward}`);
+			return deep ? [deep.L - d.L] : [];
 		});
-		if (pairs.length < 2) continue;
-		for (const [p, q] of pairs) over.push(Math.abs(p.L - q.L));
-		const way = sub(mix(b.corners[0], b.corners[7], 0.5), mix(a.corners[0], a.corners[7], 0.5));
-		const depth = [[fa, da, 1, pairs.map(([p]) => p)], [fb, db, -1, pairs.map(([, q]) => q)]] as const;
-		const drops = depth.map(([face, list, sign, border]) => {
-			const [tl, tr, , bl] = face.corners, right = sub(tr, tl), down = sub(bl, tl);
-			const sideways = Math.abs(dot(right, way)) / size(right) > Math.abs(dot(down, way)) / size(down), axis = sideways ? right : down;
-			const inward = dot(axis, way) * sign > 0 ? -1 : 1, map = new Map(list.map((d) => [`${d.x},${d.y}`, d]));
-			for (const d of list) {
-				const next = map.get(sideways ? `${d.x + 1},${d.y}` : `${d.x},${d.y + 1}`);
-				if (next) inside.push(Math.abs(next.L - d.L));
-			}
-			return border.flatMap((d) => {
-				const deep = map.get(sideways ? `${d.x + 2 * inward},${d.y}` : `${d.x},${d.y + 2 * inward}`);
-				return deep ? [deep.L - d.L] : [];
-			});
-		});
-		if (drops.every((list) => list.length)) darker.push([mean(drops[0]), mean(drops[1])]);
-	}
-	if (over.length < 2 || inside.length < 3) return null;
-	return { cubes: [a, b], over: mean(over), inside: mean(inside), line: mean(darker.map(([x, y]) => Math.min(x, y))), pixels: over.length };
+	});
+	if (inside.length < 3) return null;
+	return { cubes: [a, b], over: mean(over), inside: mean(inside), line: drops.every((list) => list.length) ? Math.min(mean(drops[0]), mean(drops[1])) : 0, pixels: over.length };
 }

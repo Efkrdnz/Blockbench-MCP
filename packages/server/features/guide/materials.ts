@@ -13,6 +13,43 @@ export interface Material {
 }
 
 export const MATERIALS: Record<string, Material> = {
+	surface: {
+		ramp: ['#4a2520', '#6e3a2b', '#8f5438', '#ad704a', '#c9905f', '#e6bb86'],
+		good: [
+			'eeeeeeeeeeeeeeeeeeeeeeee',
+			'ddeffffffffeeefffeeeeedd',
+			'ddddddeeeeeeedddddeeeedd',
+			'dddddddddbbfdddddddbbfdd',
+			'ddddddddbfddddddddbfdddd',
+			'dddddddafddddddddafddddd',
+			'ddddddafdccccdddafdddddd',
+			'dddddaeccccccccaedddcccc',
+			'cccccaeccccccccaeccccccc',
+			'ccccabbbbcccccaeccbbbbbb',
+			'bbbbabbbbbbcccabbbbbbbbb',
+			'bbbbbbbbbbbbbbbbbbbbbbbb',
+		],
+		bad: [
+			'feeeebeddddafffffcfeeeeb',
+			'edddcbdcccbafeeedcedddcb',
+			'edddcbdcccbafeeedcedddcb',
+			'edccdbdcbbcafeddecedccdb',
+			'eddcdbdccbcafeedeceddcdb',
+			'edcddbdcbccafedeecedcddb',
+			'eddddbdccccafeeeeceddddb',
+			'edcddbdcbccafedeecedcddb',
+			'edddcbdcccbafeeedcedddcb',
+			'eddccbdccbbafeeddceddccb',
+			'ddccbbccbbaaeeddccddccbb',
+			'bbbbbaaaaaaacccccbbbbbba',
+		],
+		text: [
+			'WHY: a pattern, a light edge or a shadow that starts again on every cube shows how the model is built. Nothing gives a generated model away faster. A ring of twelve cubes is ONE piece of copper, a blade of nine slices ONE piece of steel, a tail one tail. So light, grain, wear, veins, scales, engraving and colour changes run over the borders; a dark line belongs only where a part really ends or where the picture shows a joint.',
+			'HOW: one material step for all cubes of the surface with surface = its section: {"op":"material","kind":"metal","ramp":"copper","level":4,"surface":"round","on":["ring_*.all"]}. Round for rings, horns and poles, bevel for flat rims with slanted borders, ridge for blades, flat, hollow. Another surface is another step. Then look at it rolled out: bb_texture view with parts and side "along". Draw on that strip with bb_paint side "along": grooves as a line with width, curve and a light lip, 3 to 5 for a whole ring at uneven distances, never one per cube. Wear and dirt too: one long worn stretch over three cubes instead of a scratch on each. Straight parts in one plane: draw with side "front" on all of them at once.',
+			'FROM A PICTURE: the step picture lays the colours of the reference over all cubes at once, in the right place. That is the ground, not the end: small ornaments come out ragged. Draw each scroll, border and rune again over it as one line with curve and taper, on side "front", in the places the picture shows, and compare with bb_match.',
+			'CHECK: look from front and front_left at a distance where the ring fills the picture. Can you count the cubes by their paint? Then it is not finished. bb_review names such borders as tex.broken_surface. Bricks, armour plates, vertebrae and links are meant to be single: surface "apart".',
+		].join('\n'),
+	},
 	fine: {
 		ramp: ['#492920', '#5d3a2b', '#6e4a36', '#7f5b42', '#916f51', '#a38667'],
 		good: [
@@ -268,7 +305,7 @@ export const MATERIALS: Record<string, Material> = {
 			'aaaaaaaaaaaaaaaa',
 		],
 		text: [
-			'START {"op":"material","kind":"metal","ramp":"iron","level":3}, ramp of 6 shades with medium contrast, light: "hard". It is smooth: one glint and calm areas. For small fittings under 4 px planes with light are enough. A blade: {"kind":"blade","ramp":"steel","level":3,"edge":"front"} on all its cubes in one step, with edge where it cuts. It draws a bright ground edge with one nick, a dark line where the grind ends, a fuller on broad blades and the shaded back. An axe head or a sword built of more than four overlapping cubes gets edge, bevel and back only, and `light` leaves it alone; draw one large thing on it by hand (side "left" and "right"): an inlaid plate, a groove along the back, a row of runes.',
+			'START {"op":"material","kind":"metal","ramp":"iron","level":3}, ramp of 6 shades with medium contrast, light: "hard". It is smooth: one glint and calm areas. A ring, rim or blade of several cubes is one piece: add surface, see the topic surface. For small fittings under 4 px planes with light are enough. A blade: {"kind":"blade","ramp":"steel","level":3,"edge":"front"} on all its cubes in one step, with edge where it cuts. It draws a bright ground edge with one nick, a dark line where the grind ends, a fuller on broad blades and the shaded back. An axe head or a sword built of more than four overlapping cubes gets edge, bevel and back only, and `light` leaves it alone; draw one large thing on it by hand (side "left" and "right"): an inlaid plate, a groove along the back, a row of runes.',
 			'THEN BY HAND: rivets, one light pixel with a dark one below it. Dents: a dark pixel above a light one. Rust in a ramp of its own, in short runs down from rivets and joints. Engraving: a dark line with a light one below. A guard has a middle and two ends: light ridge, dark under the blade, one worn corner.',
 			'AVOID a dark frame on all four sides with a light middle: that is a pillow. No blade is one flat grey: edge, flat and back are three tones.',
 		].join('\n'),

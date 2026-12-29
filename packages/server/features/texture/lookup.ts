@@ -173,8 +173,9 @@ function link(pixels: Pixel[]): void {
 	// Local contrast that averaging took away.
 	const light = pixels.map((p) => p.lab[0]);
 	pixels.forEach((p) => {
-		if (p.near.length < 3) return;
-		const around = p.near.reduce((sum, k) => sum + light[k], 0) / p.near.length;
+		const own = p.near.filter((k) => pixels[k].ramp === p.ramp);
+		if (own.length < 3) return;
+		const around = own.reduce((sum, k) => sum + light[k], 0) / own.length;
 		p.lab = [p.lab[0] + (p.lab[0] - around) * 0.3, p.lab[1], p.lab[2]];
 	});
 }
