@@ -361,7 +361,7 @@ describe('see-through pixels', () => {
 		const { run, model, compiled } = block();
 		expect((await run('bb_export', { check_only: true })).text).toContain('equal to the model');
 		expect((await run('bb_export')).error!.message).toContain('is not a mod project');
-		const top = model.cubes.length - 1;
+		const top = model.cubes.findIndex((c) => c.to[1] === 16);
 		model.cubes[top].to[1] = (compiled.model.elements as any[])[top].to[1] = 30;
 		expect((await run('bb_export', { check_only: true })).text).toMatch(/reaches far out of its own 0\.\.16: y .*30.*kind: "item"/);
 		expect((await run('bb_export', { check_only: true, kind: 'item' })).text).not.toContain('0..16');
