@@ -1,0 +1,594 @@
+import { createHash } from 'node:crypto';
+import { FACES, resolveRef, ToolError, type FaceName, type Palette, type Snapshot, type Texture, type Vec2, type Vec3, type Vec4 } from '@bbmcp/contract';
+import { LEVELS, type DETAIL } from '@bbmcp/quality';
+import type { Sketch } from '../../../plugin/features/flat/wire.ts';
+import { Colors, toHex, type Rgba } from '../../../plugin/features/texture/color.ts';
+import { blank, cut, flip, trim, type Picture } from '../flat/drawing.ts';
+import { layOut, type Skin } from '../flat/sheet.ts';
+import { Draft, type DraftBone, type DraftCube } from '../modeling/draft.ts';
+import { checkBounds, limitsOf } from '../modeling/snap.ts';
+import { tidy } from '../modeling/space.ts';
+import { outline, sample, toGrid, toPicture, turned } from './grid.ts';
+import { hexOf, toRgb, type Lab } from './picture.ts';
+import { ramp as makeRamp } from './palette.ts';
+import { segments, spine, widerEnd, type Segment } from './spine.ts';
+import { boxes, thickness, type Block, type Body, type Side } from './relief.ts';
+import type { PartInput, Role } from './schema.ts';
+import { shadesOf, spanOf, type Tone } from './shade.ts';
+import { tonesOf, type Note, type Reading } from './state.ts';
+
+type Detail = (typeof DETAIL)[number];
+export interface TracePlan {
+	sketch: Sketch;
+	lines: string[];
+	note: Note;
+	palette: Palette;
+	/** Cubes made in this call. */
+	uuids: string[];
+	/** What each built part shows from the front, with the shade of every pixel as text. */
+	drawings: { name: string; picture: Picture; rows: string[]; x: number; y: number; angle: number; piece?: number }[];
+}
+
+/** How finely each level of detail follows the thickness, and the smallest box worth having. */
+const FINE: Record<Detail, { steps: number; least: number; deep: number }> = {
+	plain: { steps: 2, least: 7, deep: 0.8 }, standard: { steps: 2, least: 4, deep: 1 }, detailed: { steps: 3, least: 3, deep: 1.1 }, showpiece: { steps: 4, least: 2, deep: 1.2 },
+};
+const LETTERS = '1234567';
+
+/** One part on its own pixel grid: that of the whole picture, or one that is turned with the part. */
+interface Work {
+	item: PartInput & { role: Role };
+	w: number;
+	h: number;
+	on: Uint8Array;
+	joined: Uint8Array;
+	tones: (Tone | null)[];
+	/** Degrees clockwise against the picture. */
+	angle: number;
+	/** Where the corner 0,0 of its grid lies: in the grid of the picture for a straight part, else counted from `about`. */
+	x: number;
+	y: number;
+	about: Vec2;
+	/** One of the boxes along a claw: filled to its corners, as thick as it is wide. */
+	piece?: boolean;
+	blocks: Block[];
+	rest: Uint8Array;
+	depths: Uint8Array;
+	picture: Picture;
+	shades: string[];
+}
+
+export function planTrace(snapshot: Snapshot, reading: Reading, parts: readonly PartInput[], options: { label: string; detail: Detail; at?: Vec3; texture?: string }): TracePlan {
+	return new Tracer(snapshot, reading, parts, options).run();
+}
+
+class Tracer {
+	readonly #snapshot: Snapshot;
+	readonly #reading: Reading;
+	readonly #parts: readonly PartInput[];
+	readonly #options: { label: string; detail: Detail; at?: Vec3 };
+	readonly #draft: Draft;
+	readonly #java: boolean;
+	readonly #palette: Palette;
+	readonly #lines: string[] = [];
+	readonly #uuids: string[] = [];
+	/** Parts that are not on the grid of the picture. */
+	readonly #slanted = new Set<number>();
+	readonly #w: number;
+	readonly #h: number;
+
+	constructor(snapshot: Snapshot, reading: Reading, parts: readonly PartInput[], options: { label: string; detail: Detail; at?: Vec3 }) {
+		[this.#snapshot, this.#reading, this.#parts, this.#options] = [snapshot, reading, parts, options];
+		if (snapshot.project.boxUv && !snapshot.project.optionalBoxUv) throw new ToolError('TARGET_LIMIT', 'This format lays out whole boxes only, so a picture cannot be cut into parts with their own pixels.', 'Use a java_block or geckolib4 target for things traced from a picture, or build the model with bb_build and lay the picture over it with bb_skin.');
+		this.#draft = new Draft(snapshot);
+		this.#java = snapshot.project.format === 'java_block';
+		this.#palette = structuredClone(snapshot.meta.palette ?? { ramps: [], locked: false });
+		[this.#w, this.#h] = [reading.frame.w, reading.frame.h];
+	}
+
+	run(): TracePlan {
+		const works = this.#cutUp();
+		if (!works.length) throw new ToolError('BAD_INPUT', 'No part has any pixels.', 'Give parts with an area, or one with area "rest".');
+		this.#paint(works);
+		this.#deepen(works);
+		return this.#build(works);
+	}
+
+	/* ---------- which pixels belong to whom ---------- */
+
+	#cutUp(): Work[] {
+		const { on } = this.#reading, size = this.#w * this.#h, owner = new Int16Array(size).fill(-1);
+		const over: number[][] = [], stolen: { from: number; by: number; count: number }[] = [];
+		this.#parts.forEach((item, n) => {
+			if (item.area === undefined) throw new ToolError('BAD_INPUT', `"${item.name}" has no area.`, 'Give its outline in grid coordinates, or "rest".');
+			if (item.area === 'rest') return;
+			const own = this.#claimed(item);
+			// On the grid a part that stands out is simply thicker there. Only one that leaves the grid has something behind it.
+			if (item.over && this.#leaves(item)) over[n] = own;
+			else {
+				const taken = new Map<number, number>();
+				for (const k of own) {
+					if (owner[k] >= 0) taken.set(owner[k], (taken.get(owner[k]) ?? 0) + 1);
+					owner[k] = n;
+				}
+				for (const [other, count] of taken) stolen.push({ from: other, by: n, count });
+			}
+		});
+		// Meant where a claw sits on an arm, a slip where the arm falls apart.
+		for (const { from, by, count } of stolen) {
+			const left = owner.reduce((sum, v) => sum + Number(v === from), 0);
+			if (count >= 4 && count > left * 0.35) this.#lines.push(`${this.#parts[by].name} took ${count} px that lay in ${this.#parts[from].name} as well, which keeps ${left}. If that is too much, draw its area tighter.`);
+		}
+		const rest = this.#parts.findIndex(({ area }) => area === 'rest');
+		if (rest >= 0) on.forEach((v, k) => v && owner[k] < 0 && this.#allows(this.#parts[rest], k) && (owner[k] = rest));
+		const left = on.reduce((sum, v, k) => sum + Number(v && owner[k] < 0), 0);
+		if (left) {
+			const spots: string[] = [];
+			on.forEach((v, k) => v && owner[k] < 0 && spots.length < 6 && spots.push(`${k % this.#w},${Math.floor(k / this.#w)}`));
+			this.#lines.push(`${left} px of the thing belong to no part yet, e.g. at ${spots.join(' ')}. A part with area "rest" takes them.`);
+		}
+		// Slanted parts first: the others have to know where their neighbours leave the grid.
+		const found: Work[][] = [], order = [...this.#parts.keys()].sort((a, b) => Number(this.#leaves(this.#parts[b])) - Number(this.#leaves(this.#parts[a])));
+		for (const n of order) found[n] = this.#shape(n, over[n], owner);
+		return found.flat();
+	}
+	/** Might it leave the grid of the picture? */
+	#leaves({ turn, role }: PartInput): boolean {
+		return turn ? turn !== 'none' : role === 'spike';
+	}
+	#shape(n: number, over: number[] | undefined, owner: Int16Array): Work[] {
+		const item = this.#parts[n], own = over ?? [...owner.keys()].filter((k) => owner[k] === n);
+		if (!own.length) {
+			this.#lines.push(`${item.name}: no pixel is left for it. Later parts took them, or its area lies beside the thing.`);
+			return [];
+		}
+		const pieces = this.#follow(item, own, owner, n);
+		if (pieces) return pieces;
+		const angle = this.#angle(item, own);
+		if (angle) this.#slanted.add(n);
+		return [angle ? this.#turned(item, own, owner, n, angle) : this.#straight(item, own, owner)];
+	}
+	#allows({ only, name }: PartInput, k: number): boolean {
+		if (!only) return true;
+		const { materials, material } = this.#reading;
+		const known = materials.map((m) => m.name), wrong = only.find((m) => !known.includes(m));
+		if (wrong) throw new ToolError('BAD_INPUT', `"${name}": the picture has no material "${wrong}".`, `It has: ${known.join(', ')}.`);
+		return only.includes(known[material[k]]);
+	}
+	#claimed(item: PartInput): number[] {
+		const area = item.area as [number, number][] | [number, number][][], polygons = (typeof area[0][0] === 'number' ? [area] : area) as [number, number][][];
+		const out: number[] = [];
+		this.#reading.on.forEach((v, k) => {
+			const [x, y] = [(k % this.#w) + 0.5, Math.floor(k / this.#w) + 0.5];
+			if (v && polygons.some((polygon) => holds(polygon, x, y)) && this.#allows(item, k)) out.push(k);
+		});
+		return out;
+	}
+
+	#angle(item: PartInput, own: number[]): number {
+		if (!item.turn || item.turn === 'none' || item.turn === 'follow') return 0;
+		if (this.#reading.note.kind === 'sprite') {
+			this.#lines.push(`${item.name}: not turned, because the pixels of a sprite stay where they are.`);
+			return 0;
+		}
+		let wish = item.turn === 'auto' ? 0 : item.turn;
+		if (item.turn === 'auto') {
+			const xs = own.map((k) => k % this.#w), ys = own.map((k) => Math.floor(k / this.#w)), mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length, [mx, my] = [mean(xs), mean(ys)];
+			let [xx, yy, xy] = [0, 0, 0];
+			own.forEach((_, i) => {
+				const [x, y] = [xs[i] - mx, ys[i] - my];
+				[xx, yy, xy] = [xx + x * x, yy + y * y, xy + x * y];
+			});
+			wish = (Math.atan2(2 * xy, xx - yy) * 90) / Math.PI;
+		}
+		// A quarter turn gives the same grid.
+		let near = Math.round(wish / 22.5) * 22.5;
+		near = ((((near + 45) % 90) + 90) % 90) - 45;
+		if (own.length < 12) {
+			this.#lines.push(`${item.name}: ${own.length} px are too few for a grid of its own, so it stays straight.`);
+			return 0;
+		}
+		return near;
+	}
+	/** Boxes along a claw. null: the part stays on the grid. */
+	#follow(item: PartInput, own: number[], owner: Int16Array, n: number): Work[] | null {
+		const { note, cut, frame, on } = this.#reading, { detail } = this.#options, w = this.#w;
+		const wish = item.turn ?? (item.role === 'spike' && (detail === 'detailed' || detail === 'showpiece') ? 'follow' : 'none');
+		if (wish !== 'follow' || note.kind === 'sprite' || item.rows) return null;
+		const asked = item.turn === 'follow', refuse = (why: string) => {
+			if (asked) this.#lines.push(`${item.name}: ${why}, so it stays on the grid.`);
+			return null;
+		};
+		if (own.length < 5) return refuse('too small to follow a curve');
+		const cells = new Set(own), width = cut.source.w, pixels: number[] = [], roots = new Map<number, number[]>();
+		// The outermost pixels of a tip may lie in a pixel of the grid that is mostly empty.
+		const mine = (k: number) => cells.has(k) || (!on[k] && [k - 1, k + 1, k - w, k + w].some((next) => cells.has(next)));
+		cut.solid.forEach((v, i) => {
+			if (!v) return;
+			const [gx, gy] = toGrid(frame, [(i % width) + 0.5, Math.floor(i / width) + 0.5]), [cx, cy] = [Math.floor(gx), Math.floor(gy)];
+			if (cx < 0 || cy < 0 || cx >= w || cy >= this.#h || !mine(cy * w + cx)) return;
+			pixels.push(i);
+			const beside = [[gx - 0.25, gy], [gx + 0.25, gy], [gx, gy - 0.25], [gx, gy + 0.25]].map(([x, y]) => (x < 0 || y < 0 || x >= w || y >= this.#h ? -1 : Math.floor(y) * w + Math.floor(x)));
+			for (const other of new Set(beside.map((k) => (k >= 0 ? owner[k] : -1)))) if (other >= 0 && other !== n) roots.set(other, [...(roots.get(other) ?? []), i]);
+		});
+		const free = !!item.over || !roots.size;
+		// Of several neighbours it grows from the largest: an arm from the guard, not from its own claws.
+		const sizeOf = (part: number) => owner.reduce((sum, v) => sum + Number(v === part), 0), [root] = [...roots.keys()].sort((a, b) => sizeOf(b) - sizeOf(a));
+		const line = pixels.length ? spine(pixels, width, free ? widerEnd(pixels, width) : roots.get(root)!) : null;
+		if (!line || line.length / frame.cell < 4) return refuse('too short to follow a curve');
+		if (line.reached < 0.88) return refuse('its pixels do not hang together, other parts cut through it');
+		const list = segments({ points: line.points.map((p) => toGrid(frame, p)), widths: line.widths.map((v) => v / frame.cell) }, detail === 'showpiece' ? 4 : 3);
+		if (!list.length) return refuse('it has no clear direction');
+		const kept = new Set(pixels), fit = this.#fit(list, kept);
+		if (!asked && fit < 0.58) return null;
+		if (asked && fit < 0.5) this.#lines.push(`${item.name}: its boxes cover the outline badly. For a broad or branching shape use turn "none", or split it into parts.`);
+		this.#slanted.add(n);
+		return list.map(({ at, direction, length, width: wide }): Work => {
+			const angle = ((((direction + 45) % 90) + 90) % 90) - 45, quarter = ((Math.round((direction - angle) / 90) % 4) + 4) % 4;
+			const box = quarter % 2 ? { x: quarter === 1 ? 0 : -length, y: -wide / 2, w: length, h: wide } : { x: -wide / 2, y: quarter === 0 ? -length : 0, w: wide, h: length };
+			const sampled = sample(cut, turned(frame, at, angle, box), (i) => kept.has(i)), full = new Uint8Array(box.w * box.h).fill(1);
+			return { ...this.#work(item, { w: box.w, h: box.h, on: full, joined: new Uint8Array(full.length), tones: tonesOf(this.#reading, sampled, full, item.streaks), angle, x: box.x, y: box.y, about: [at[0], at[1]] }), piece: true };
+		});
+	}
+	/** How well boxes along a curve fill its outline: shared area by the area of both. */
+	#fit(list: readonly Segment[], pixels: ReadonlySet<number>): number {
+		const { cut, frame } = this.#reading, width = cut.source.w, step = 0.25;
+		const covered = new Set<string>();
+		let shared = 0;
+		for (const { at, direction, length, width: wide } of list) {
+			const c = Math.cos((direction * Math.PI) / 180), s = Math.sin((direction * Math.PI) / 180);
+			for (let along = step / 2; along < length; along += step) for (let side = -wide / 2 + step / 2; side < wide / 2; side += step) {
+				const [x, y] = [at[0] + s * along + c * side, at[1] - c * along + s * side], key = `${Math.floor(x / step)},${Math.floor(y / step)}`;
+				if (covered.has(key)) continue;
+				covered.add(key);
+				const [px, py] = toPicture(frame, [x, y]).map(Math.floor);
+				if (pixels.has(py * width + px)) shared++;
+			}
+		}
+		const area = step * step, own = pixels.size / frame.cell ** 2;
+		return (shared * area) / (own + (covered.size - shared) * area);
+	}
+	#straight(item: PartInput, own: number[], owner: Int16Array): Work {
+		const { sampled } = this.#reading, on = new Uint8Array(this.#w * this.#h);
+		for (const k of own) on[k] = 1;
+		const joined = Uint8Array.from(owner, (n, k) => Number(!on[k] && n >= 0 && !this.#slanted.has(n)));
+		return this.#work(item, { w: this.#w, h: this.#h, on, joined, tones: tonesOf(this.#reading, sampled, on, item.streaks), angle: 0, x: 0, y: 0, about: [0, 0] });
+	}
+	/** The part is sampled again from the picture, on a grid that follows its own direction. */
+	#turned(item: PartInput, own: number[], owner: Int16Array, n: number, angle: number): Work {
+		const { cut, frame } = this.#reading, w = this.#w;
+		const about: Vec2 = [Math.round(own.reduce((sum, k) => sum + (k % w) + 0.5, 0) / own.length), Math.round(own.reduce((sum, k) => sum + Math.floor(k / w) + 0.5, 0) / own.length)];
+		// Its root reaches one pixel into what it grows from. Otherwise a gap would open between two grids.
+		const wanted = new Set(own);
+		for (const k of own) for (const next of [k - 1, k + 1, k - w, k + w]) if (owner[next] >= 0 && owner[next] !== n && Math.abs((next % w) - (k % w)) < 2) wanted.add(next);
+		const c = Math.cos((angle * Math.PI) / 180), s = Math.sin((angle * Math.PI) / 180);
+		let [x1, y1, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity];
+		for (const k of wanted) {
+			const [dx, dy] = [(k % w) + 0.5 - about[0], Math.floor(k / w) + 0.5 - about[1]], [x, y] = [dx * c + dy * s, dy * c - dx * s];
+			[x1, y1, x2, y2] = [Math.min(x1, x), Math.min(y1, y), Math.max(x2, x), Math.max(y2, y)];
+		}
+		const box = { x: Math.floor(x1) - 1, y: Math.floor(y1) - 1, w: Math.ceil(x2) - Math.floor(x1) + 2, h: Math.ceil(y2) - Math.floor(y1) + 2 };
+		const own_ = turned(frame, about, angle, box), width = cut.source.w;
+		const sampled = sample(cut, own_, (at) => {
+			const [gx, gy] = toGrid(frame, [(at % width) + 0.5, Math.floor(at / width) + 0.5]).map(Math.floor);
+			if (gx < 0 || gy < 0 || gx >= w || gy >= this.#h) return false;
+			// Tips that the straight grid could not show count as well, as long as nobody else has them.
+			return wanted.has(gy * w + gx) || (owner[gy * w + gx] < 0 && [gy * w + gx - 1, gy * w + gx + 1, gy * w + gx - w, gy * w + gx + w].some((k) => owner[k] === n));
+		});
+		const on = outline(sampled);
+		return this.#work(item, { w: box.w, h: box.h, on, joined: new Uint8Array(on.length), tones: tonesOf(this.#reading, sampled, on, item.streaks), angle, x: box.x, y: box.y, about });
+	}
+	#work(item: PartInput, rest: Omit<Work, 'item' | 'blocks' | 'rest' | 'depths' | 'picture' | 'shades'>): Work {
+		return { ...rest, item: { ...item, role: item.role ?? 'mass' }, blocks: [], rest: new Uint8Array(rest.on.length), depths: new Uint8Array(rest.on.length), picture: blank(rest.w, rest.h), shades: [] };
+	}
+
+	/* ---------- colours ---------- */
+
+	#paint(works: Work[]): void {
+		const { note, cut } = this.#reading;
+		const pools = new Map<string, Work[]>();
+		for (const work of works) {
+			const name = work.item.ramp ?? work.item.name.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^[^a-z]+/, '').slice(0, 24);
+			pools.set(name, [...(pools.get(name) ?? []), work]);
+		}
+		if (note.kind === 'picture') for (const [name, own] of pools) {
+			const cells = own.flatMap(({ tones }) => tones.filter((tone): tone is Tone => !!tone && !Number.isNaN(tone.light)));
+			let known = this.#palette.ramps.find((ramp) => ramp.name === name);
+			if (!known) {
+				const count = own.find(({ item }) => item.shades)?.item.shades ?? (cells.length < 40 ? 4 : 5);
+				known = { name, colors: rampFrom(cells.map(({ color }) => color), count, spanOf(cells.map(({ light }) => light))) };
+				this.#palette.ramps.push(known);
+				this.#lines.push(`New ramp ${name}: ${known.colors.join(' ')}.`);
+			}
+			const span = spanOf(cells.map(({ light }) => light));
+			for (const work of own) {
+				const list = work.tones.flatMap((tone, k) => (tone && !Number.isNaN(tone.light) ? [{ k, light: tone.light }] : []));
+				const shades = shadesOf(list, work.w, work.h, known.colors.length, span);
+				work.shades = [...work.on].map((v, k) => (v ? LETTERS[shades.get(k) ?? 0] : '_'));
+			}
+		}
+		const colors = new Colors(this.#palette);
+		for (const [name, own] of pools) for (const work of own) {
+			const { on, w, h, item, picture } = work;
+			const legend = new Map<string, Rgba>();
+			if (note.kind === 'picture') {
+				colors.ramp(name).forEach(({ color }, i) => legend.set(LETTERS[i], color));
+				work.shades.forEach((char, k) => char !== '_' && picture.data.set(legend.get(char)!, k * 4));
+			} else {
+				const { data } = cut.source;
+				on.forEach((v, k) => v && picture.data.set(data.subarray(k * 4, k * 4 + 4), k * 4));
+				work.shades = [...on].map((v) => (v ? '#' : '_'));
+			}
+			if (!item.rows) continue;
+			const { x, y } = trim(picture);
+			item.rows.forEach((row, dy) => [...row].forEach((char, dx) => {
+				if (char === '.' || char === ' ') return;
+				const [px, py] = [x + dx, y + dy], k = py * w + px;
+				if (px >= w || py >= h) throw new ToolError('BAD_INPUT', `"${item.name}" row ${dy + 1} is longer than the part.`, 'Rows start at its top left corner, as the answer shows them.');
+				if (char === '_') {
+					on[k] = 0;
+					picture.data.fill(0, k * 4, k * 4 + 4);
+				} else {
+					const color = legend.get(char) ?? (/[a-zA-Z]/.test(char) ? colors.parse(char) : undefined);
+					if (!color) throw new ToolError('BAD_INPUT', `"${item.name}" row ${dy + 1} uses "${char}", which stands for no colour.`, `Known: ${[...legend.keys()].join('')} for ramp ${name}, letters of the palette, . and _.`);
+					on[k] = 1;
+					picture.data.set(color, k * 4);
+				}
+				work.shades[k] = char;
+			}));
+		}
+	}
+
+	/* ---------- thickness ---------- */
+
+	#deepen(works: Work[]): void {
+		const { detail } = this.#options, fine = FINE[detail], flat = works.filter(({ item, angle, piece }) => !angle && !piece && !item.over);
+		const kind = this.#java || /item/.test(this.#snapshot.meta.target ?? '') ? 'item' : 'entity';
+		const budget = LEVELS[detail].most[kind] - works.length;
+		const bodies = works.map((work) => this.#body(work, works));
+		// A guard that is as thin as the blade looks cut from the same sheet.
+		const blade = Math.max(0, ...bodies.filter((_, i) => works[i].item.role === 'blade').map((body) => body.depth));
+		works.forEach(({ item }, i) => item.role === 'mass' && !item.depth && blade && (bodies[i].depth = Math.max(bodies[i].depth, blade + 2)));
+		const plain = works.map((work, i) => thickness(work, bodies[i]));
+		const ground = new Uint8Array(this.#w * this.#h);
+		flat.forEach((work) => plain[works.indexOf(work)].forEach((d, k) => d && (ground[k] = d)));
+		works.forEach((work, i) => {
+			if (!work.item.over) return;
+			// On top of the thickest place it covers.
+			const under = Math.max(0, ...ground.filter((_, k) => (work.angle || work.piece ? Math.hypot((k % this.#w) - work.about[0], Math.floor(k / this.#w) - work.about[1]) < 4 : touches(work, k))));
+			const high = Math.max(...plain[i]);
+			plain[i] = plain[i].map((d, k) => (work.on[k] ? Math.max(1, d - high + under + 2 * work.item.over!) : 0));
+		});
+		for (const work of works) if (work.piece) Object.assign(work, { blocks: [{ x: 0, y: 0, w: work.w, h: work.h, depth: work.item.over ? Math.max(...plain[works.indexOf(work)]) : Math.max(1, Math.min(work.item.depth ?? 99, work.w, work.h)) }] });
+		let least = fine.least;
+		for (; ; least++) {
+			works.forEach((work, i) => !work.piece && Object.assign(work, boxes(work.w, work.h, work.on, plain[i], Math.min(least, Math.max(2, Math.floor(work.on.reduce((a, b) => a + b, 0) / 5))))));
+			const count = works.reduce((sum, { blocks }) => sum + blocks.length, 0);
+			if (count <= budget || least >= 24) {
+				if (least > fine.least + 3) this.#lines.push(`To stay near ${LEVELS[detail].most[kind]} cubes for ${detail}, boxes below ${least} px were left to the flat drawing in the middle.`);
+				break;
+			}
+		}
+		for (const work of works) for (const { x, y, w, h, depth } of work.blocks) for (let row = y; row < y + h; row++) work.depths.fill(depth, row * work.w + x, row * work.w + x + w);
+	}
+	#body(work: Work, works: Work[]): Body {
+		const { item, on, w, h } = work, { role } = item, fine = FINE[this.#options.detail];
+		const wide = widthOf(on, w, h), whole = Math.max(...works.map((other) => widthOf(other.on, other.w, other.h))), big = Math.max(this.#w, this.#h) / 48;
+		const limit = (v: number, low: number, high: number) => Math.max(low, Math.min(high, Math.round(v)));
+		const usual: Record<Role, number> = {
+			blade: limit(wide * 0.22 * fine.deep, 2, 2 + big), mass: limit(wide * 0.6 * fine.deep, 3, 6 * Math.max(1, big)), grip: limit(wide, 2, 6 * Math.max(1, big)),
+			spike: limit(wide * 0.9, 1, 4 * Math.max(1, big)), gem: limit(wide * 0.8, 2, 6), plate: limit(whole > 10 ? 2 : 1, 1, 2), drawing: 0,
+		};
+		const depth = item.depth ?? usual[role], form = role === 'drawing' || !depth ? 'flat' : role === 'blade' ? 'sharp' : role === 'plate' ? 'plate' : 'round';
+		const sides: Side[] | undefined = item.sharp;
+		return { form, depth, edge: 1, bevel: Math.max(1, Math.min(3, Math.round(wide / 5))), steps: Math.max(fine.steps, depth >= 6 ? 3 : 2), ...(sides ? { sides } : {}) };
+	}
+
+	/* ---------- cubes ---------- */
+
+	#build(works: Work[]): TracePlan {
+		const { note } = this.#reading, limits = limitsOf(this.#snapshot);
+		const at: Vec3 = this.#options.at ?? note.at ?? (this.#java ? [8, this.#h <= 32 ? 0 : Math.max(-16, 32 - this.#h), 8] : [0, 0, 0]);
+		const corner: Vec2 = [at[0] + this.#w / 2, at[1] + this.#h];
+		const ground = new Uint8Array(this.#w * this.#h);
+		for (const { angle, piece, depths } of works) if (!angle && !piece) depths.forEach((d, k) => d && (ground[k] = d));
+
+		const moved = !!note.at && note.at.some((v, i) => Math.abs(v - at[i]) > 1e-4);
+		const built: Record<string, string> = {}, skins: Skin[] = [], freed = new Set<string>(), after: (() => void)[] = [], drawings: TracePlan['drawings'] = [];
+		const texture = this.#texture();
+		let turn = 0;
+		for (const item of new Set(works.map((work) => work.item.name))) {
+			const own = works.filter((work) => work.item.name === item), [first] = own;
+			const made = own.map((work) => {
+				const { angle, blocks, rest, picture, w } = work, lift = angle || work.piece ? SHIFTS[turn++ % SHIFTS.length] : 0;
+				const shown = trim(picture), sides = blocks.map((block) => this.#sides(work, block, !angle && !work.piece ? ground : work.depths));
+				const rows = Array.from({ length: shown.picture.h }, (_, y) => work.shades.slice((shown.y + y) * w + shown.x, (shown.y + y) * w + shown.x + shown.picture.w).join(''));
+				return { work, lift, shown, sides, rows, print: [angle, work.about, work.x, work.y, lift, blocks, sides.map((s) => Object.entries(s).map(([face, p]) => [face, Buffer.from(p!.data).toString('base64')])), Buffer.from(rest).toString('base64'), Buffer.from(picture.data).toString('base64')] };
+			});
+			const print = createHash('sha1').update(JSON.stringify([at, made.map((m) => m.print)])).digest('base64').slice(0, 12);
+			built[item] = print;
+			made.forEach(({ work, shown, rows }, i) => drawings.push({ name: item, picture: shown.picture, rows, x: work.angle || work.piece ? work.about[0] : shown.x, y: work.angle || work.piece ? work.about[1] : shown.y, angle: work.angle, ...(work.piece ? { piece: i + 1 } : {}) }));
+			const bone = this.#draft.taken('bone', item) as DraftBone | undefined;
+			if (bone && note.built[item] === print && !moved) continue;
+
+			const loose = first.angle || first.piece, pivot = tidy([corner[0] - (loose ? first.about[0] : made[0].shown.x + made[0].shown.picture.w / 2), corner[1] - (loose ? first.about[1] : made[0].shown.y + made[0].shown.picture.h), at[2]]);
+			let holder = bone;
+			if (holder) {
+				const mine = new RegExp(`^${item.replace(/[^\w]/g, '\\$&')}(_\\d+|_rim)?$`);
+				for (const cube of this.#draft.childrenOf(holder.uuid)) if (cube.kind === 'cube' && mine.test(cube.name)) {
+					freed.add(cube.uuid);
+					this.#draft.remove(cube);
+				}
+				holder.pivot = pivot;
+			} else holder = this.#draft.insert(this.#draft.newBone({ name: item, pivot }));
+			const count = own.reduce((sum, { blocks }) => sum + blocks.length, 0);
+			let number = 0;
+			for (const { work, lift, shown, sides } of made) {
+				const { angle, piece, blocks, rest, picture, about } = work, free = angle !== 0 || !!piece;
+				const hinge = tidy([corner[0] - about[0], corner[1] - about[1], at[2]]);
+				const place = (x: number, y: number, bw: number, bh: number, depth: number, name: string): DraftCube => {
+					const [left, top] = free ? [hinge[0] - work.x - x, hinge[1] - work.y - y] : [corner[0] - x, corner[1] - y];
+					const from = tidy([left - bw, top - bh, at[2] - depth / 2 + lift]), to = tidy([left, top, at[2] + depth / 2 + lift]);
+					checkBounds(name, from, to, limits);
+					const cube = this.#draft.insert(this.#draft.newCube({ name, parent: holder!.uuid, from, to, rotation: [0, 0, angle], origin: angle ? hinge : tidy([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2]), boxUv: false }));
+					for (const face of FACES) cube.faces[face] = { ...cube.faces[face], uv: [0, 0, 0, 0], texture: null, rotation: 0, cullface: '' };
+					this.#uuids.push(cube.uuid);
+					return cube;
+				};
+				// The picture of the part stays in one piece on the texture, so that it can be repainted like any sprite.
+				const sheet = dummy(shown.picture);
+				skins.push(sheet);
+				blocks.forEach((block, i) => {
+					const cube = place(block.x, block.y, block.w, block.h, block.depth, count > 1 ? `${item}_${++number}` : item);
+					after.push(() => {
+						const [x, y] = sheet.cube.faces.north.uv, [l, t] = [x + block.x - shown.x, y + block.y - shown.y];
+						cube.faces.north = { ...cube.faces.north, uv: [l, t, l + block.w, t + block.h], texture: texture.uuid };
+						cube.faces.south = { ...cube.faces.south, uv: [l + block.w, t, l, t + block.h], texture: texture.uuid };
+					});
+					for (const [face, side] of Object.entries(sides[i]) as [FaceName, Picture][]) {
+						const skin = dummy(side);
+						skins.push(skin);
+						after.push(() => (cube.faces[face] = { ...cube.faces[face], uv: [...skin.cube.faces.north.uv], texture: texture.uuid }));
+					}
+				});
+				if (!rest.some(Boolean)) continue;
+				const small = blank(work.w, work.h);
+				rest.forEach((v, k) => v && small.data.set(picture.data.subarray(k * 4, k * 4 + 4), k * 4));
+				const { picture: flat, x, y } = trim(small), cube = place(x, y, flat.w, flat.h, 0, count ? `${item}_rim` : item);
+				if (this.#java && !count) cube.shade = false;
+				const skin = dummy(flat);
+				skins.push(skin);
+				after.push(() => {
+					const uv = skin.cube.faces.north.uv as Vec4;
+					cube.faces.north = { ...cube.faces.north, uv: [...uv], texture: texture.uuid };
+					cube.faces.south = { ...cube.faces.south, uv: [uv[2], uv[1], uv[0], uv[3]], texture: texture.uuid };
+				});
+			}
+			const deep = [...new Set(own.flatMap(({ blocks }) => blocks.map(({ depth }) => depth)))].sort((a, b) => a - b), spare = own.reduce((sum, { rest }) => sum + rest.reduce((a, b) => a + b, 0), 0);
+			this.#lines.push(`${item}: ${count} box${count === 1 ? '' : 'es'}${first.piece ? ' along its curve' : ''}${deep.length ? `, ${deep.join('/')} px thick` : ''}${spare ? `, ${spare} px as a flat drawing${count ? ' in their middle plane' : ''}` : ''}${first.angle && !first.piece ? `, turned by ${first.angle} degrees` : ''}.`);
+		}
+		this.#clear(works, freed);
+		// Tall pictures first: they fill the sheet best.
+		skins.sort((a, b) => b.faces.north!.h - a.faces.north!.h || b.faces.north!.w - a.faces.north!.w);
+		const layout = layOut(this.#snapshot, texture.known, skins, freed, this.#java);
+		for (const set of after) set();
+		const { uvWidth, uvHeight } = this.#snapshot.project, grown = layout.size[0] !== uvWidth || layout.size[1] !== uvHeight;
+		const change = this.#draft.change(this.#options.label);
+		return {
+			sketch: {
+				label: this.#options.label, basis: change.basis, create: change.create, update: change.update, remove: change.remove, patches: layout.patches,
+				texture: { uuid: texture.uuid, ...(texture.known ? {} : { create: { name: texture.name, width: layout.size[0], height: layout.size[1] } }) },
+				...(grown ? { size: layout.size } : {}),
+			},
+			lines: this.#lines, palette: this.#palette, uuids: this.#uuids, drawings,
+			note: { ...note, parts: [...this.#parts], at, built },
+		};
+	}
+	/** Parts that were traced before and are gone from the list. */
+	#clear(works: Work[], freed: Set<string>): void {
+		for (const name of Object.keys(this.#reading.note.built)) {
+			if (works.some(({ item }) => item.name === name)) continue;
+			const bone = this.#draft.taken('bone', name) as DraftBone | undefined;
+			if (!bone) continue;
+			for (const node of this.#draft.subtree(bone)) if (node.kind === 'cube') freed.add(node.uuid);
+			this.#draft.remove(bone);
+			this.#lines.push(`${name} was taken away.`);
+		}
+	}
+
+	/** The narrow sides of a box that stand out from their neighbours, each as seen from outside. */
+	#sides({ w, h, picture, on }: Work, { x, y, w: bw, h: bh, depth }: Block, around: Uint8Array): Partial<Record<FaceName, Picture>> {
+		const out: Partial<Record<FaceName, Picture>> = {};
+		const lower = (px: number, py: number) => (px < 0 || py < 0 || px >= w || py >= h ? 0 : around[py * w + px]) < depth;
+		const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+		/** Pixel at this place along the side, `deep` pixels behind the front. Both flat sides look alike, so it counts from the nearer one. */
+		const show = (px: number, py: number, dx: number, dy: number, deep: number): number => {
+			let k = py * w + px;
+			for (let n = Math.min(deep, depth - 1 - deep); n > 0; n--) {
+				const [nx, ny] = [px + dx * n, py + dy * n];
+				if (nx < 0 || ny < 0 || nx >= w || ny >= h || !on[ny * w + nx]) continue;
+				k = ny * w + nx;
+				break;
+			}
+			return k;
+		};
+		const put = (target: Picture, tx: number, ty: number, k: number) => target.data.set(picture.data.subarray(k * 4, k * 4 + 4), (ty * target.w + tx) * 4);
+		const D = range(depth);
+		if (range(bh).some((i) => lower(x + bw, y + i))) {
+			out.west = blank(depth, bh);
+			for (const i of range(bh)) for (const n of D) put(out.west, n, i, show(x + bw - 1, y + i, -1, 0, n));
+		}
+		if (range(bh).some((i) => lower(x - 1, y + i))) {
+			out.east = blank(depth, bh);
+			for (const i of range(bh)) for (const n of D) put(out.east, depth - 1 - n, i, show(x, y + i, 1, 0, n));
+		}
+		if (range(bw).some((i) => lower(x + i, y - 1))) {
+			out.up = blank(bw, depth);
+			for (const i of range(bw)) for (const n of D) put(out.up, bw - 1 - i, n, show(x + i, y, 0, 1, n));
+		}
+		if (range(bw).some((i) => lower(x + i, y + bh))) {
+			out.down = blank(bw, depth);
+			for (const i of range(bw)) for (const n of D) put(out.down, bw - 1 - i, depth - 1 - n, show(x + i, y + bh - 1, 0, -1, n));
+		}
+		return out;
+	}
+
+	#texture(): { uuid: string; name: string; known?: Texture } {
+		const { textures, project } = this.#snapshot, asked = (this.#options as { texture?: string }).texture;
+		const plain = textures.filter((t) => !/_(glowmask|eyes|emissive)(\.png)?$/i.test(t.name) && t.frameTime === undefined);
+		const known = asked ? resolveRef(textures, asked, 'texture') : plain.length > 1 && !project.singleTexture ? plain.find((t) => this.#used(t)) ?? plain[0] : plain[0];
+		if (known) return { uuid: known.uuid, name: known.name, known };
+		return { uuid: crypto.randomUUID(), name: project.name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') || 'texture' };
+	}
+	#used(texture: Texture): boolean {
+		const traced = Object.keys(this.#reading.note.built), bones = new Set(this.#snapshot.bones.filter(({ name }) => traced.includes(name)).map(({ ref }) => ref));
+		return this.#snapshot.cubes.some((cube) => cube.parent && bones.has(cube.parent) && FACES.some((face) => cube.faces[face].texture === texture.ref));
+	}
+}
+/** Next to the part, or in it. */
+const touches = ({ w, on }: Pick<Work, 'w' | 'on'>, k: number) => [k, k - 1, k + 1, k - w, k + w].some((n) => on[n]);
+const SHIFTS = [0.05, -0.05, 0.1, -0.1, 0.075, -0.075];
+export type { Rgba };
+
+/** A picture that needs a place on the texture. */
+function dummy(picture: Picture): Skin {
+	return { cube: { uuid: '', boxUv: false, faces: Object.fromEntries(FACES.map((f) => [f, { uv: [0, 0, 0, 0], rotation: 0, cullface: '', tint: -1 }])) } as unknown as DraftCube, faces: { north: picture } };
+}
+
+export function holds(polygon: readonly (readonly [number, number])[], x: number, y: number): boolean {
+	let inside = false;
+	for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+		const [a, b] = [polygon[i], polygon[j]];
+		if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+	}
+	return inside;
+}
+
+/** The usual width of a shape: how far it is across, not along. */
+function widthOf(on: Uint8Array, w: number, h: number): number {
+	const runs = (long: number, wide: number, at: (i: number, j: number) => number) => {
+		const out: number[] = [];
+		for (let i = 0; i < long; i++) for (let j = 0, n = 0; j <= wide; j++) {
+			if (j < wide && on[at(i, j)]) n++;
+			else if (n) (out.push(n), (n = 0));
+		}
+		return out.sort((a, b) => a - b)[Math.floor(out.length * 0.6)] ?? 0;
+	};
+	return Math.min(runs(h, w, (y, x) => y * w + x), runs(w, h, (x, y) => y * w + x));
+}
+
+/** Shades from the picture. Where it has no change of hue between light and dark, a little is added, as painters do. */
+export function rampFrom(colors: readonly Lab[], count: number, span?: readonly [number, number]): string[] {
+	const shades = makeRamp(colors, count, span);
+	const angle = ([, a, b]: Lab) => Math.atan2(b, a), wrap = (v: number) => Math.atan2(Math.sin(v), Math.cos(v));
+	const strong = shades.every(([, a, b]) => Math.hypot(a, b) > 0.02), drift = strong ? Math.abs(wrap(angle(shades[shades.length - 1]) - angle(shades[0]))) : 1;
+	const out = shades.map((shade, i): Lab => {
+		if (drift > 0.12) return shade;
+		// Shadows towards blue, lights towards yellow, whichever way round is shorter.
+		const t = i / (shades.length - 1) - 0.5, toward = t < 0 ? -1.75 : 1.75, by = Math.sign(wrap(toward - angle(shade))) * Math.abs(t) * 0.36, turn = angle(shade) + by, strength = Math.hypot(shade[1], shade[2]);
+		return [shade[0], Math.cos(turn) * strength, Math.sin(turn) * strength];
+	});
+	const hexes = out.map((shade) => hexOf(toRgb(shade)));
+	return hexes.filter((hex, i) => hexes.indexOf(hex) === i);
+}
+export { cut, flip, toHex };
