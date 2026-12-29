@@ -28,9 +28,9 @@ export function middleLine(volume: Volume, cells: ArrayLike<number>, root: Vec3 
 		}
 		return start;
 	};
-	const walk = (first: number) => {
-		const steps = new Map([[first, 0]]);
-		let queue = [first];
+	const walk = (first: number[]) => {
+		const steps = new Map(first.map((i) => [i, 0]));
+		let queue = first;
 		const near: [number, number][] = [];
 		for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy || dz) near.push([dx + dy * n[0] + dz * n[0] * n[1], Math.hypot(dx, dy, dz)]);
 		while (queue.length) {
@@ -43,8 +43,13 @@ export function middleLine(volume: Volume, cells: ArrayLike<number>, root: Vec3 
 		}
 		return steps;
 	};
-	let steps = walk(end(from, 1));
-	if (!root) steps = walk([...steps].reduce((a, b) => (b[1] > a[1] ? b : a))[0]);
+	// One cell would be a corner, and the way would start out askew. A whole end makes even slices.
+	const wide = Math.sqrt(shape.volume / shape.extent[0]), first = pointOf(volume, end(from, 1));
+	let steps = walk([...own].filter((i) => length(sub(pointOf(volume, i), first)) <= 0.6 * wide));
+	if (!root) {
+		const most = [...steps.values()].reduce((a, b) => Math.max(a, b), 0);
+		steps = walk([...steps].filter(([, d]) => d >= most - 0.5 * wide * res).map(([i]) => i));
+	}
 	const slice = Math.max(1, Math.min(1.5, shape.thick * 0.6)) * res, bins: { sum: Vec3; count: number }[] = [];
 	for (const [i, d] of steps) {
 		const k = Math.floor(d / slice), p = pointOf(volume, i);
@@ -52,7 +57,11 @@ export function middleLine(volume: Volume, cells: ArrayLike<number>, root: Vec3 
 		for (let a = 0; a < 3; a++) bin.sum[a] += p[a];
 		bin.count++;
 	}
-	return bins.filter(Boolean).map(({ sum, count }) => ({ at: sum.map((v) => v / count) as Vec3, area: count / res ** 3 / (slice / res) }));
+	const line = bins.filter(Boolean).map(({ sum, count }) => ({ at: sum.map((v) => v / count) as Vec3, area: count / res ** 3 / (slice / res) }));
+	// The far end runs out into a corner too.
+	const usual = line.map(({ area }) => area).sort((a, b) => a - b)[line.length >> 1];
+	for (let k = 0; k * slice < wide * res && line.length > 4 && line[line.length - 1].area < 0.4 * usual; k++) line.pop();
+	return line;
 }
 
 /** Corners of the line so that no point lies further than `off` from it, at most `most` pieces. */

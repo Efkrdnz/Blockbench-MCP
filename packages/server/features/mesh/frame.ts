@@ -26,6 +26,9 @@ export interface Shape {
 	points: Float64Array;
 }
 
+/** Thinner than a pixel and wide: a plane says it better than a plate. */
+export const isSheet = ({ thick, extent }: Shape) => thick < 0.85 && extent[1] >= 3 * thick && extent[1] >= 2.5;
+
 export function pointOf(volume: Volume, i: number): Vec3 {
 	const { n, res, lo } = volume;
 	return [((i % n[0]) + 0.5) / res + lo[0], ((Math.floor(i / n[0]) % n[1]) + 0.5) / res + lo[1], (Math.floor(i / (n[0] * n[1])) + 0.5) / res + lo[2]];

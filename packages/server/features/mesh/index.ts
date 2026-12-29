@@ -3,7 +3,7 @@ import { detailOf } from '@bbmcp/quality';
 import { defineFeature, defineTool, z, type ToolOutput } from '../../core/api.ts';
 import { current } from '../vision/studio.ts';
 import { colour } from './colour.ts';
-import { compared, kindOf, memoryOf, readMesh, recall, turningOf, type Kept, type Memory } from './memory.ts';
+import { compared, keep, kindOf, memoryOf, readMesh, recall, turningOf, type Kept, type Memory } from './memory.ts';
 import { motion } from './motion.ts';
 import { openMesh, type Opened } from './open.ts';
 import { edit, editsInput, findPairs, reach, type Edits } from './parts.ts';
@@ -28,13 +28,14 @@ const mesh = defineTool({
 	name: 'bb_mesh',
 	title: 'Read a 3D file',
 	description: [
-		'Opens a 3D file of the user (GLB, glTF, FBX, OBJ, STL, PLY) as the source for a Minecraft model, and divides it into parts. Changes nothing in Blockbench. bb_cast then makes cubes of it.',
+		'Opens a 3D file of the user (GLB, glTF, FBX, OBJ, STL, PLY) as the source for a Minecraft model, and divides it into parts. The model stays as it is. bb_cast then makes cubes of it.',
 		'- open: reads the file, says what it found and what it had to guess (which way is up and front, the size), and shows it. Look first: is it upright, does it face front (its nose left in the picture "left")? If not, open again with up, front or straighten.',
 		'- parts: you know what the thing is, the tool does not. Give the parts their names, cut out what should move or be shaped by itself (head, jaw, ears, each leg; blade, guard, grip, pommel), join what belongs together. Read coordinates off the rulers. A few parts well chosen beat many.',
 		'- look: other sides. compare: the file above, your model below, from the same sides, with numbers. Do it after every bb_cast and after your own changes.',
 	].join('\n'),
 	scope: 'project',
-	effect: 'read',
+	// Only the project notes, so that work goes on after a restart. The model stays as it is.
+	effect: 'write',
 	input: {
 		action: z.enum(['open', 'parts', 'look', 'compare']),
 		path: z.string().optional().describe('open: the file, as the user gave it'),
@@ -87,6 +88,7 @@ const mesh = defineTool({
 			if (Object.keys(edits).length) edit(opened, edits);
 			const memory: Memory = { opened, kept: { path, place, detail, edits: Object.keys(edits).length ? [edits] : [] } };
 			memoryOf(ctx).set(ctx.project().uuid, memory);
+			await keep(ctx, memory);
 			const { stage, volume, symmetric, alike } = opened, { facts } = volume;
 			const found = [
 				`${mesh.format.toUpperCase()}, ${mesh.index.length / 3} triangles, ${mesh.materials.length} material${mesh.materials.length === 1 ? '' : 's'}, ${images.filter(Boolean).length} picture${images.filter(Boolean).length === 1 ? '' : 's'}${mesh.color ? ', painted corners' : ''}`,
@@ -109,6 +111,7 @@ const mesh = defineTool({
 			if (!Object.keys(edits).length) return { text: describe(opened).join('\n'), images: [asPng(openSheet(opened, ['front', 'left', 'top']), 'parts')] };
 			const notes = edit(opened, edits);
 			memory.kept.edits.push(edits);
+			await keep(ctx, memory);
 			return { text: [...notes, ...describe(opened)].join('\n'), images: [asPng(openSheet(opened, ['front', 'left', 'top']), 'parts')], next: 'If the parts are right: bb_cast shape.' };
 		}
 		if (action === 'look') return { images: [asPng(openSheet(opened, input.views ?? ['front', 'left', 'top'], input.show ?? 'parts'), 'the file')] };

@@ -84,7 +84,7 @@ function looseParts(index: Uint32Array, position: Float32Array): Int32Array {
 
 /** Cuts the volume into atoms: along the tags, and where there is only one lump, where something grows out of it. */
 export function atomsOf(volume: Volume, sources: Source[], options: { split: boolean; finest: number; symmetric?: boolean }): { atoms: Atom[]; atomAt: Int16Array } {
-	const { solid, tag, n, res } = volume, steps = [1, -1, n[0], -n[0], n[0] * n[1], -n[0] * n[1]];
+	const { solid, tag, n, res } = volume, around = [-1, 0, 1].flatMap((z) => [-1, 0, 1].flatMap((y) => [-1, 0, 1].map((x) => (z * n[1] + y) * n[0] + x))).filter((s) => s);
 	spread(volume, (i) => tag[i] === LOOSE, tag);
 	const least = Math.max(2 * res ** 3, volume.count * options.finest);
 	const atomAt = new Int16Array(solid.length).fill(-1), groups: { cells: number[]; tag: number }[] = [];
@@ -93,7 +93,8 @@ export function atomsOf(volume: Volume, sources: Source[], options: { split: boo
 		if (!solid[start] || seen[start]) continue;
 		const cells = [start], own = tag[start];
 		seen[start] = 1;
-		for (let k = 0; k < cells.length; k++) for (const s of steps) {
+		// Corners count too: a thin sheet that leans is a flight of stairs that touch only there.
+		for (let k = 0; k < cells.length; k++) for (const s of around) {
 			const j = cells[k] + s;
 			if (solid[j] && !seen[j] && tag[j] === own) (seen[j] = 1), cells.push(j);
 		}
@@ -235,7 +236,7 @@ function branch(volume: Volume, cells: number[], least: number, level: number): 
 		// Everything within r-1 steps of a cell that is r deep.
 		const far = new Uint8Array(own.length);
 		for (let i = 0; i < own.length; i++) far[i] = depth[i] >= r ? 0 : 1;
-		const away = depthOf(grid, far), core = new Uint8Array(own.length);
+		const away = depthOf(grid, far, 65534), core = new Uint8Array(own.length);
 		for (let i = 0; i < own.length; i++) core[i] = own[i] && away[i] <= r - 1 + rind ? 1 : 0;
 		const id = new Int32Array(own.length).fill(-1), lumps: { cells: number[]; core: boolean; length: number }[] = [];
 		for (let start = 0; start < own.length; start++) {

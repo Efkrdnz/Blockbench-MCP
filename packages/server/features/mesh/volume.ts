@@ -52,15 +52,17 @@ export function fill(stage: Stage, grid: Grid, tagOf: ArrayLike<number>): Volume
 	for (const axis of [0, 1, 2] as const) windings(stage, grid, axis, votes);
 
 	// The skin itself, with the tag most of it has.
-	const tag = new Int16Array(total).fill(-1), sure = new Uint16Array(total);
+	const tag = new Int16Array(total).fill(-1), sure = new Uint16Array(total), facing = new Uint8Array(total);
 	let doubled = 0;
 	for (let t = 0; t < triangles; t++) {
-		const own = tagOf[t];
+		const own = tagOf[t], [a, b, c] = [0, 1, 2].map((k) => index[t * 3 + k] * 3);
+		const [u, v] = [b, c].map((p) => [0, 1, 2].map((k) => position[p + k] - position[a + k])), normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]].map(Math.abs);
+		const main = normal[0] > normal[1] && normal[0] > normal[2] ? 0 : normal[1] > normal[2] ? 1 : 2;
 		eachPoint(position, index, t, 0.45 / res, (x, y, z) => {
 			const at = (Math.floor((z - lo[2]) * res) * n[1] + Math.floor((y - lo[1]) * res)) * n[0] + Math.floor((x - lo[0]) * res);
 			if (at < 0 || at >= total) return;
 			if (tag[at] === own) sure[at] < 65535 && sure[at]++;
-			else if (!sure[at]) (tag[at] = own), (sure[at] = 1);
+			else if (!sure[at]) (tag[at] = own), (sure[at] = 1), (facing[at] = main);
 			else sure[at]--;
 		});
 	}
@@ -77,13 +79,26 @@ export function fill(stage: Stage, grid: Grid, tagOf: ArrayLike<number>): Volume
 	}
 	const step = [1, n[0], n[0] * n[1]];
 	let open = 0, skins = 0;
-	for (let z = 1; z < n[2] - 1; z++) for (let y = 1; y < n[1] - 1; y++) for (let x = 1; x < n[0] - 1; x++) {
+	/** Is there anything with some body to it next to this cell? */
+	const thick = (i: number) => {
+		for (const dx of [-1, 0]) for (const dy of [-1, 0]) for (const dz of [-1, 0]) {
+			const at = i + dx + dy * step[1] + dz * step[2];
+			let full = true;
+			for (const s of [0, 1, step[1], step[1] + 1, step[2], step[2] + 1, step[2] + step[1], step[2] + step[1] + 1]) if (solid[at + s] !== 1) full = false;
+			if (full) return true;
+		}
+		return false;
+	};
+	for (let z = 2; z < n[2] - 2; z++) for (let y = 2; y < n[1] - 2; y++) for (let x = 2; x < n[0] - 2; x++) {
 		const i = cellAt(grid, x, y, z);
 		if (!skin[i]) continue;
 		skins++;
 		if (solid[i]) continue;
+		// A sheet gets one layer of cells: the inside of another cell in front or behind will do. Beside it, it will not.
+		const s = step[facing[i]];
+		if (solid[i - s] || solid[i + s]) continue;
 		let near = false;
-		for (let dz = -1; dz <= 1 && !near; dz++) for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) if (solid[i + dx + dy * step[1] + dz * step[2]] === 1) (near = true);
+		for (let dz = -1; dz <= 1 && !near; dz++) for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1 && !near; dx++) if (solid[i + dx + dy * step[1] + dz * step[2]] === 1 && thick(i + dx + dy * step[1] + dz * step[2])) near = true;
 		if (!near) (solid[i] = 2), open++;
 	}
 	// Tags grow inwards from the surface.
@@ -195,7 +210,7 @@ function flood(grid: Grid, wall: Uint8Array): Uint8Array {
 }
 
 /** For every filled cell the steps to the nearest empty one, diagonals count as one: how large a cube fits around it. */
-export function depthOf(grid: Grid, filled: ArrayLike<number>): Uint16Array {
+export function depthOf(grid: Grid, filled: ArrayLike<number>, beyond = 0): Uint16Array {
 	const { n } = grid, out = new Uint16Array(cells(grid)), row = n[0], slab = n[0] * n[1];
 	const near: number[] = [];
 	for (let dz = -1; dz <= 0; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dz < 0 || dy < 0 || (dy === 0 && dx < 0)) near.push(dz * slab + dy * row + dx);
@@ -204,7 +219,7 @@ export function depthOf(grid: Grid, filled: ArrayLike<number>): Uint16Array {
 			const i = way > 0 ? k : out.length - 1 - k;
 			if (!filled[i]) continue;
 			let best = way > 0 ? 65534 : out[i];
-			for (const d of near) best = Math.min(best, (out[i + d * way] ?? 0) + 1);
+			for (const d of near) best = Math.min(best, (out[i + d * way] ?? beyond) + 1);
 			out[i] = best;
 		}
 	}

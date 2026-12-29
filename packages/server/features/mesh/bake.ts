@@ -91,7 +91,7 @@ export interface FaceMap {
 export function sample(opened: Opened, cloud: Cloud, snapshot: Snapshot, cubes: Cube[]): FaceMap[] {
 	const bones = boneTransforms(snapshot), out: FaceMap[] = [], names = new Map(opened.parts.map((part, i) => [part.name, i]));
 	const boneName = new Map(snapshot.bones.map((bone) => [bone.ref, bone.name]));
-	const mean = opened.parts.map(() => [0, 0, 0, 0]);
+	const mean = opened.parts.map(() => [0, 0, 0, 0]), oneSided = snapshot.project.format === 'modded_entity';
 	for (let i = 0; i < cloud.part.length; i++) if (cloud.part[i] >= 0) for (let k = 0; k < 4; k++) mean[cloud.part[i]][k] += k < 3 ? cloud.color[i * 3 + k] : 1;
 	for (const cube of cubes) {
 		const turn = cubeTransform(snapshot, cube, bones), own = names.get((cube.parent && boneName.get(cube.parent)) || '') ?? -1;
@@ -100,6 +100,8 @@ export function sample(opened: Opened, cloud: Cloud, snapshot: Snapshot, cubes: 
 			if (!cube.boxUv && !cube.faces[face].enabled) continue;
 			const [w, h] = face === 'up' || face === 'down' ? [size[0], size[2]] : face === 'east' || face === 'west' ? [size[2], size[1]] : [size[0], size[1]];
 			if (!w || !h) continue;
+			// Vanilla draws both sides of a plane into the same depth, and two painted ones flicker. One is seen from both.
+			if (flat && oneSided && (face === 'down' || face === 'south' || face === 'west')) continue;
 			const [a, b, , d] = faceCorners(cube, face, turn), across = b.map((v, k) => (v - a[k]) / w) as Vec3, down = d.map((v, k) => (v - a[k]) / h) as Vec3;
 			const normal: Vec3 = [down[1] * across[2] - down[2] * across[1], down[2] * across[0] - down[0] * across[2], down[0] * across[1] - down[1] * across[0]];
 			const thick = face === 'up' || face === 'down' ? size[1] : face === 'east' || face === 'west' ? size[0] : size[2];
@@ -119,7 +121,7 @@ export function sample(opened: Opened, cloud: Cloud, snapshot: Snapshot, cubes: 
 	return out;
 }
 function texel(cloud: Cloud, p: Vec3, across: Vec3, down: Vec3, normal: Vec3, own: number, deep: number, flat: boolean): { rgb: number[]; stuff: number } | null {
-	for (const [wide, facing, same] of flat ? [[0.55, -2, own >= 0]] as const : [[0.5, 0.35, own >= 0], [0.8, 0.1, own >= 0], [0.6, 0.1, false], [1.3, -0.3, own >= 0]] as const) {
+	for (const [wide, facing, same] of flat ? [[0.5, -2, own >= 0]] as const : [[0.5, 0.35, own >= 0], [0.8, 0.1, own >= 0], [0.6, 0.1, false], [1.3, -0.3, own >= 0]] as const) {
 		const found: { i: number; depth: number }[] = [];
 		let top = -Infinity;
 		for (const i of around(cloud, p, Math.max(wide, deep))) {
@@ -132,7 +134,9 @@ function texel(cloud: Cloud, p: Vec3, across: Vec3, down: Vec3, normal: Vec3, ow
 			found.push({ i, depth });
 			top = Math.max(top, depth);
 		}
-		if (found.length < (flat ? 4 : 1)) continue;
+		if (!found.length) continue;
+		// A pixel of a leaf is there when half of it is covered, or the outline would grow by one all around.
+		if (flat && new Set(found.map(({ i }) => [across, down].map((axis) => Math.floor(((cloud.at[i * 3] - p[0]) * axis[0] + (cloud.at[i * 3 + 1] - p[1]) * axis[1] + (cloud.at[i * 3 + 2] - p[2]) * axis[2]) * 2.999 + 1.5)).join())).size < 4) continue;
 		const seen = found.filter(({ depth }) => flat || depth > top - 0.8).map(({ i }) => i), step = Math.max(1, Math.floor(seen.length / 24)), few = seen.filter((_, k) => k % step === 0);
 		// The most typical colour, not the mean: an eye on fur stays an eye, and no colour is made up.
 		let best = few[0], least = Infinity;

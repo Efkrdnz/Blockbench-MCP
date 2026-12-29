@@ -17,7 +17,13 @@ import { toBuild } from './plan.ts';
 export async function shape(ctx: ToolContext, memory: Memory, { label, cubes }: { label?: string; cubes?: number }): Promise<ToolOutput> {
 	const { opened } = memory;
 	for (let attempt = 0; attempt < 5; attempt++) {
-		const snapshot = await ctx.snapshot({ pixels: true }), detail = detailOf(snapshot.meta.brief), kind = kindOf(snapshot);
+		const now = await ctx.snapshot({ pixels: true });
+		// A part with a new name is still the same bone, with its animations and what else hangs on it.
+		const renamed = opened.parts.flatMap(({ name, made }) => {
+			const bone = made && made !== name && !now.bones.some((one) => one.name === name) && now.bones.find((one) => one.name === made);
+			return bone ? [{ uuid: bone.uuid, name }] : [];
+		});
+		const snapshot = { ...now, bones: now.bones.map((bone) => ({ ...bone, name: renamed.find(({ uuid }) => uuid === bone.uuid)?.name ?? bone.name })) }, detail = detailOf(snapshot.meta.brief), kind = kindOf(snapshot);
 		const casts = castAll(opened.volume, opened.parts, { detail, kind, turning: turningOf(snapshot), middle: opened.stage.middle, symmetric: opened.symmetric, cubes });
 		if (!casts.some((one) => one.cubes.length)) throw new ToolError('BAD_INPUT', 'No part gave a cube.', 'Open the file larger, or join the parts.');
 		const old = (snapshot.meta.ext?.meshMade as string[] | undefined) ?? [], names = new Set(opened.parts.map(({ name }) => name));
@@ -27,6 +33,14 @@ export async function shape(ctx: ToolContext, memory: Memory, { label, cubes }: 
 		// Parts of the last try that are no parts any more.
 		const gone = snapshot.bones.filter(({ name }) => old.includes(name) && !input.bones.some((bone) => bone.name === name)), inside = new Set(gone.map(({ ref }) => ref));
 		change.remove.push(...gone.filter(({ parent }) => !parent || !inside.has(parent)).map(({ uuid }) => uuid).filter((uuid) => !change.remove.includes(uuid)));
+		for (const { uuid, name } of renamed) {
+			const known = change.update.find((one) => one.uuid === uuid);
+			if (known) known.fields.name = name;
+			else change.update.push({ uuid, kind: 'bone', fields: { name } });
+		}
+		const lost = new Set<string>();
+		for (const uuid of change.remove) for (const { uuid: own, ref } of snapshot.bones) if (own === uuid || isInside(snapshot, ref, uuid)) lost.add(own);
+		change.order = change.order.filter(({ parent }) => !parent || !lost.has(parent));
 		let stale: boolean, texture: Sketched | undefined;
 		const flat = change.create.filter((one): one is Extract<Creation, { kind: 'cube' }> => one.kind === 'cube' && sheets.includes(one.fields.name));
 		if (flat.length) {
@@ -36,6 +50,7 @@ export async function shape(ctx: ToolContext, memory: Memory, { label, cubes }: 
 		} else ({ stale } = (await ctx.call<Applied>('modeling.apply', change)).value);
 		if (stale) continue;
 		await keep(ctx, memory, { ext: { ...snapshot.meta.ext, mesh: memory.kept, meshMade: input.bones.map(({ name }) => name) } });
+		for (const part of opened.parts) part.made = part.name;
 		const told = casts.filter(({ why, form, gap }) => why || form !== 'boxes' || gap).map(({ part, form, why, gap }) => `${part.name}: ${form === 'bent' ? 'a bent row' : form === 'sheet' ? 'a flat plane' : 'boxes'}${why ? `, ${why}` : ''}${gap ? `; does not touch ${part.parent}` : ''}`);
 		const result = await compared(ctx, opened, undefined, 'clay'), count = casts.reduce((sum, one) => sum + one.cubes.length, 0);
 		return {
@@ -46,6 +61,11 @@ export async function shape(ctx: ToolContext, memory: Memory, { label, cubes }: 
 		};
 	}
 	throw new ToolError('USER_BUSY', 'The model kept changing while this was being prepared. Nothing was changed.', 'Wait a few seconds and call again.');
+}
+
+function isInside(snapshot: Snapshot, ref: string, uuid: string): boolean {
+	const bone = snapshot.bones.find((one) => one.ref === ref), above = bone?.parent && snapshot.bones.find((one) => one.ref === bone.parent);
+	return !!above && (above.uuid === uuid || isInside(snapshot, above.ref, uuid));
 }
 
 /** Planes need their holes at once, or they would stand there as plates. So they come with their picture. */

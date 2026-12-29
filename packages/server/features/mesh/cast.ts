@@ -2,7 +2,7 @@ import type { Vec3 } from '@bbmcp/contract';
 import { LEVELS, type Detail } from '@bbmcp/quality';
 import { bendOf, corners, fitBent, middleLine } from './bent.ts';
 import { both, closePairs, Field, fitBoxes, isStraight, settle, straight, weigh, type Box, type Fitted, type Frame } from './fit.ts';
-import { allowed, axesToAngles, columnsOf, seat, shapeOf, type Shape, type Turning } from './frame.ts';
+import { allowed, axesToAngles, columnsOf, isSheet, seat, shapeOf, type Shape, type Turning } from './frame.ts';
 import { errorOf, reach, trim } from './space.ts';
 import type { Volume } from './volume.ts';
 
@@ -26,6 +26,8 @@ export interface Part {
 	pivot?: Vec3;
 	/** Which one, for the movements. */
 	joint?: number;
+	/** Name of the bone made of it last time, when it has another name now. */
+	made?: string;
 }
 export interface Cast {
 	part: Part;
@@ -62,11 +64,14 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 	const active = parts.filter((part) => part.form !== 'skip' && part.cells.length && !isTwin(part)).sort((a, b) => b.cells.length - a.cells.length);
 
 	interface Work { part: Part; shape: Shape; form: Cast['form']; why: string; field?: Field; boxes: Fitted[]; middle: number | null; row?: Cast['cubes'] }
+	const heights = active.map(({ cells }) => shapeOf(volume, cells)), floor = Math.min(...heights.map(({ min }) => min[1])), tall = Math.max(...heights.map(({ max }) => max[1])) - floor;
 	const works = active.map((part): Work => {
 		const shape = shapeOf(volume, part.cells), own = symmetric && part.twin === part.name ? middle : evenAbout(volume, part.cells, shape);
-		const flat = shape.thick < 0.85 && shape.extent[1] >= 3 * shape.thick && shape.extent[1] >= 2.5;
+		const flat = isSheet(shape);
 		let form = part.form === 'auto' ? (flat ? 'sheet' : 'boxes') : (part.form as Cast['form']);
 		let why = form === 'sheet' ? `${round(shape.thick)} px thin` : '';
+		// A leg has a knee and no more, whatever its muscles do.
+		const leg = options.kind === 'entity' && own === null && shape.max[1] < floor + 0.6 * tall && Math.max(0, shape.min[1] - floor) < 0.35 * tall;
 		if (form === 'sheet') {
 			const row = own === null && !part.turn ? fold(volume, part.cells, shape, turning, part.boxes ?? step.folds) : [sheetOf(shape, turning, own, part.turn)];
 			return { part, shape, form, why: `${why || 'flat'}${isStraight(row[0].frame) ? '' : `, turned ${row.map(({ frame }) => frame.rotation.map(round).join(', ')).join(' and ')}`}`, boxes: [], middle: own, row };
@@ -82,13 +87,13 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 		const long = shape.extent[0] > 3.2 * Math.sqrt(shape.volume / shape.extent[0]);
 		if (form === 'bent' || (part.form === 'auto' && form === 'boxes' && part.boxes !== 1 && !part.turn && step.bends > 1 && long && (!upright(part) || (!part.parent && options.kind !== 'entity')))) {
 			const line = middleLine(volume, part.cells, part.pivot ?? null, shape), bend = bendOf(line), oblique = Math.max(...shape.axes[0].map(Math.abs)) < 0.95;
-			const row = form === 'bent' || bend > (oblique ? 0.06 : 0.2) || options.kind !== 'entity' ? fitBent(volume, part.cells, line, shape, { most: part.boxes ?? step.bends, turning, middle: own }) : [];
+			const row = form === 'bent' || bend > (options.kind !== 'entity' ? 0.045 : oblique ? 0.06 : 0.2) ? fitBent(volume, part.cells, line, shape, { most: part.boxes ?? (leg ? Math.min(2, step.bends) : step.bends), turning, middle: own }) : [];
 			const plain = row.length > 1 && form !== 'bent' ? fitBoxes(field, { most: row.length, least: 0.5, middle: own }).flatMap((box) => both(box, own)).map((box) => ({ frame: field.frame, box })) : [];
 			const [bent, straightened] = [row, plain].map((cubes) => {
 				const { missed, air } = errorOf(volume, part.cells, cubes);
 				return missed + air * 0.8;
 			});
-			if (row.length && (form === 'bent' || (row.length > 1 && bent < straightened * (options.kind === 'entity' ? 0.8 : detail === 'standard' ? 0.95 : 1.1)))) return { part, shape, form: 'bent', why: `bends by ${Math.round(bend * 100)}% of its length`, boxes: [], middle: own, row: row.map(({ frame, box }) => ({ frame, box })) };
+			if (row.length && (form === 'bent' || (row.length > 1 && bent < straightened * (options.kind === 'entity' ? (bend > 0.16 && !leg ? 0.98 : leg ? 0.9 : 0.8) : detail === 'standard' ? 0.95 : 1.1)))) return { part, shape, form: 'bent', why: `bends by ${Math.round(bend * 100)}% of its length`, boxes: [], middle: own, row: row.map(({ frame, box }) => ({ frame, box })) };
 			form = 'boxes';
 			field.cover.fill(0);
 			field.refresh();
@@ -156,7 +161,7 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 	for (const cast of out) {
 		const holder = out.find(({ part }) => part.name === cast.part.parent);
 		// A plane is held by its edge, it needs no more room than it has.
-		if (holder && cast.form !== 'sheet' && holder.form !== 'sheet') cast.gap = !reach(cast.cubes, holder.cubes, 4);
+		if (holder && cast.form !== 'sheet' && holder.form !== 'sheet') cast.gap = !reach(cast.cubes, holder.cubes, options.kind === 'entity' ? 4 : 6);
 	}
 	for (const cast of out) if (cast.form === 'boxes') trim(cast.cubes);
 	for (const part of parts) {

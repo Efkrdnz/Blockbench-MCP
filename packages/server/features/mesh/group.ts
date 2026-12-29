@@ -1,7 +1,7 @@
 import { rotation as rotate, type Vec3 } from '@bbmcp/contract';
 import type { Atom } from './atoms.ts';
 import { both } from './fit.ts';
-import { pointOf, seat, shapeOf, type Seat, type Shape, type Turning } from './frame.ts';
+import { isSheet, pointOf, seat, shapeOf, type Seat, type Shape, type Turning } from './frame.ts';
 import type { Volume } from './volume.ts';
 import type { SourceMesh } from './source.ts';
 
@@ -31,6 +31,12 @@ export function contacts(volume: Volume, atomAt: Int16Array, count: number): Map
 	for (let i = 0; i < atomAt.length; i++) {
 		const a = atomAt[i];
 		if (a < 0) continue;
+		for (const s of [n[0] + 1, n[0] - 1, n[0] * n[1] + 1, n[0] * n[1] - 1, n[0] * (n[1] + 1), n[0] * (n[1] - 1)]) {
+			const b = atomAt[i + s];
+			if (b < 0 || b === undefined || b === a || out[a].has(b)) continue;
+			out[a].set(b, 0.01);
+			out[b].set(a, 0.01);
+		}
 		for (const s of [1, n[0], n[0] * n[1]]) {
 			// A hair of air between two pieces, less than half a pixel or a pixel, is still a contact, only a weak one.
 			let b = atomAt[i + s], weight = 1 / res ** 2;
@@ -64,7 +70,16 @@ export function groupAtoms(volume: Volume, atoms: Atom[], touching: Map<number, 
 		}
 		return found;
 	};
-	const slim = new Map<string, boolean>();
+	const thin = new Map<string, Vec3 | null>(), slim = new Map<string, boolean>();
+	/** Which way it faces, if it is one. */
+	const sheetOf = (ids: number[]) => {
+		const key = ids.join();
+		if (!thin.has(key)) {
+			const shape = shapeOf(volume, list(ids));
+			thin.set(key, isSheet(shape) ? shape.axes[2] : null);
+		}
+		return thin.get(key)!;
+	};
 	/** A limb, not a bulge. */
 	const longOf = (ids: number[]) => {
 		const key = ids.join();
@@ -106,19 +121,25 @@ export function groupAtoms(volume: Volume, atoms: Atom[], touching: Map<number, 
 		let best: [number, number] | null = null, least = Infinity, cheapest: [number, number] | null = null, cheap = Infinity;
 		for (const [a, b] of candidates()) {
 			const [large, small] = volumeOf(groups[a]) >= volumeOf(groups[b]) ? [groups[a], groups[b]] : [groups[b], groups[a]];
-			const together = wrong([...large, ...small]), cost = together.error - wrong(large).error - wrong(small).error;
 			// These move by themselves in every animation, however well one box would hold both.
 			const [ka, kb] = [large, small].map((ids) => familyOf(ids, atoms));
 			if (ka !== kb && volumeOf(small) >= options.least) continue;
 			// A leg is small beside the body, but lost when it disappears in it: what counts is how much of the smaller one still shows.
 			// What lies in the middle must not tie a left and a right horn together, and a pair of thighs is seldom belly.
-			const across = options.symmetric && inMiddle(groups[a]) !== inMiddle(groups[b]) && inMiddle(small) ? 50 : options.symmetric && inMiddle(large) && !inMiddle(small) && volumeOf(small) >= 2 * options.least ? (longOf(small) ? 0.35 : 0.15) : 0;
+			const across = options.symmetric && inMiddle(groups[a]) !== inMiddle(groups[b]) && inMiddle(small) ? 50 : options.symmetric && inMiddle(large) && !inMiddle(small) && volumeOf(small) >= 2 * options.least ? (longOf(small) ? 0.65 : 0.35) : 0;
 			const kin = atoms[small[0]].joint < 0 && atoms[small[0]].from && large.some((id) => atoms[id].from === atoms[small[0]].from) ? (volumeOf(small) < 0.05 * volumeOf(large) ? 0.7 : 0.3) : 0;
 			// Another object in the file, or another material: somebody already thought of it as a thing of its own.
 			const own = !kin && atoms[small[0]].joint < 0 && atoms[small[0]].from && volumeOf(small) >= options.least ? 0.2 : 0;
-			const value = across + own - kin + (volumeOf(small) < options.least ? -100 : 0) + outside(volume, list(small), together.seat) + Math.max(0, cost) / (volumeOf(large) + volumeOf(small));
+			// Sails that lie alike are one sail with ribs. A sail and what it hangs on are two things, however small the sail.
+			const [p, q] = [sheetOf(large), sheetOf(small)], pair = options.symmetric && twinOf(groups[a]) === b && volumeOf(small) >= options.least ? 0.6 : 0;
+			const sail = p && q ? (Math.abs(p[0] * q[0] + p[1] * q[1] + p[2] * q[2]) > 0.75 ? -0.8 : 0) : (p || q) && volumeOf(small) >= options.least ? 0.6 : 0, plus = across + own + sail + pair - kin;
+			// Fitting costs time, and nothing it finds could make up for that.
+			if (plus > options.tolerance && groups.length <= options.most) continue;
+			const together = wrong([...large, ...small]), cost = together.error - wrong(large).error - wrong(small).error;
+			const value = plus + (volumeOf(small) < options.least ? -100 : 0) + outside(volume, list(small), together.seat) + Math.max(0, cost) / (volumeOf(large) + volumeOf(small));
 			if (value < least) (least = value), (best = [a, b]);
-			if (cost < cheap) (cheap = cost), (cheapest = [a, b]);
+			const forced = cost + Math.max(0, plus) * Math.min(60, volumeOf(small)) * 4;
+			if (forced < cheap) (cheap = forced), (cheapest = [a, b]);
 		}
 		if (least > options.tolerance) best = groups.length > options.most ? cheapest : null;
 		if (!best) break;

@@ -325,7 +325,8 @@ export function nextBox(field: Field, options: FitOptions, done: Box[]): (Fitted
 	for (const seed of seeds(field, first ? 6 : 12)) for (const mode of modes) {
 		const found = climb(field, seed, mode, others);
 		if (!found || found.score <= 0) continue;
-		const added = measure(field, found.box, middle);
+		// Only what comes after the first is asked how much it adds. The first is asked thousands of times.
+		const added = first ? { gain: found.score, reach: Math.max(...found.box.size) } : measure(field, found.box, middle);
 		// The first one is the mass of the part. After that whatever sticks out most.
 		const loose = first ? 0 : gapTo(found.box, others.slice(0, others.length - (options.beside?.length ?? 0)));
 		if (loose > 2) continue;

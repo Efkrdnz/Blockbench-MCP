@@ -23,7 +23,7 @@ export interface Opened {
 
 const GROUPING: Record<Detail, { most: number; tolerance: number; least: number }> = {
 	plain: { most: 9, tolerance: 0.6, least: 8 },
-	standard: { most: 16, tolerance: 0.5, least: 5 },
+	standard: { most: 18, tolerance: 0.5, least: 5 },
 	detailed: { most: 26, tolerance: 0.4, least: 3 },
 	showpiece: { most: 40, tolerance: 0.35, least: 2 },
 };

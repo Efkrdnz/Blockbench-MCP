@@ -35,9 +35,9 @@ export interface Brought {
 
 /**
  * What the joints do, said by the bones of the model. The skeleton of the file rests in poses of its own, so only the
- * difference to its rest is taken, and put before the rest of each bone.
+ * difference to its rest is taken, and put before the rest of each bone. `off` is how many degrees the few keys may be wrong.
  */
-export function bring(clip: Clip, opened: Opened, snapshot: Snapshot): Brought {
+export function bring(clip: Clip, opened: Opened, snapshot: Snapshot, off = 2): Brought {
 	const { mesh, matrix } = opened.stage, toModel = fromFile(matrix), back = invert(toModel);
 	const undo = mesh.joints.map(({ rest }) => invert(fromFile(rest)));
 	const joints = new Map(opened.parts.flatMap((part) => (part.joint === undefined ? [] : [[part.name, part.joint] as const])));
@@ -103,10 +103,10 @@ export function bring(clip: Clip, opened: Opened, snapshot: Snapshot): Brought {
 	bones.forEach(({ ref, name }, b) => {
 		const { rotation, position, scale } = rows[b];
 		if (loop === 'loop') for (const row of [rotation, position, scale]) row[length] = [...row[0]];
-		for (const [channel, values, off, zero] of [['rotation', rotation, 2, 0], ['position', position, 0.3, 0], ['scale', scale, 0.05, 1]] as const) {
-			if (values.every((v) => v.every((x) => Math.abs(x - zero) <= off * 1.2))) continue;
+		for (const [channel, values, near, zero] of [['rotation', rotation, off, 0], ['position', position, off * 0.15, 0], ['scale', scale, off * 0.025, 1]] as const) {
+			if (values.every((v) => v.every((x) => Math.abs(x - zero) <= near * 1.2))) continue;
 			if (channel === 'scale') sized.push(name);
-			tracks.push({ bone: ref, channel, keys: compact(values, off).map((t) => ({ t, v: values[t].map((v) => Math.round(v * 100) / 100) as Vec3, interp: 'linear' })) });
+			tracks.push({ bone: ref, channel, keys: compact(values, near).map((t) => ({ t, v: values[t].map((v) => Math.round(v * 100) / 100) as Vec3, interp: 'linear' })) });
 		}
 	});
 	if (sized.length) notes.push(`${sized.join(', ')} also change size.`);
