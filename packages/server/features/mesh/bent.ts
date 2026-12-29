@@ -1,0 +1,155 @@
+import type { Vec3 } from '@bbmcp/contract';
+import { Field, fitBoxes, type Box, type Frame } from './fit.ts';
+import { allowed, axesToAngles, columnsOf, pointOf, shapeOf, type Shape, type Turning } from './frame.ts';
+import type { Volume } from './volume.ts';
+
+export interface Segment {
+	frame: Frame;
+	box: Box;
+	/** Where it hangs on the one before. */
+	joint: Vec3;
+}
+
+const sub = (a: Vec3, b: Vec3) => a.map((v, k) => v - b[k]) as Vec3;
+const length = (v: Vec3) => Math.hypot(...v);
+
+/** The middle line of a long part from the end nearest to `root`: points with the size of the cut there. */
+export function middleLine(volume: Volume, cells: ArrayLike<number>, root: Vec3 | null, shape: Shape): { at: Vec3; area: number }[] {
+	const own = new Set<number>(), { n, res } = volume;
+	for (let k = 0; k < cells.length; k++) own.add(cells[k]);
+	// The way through the part, not the straight way: a horn that curls back is still long.
+	let start = cells[0], best = Infinity;
+	const from = root ?? (pointOf(volume, cells[0]) as Vec3);
+	const end = (goal: Vec3, sign: 1 | -1) => {
+		best = Infinity;
+		for (const i of own) {
+			const d = sign * length(sub(pointOf(volume, i), goal));
+			if (d < best) (best = d), (start = i);
+		}
+		return start;
+	};
+	const walk = (first: number) => {
+		const steps = new Map([[first, 0]]);
+		let queue = [first];
+		const near: [number, number][] = [];
+		for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy || dz) near.push([dx + dy * n[0] + dz * n[0] * n[1], Math.hypot(dx, dy, dz)]);
+		while (queue.length) {
+			const next = new Set<number>();
+			for (const i of queue) for (const [s, d] of near) {
+				const j = i + s, way = steps.get(i)! + d;
+				if (own.has(j) && way < (steps.get(j) ?? Infinity) - 1e-6) steps.set(j, way), next.add(j);
+			}
+			queue = [...next];
+		}
+		return steps;
+	};
+	let steps = walk(end(from, 1));
+	if (!root) steps = walk([...steps].reduce((a, b) => (b[1] > a[1] ? b : a))[0]);
+	const slice = Math.max(1, Math.min(1.5, shape.thick * 0.6)) * res, bins: { sum: Vec3; count: number }[] = [];
+	for (const [i, d] of steps) {
+		const k = Math.floor(d / slice), p = pointOf(volume, i);
+		const bin = (bins[k] ??= { sum: [0, 0, 0], count: 0 });
+		for (let a = 0; a < 3; a++) bin.sum[a] += p[a];
+		bin.count++;
+	}
+	return bins.filter(Boolean).map(({ sum, count }) => ({ at: sum.map((v) => v / count) as Vec3, area: count / res ** 3 / (slice / res) }));
+}
+
+/** Corners of the line so that no point lies further than `off` from it, at most `most` pieces. */
+export function corners(line: Vec3[], off: number, most: number): number[] {
+	const out = [0, line.length - 1];
+	while (out.length <= most) {
+		let far = off, where = -1;
+		for (let k = 0; k + 1 < out.length; k++) {
+			const [a, b] = [line[out[k]], line[out[k + 1]]], ab = sub(b, a), l = length(ab) || 1;
+			for (let i = out[k] + 1; i < out[k + 1]; i++) {
+				const t = Math.max(0, Math.min(1, sub(line[i], a).reduce((s, v, x) => s + v * ab[x], 0) / l ** 2)), d = length(sub(line[i], a.map((v, x) => v + ab[x] * t) as Vec3));
+				if (d > far) (far = d), (where = i);
+			}
+		}
+		if (where < 0) break;
+		out.push(where);
+		out.sort((a, b) => a - b);
+	}
+	return out;
+}
+/** How far the middle line leaves the straight way between its ends, against its length. */
+export function bendOf(line: { at: Vec3 }[]): number {
+	if (line.length < 4) return 0;
+	const [a, b] = [line[0].at, line[line.length - 1].at], ab = sub(b, a), l = length(ab) || 1;
+	return Math.max(...line.map(({ at }) => {
+		const t = sub(at, a).reduce((s, v, x) => s + v * ab[x], 0) / l ** 2;
+		return length(sub(at, a.map((v, x) => v + ab[x] * t) as Vec3));
+	})) / l;
+}
+
+/** A long, bent part as a row of turned boxes that reach a little into each other at the bends. */
+export function fitBent(volume: Volume, cells: number[], line: { at: Vec3; area: number }[], shape: Shape, options: { most: number; turning: Turning; middle: number | null }): Segment[] {
+	const points = line.map(({ at }) => at), thick = Math.sqrt(Math.max(1, line.reduce((s, { area }) => s + area, 0) / line.length));
+	const cuts = corners(points, Math.max(0.35, thick * 0.18), options.most);
+	const groups: number[][] = cuts.slice(1).map(() => []);
+	for (const i of cells) {
+		const p = pointOf(volume, i);
+		let best = 0, near = Infinity;
+		for (let k = 0; k + 1 < cuts.length; k++) {
+			const a = points[cuts[k]], ab = sub(points[cuts[k + 1]], a), l = length(ab) || 1;
+			const t = Math.max(0, Math.min(1, sub(p, a).reduce((s, v, x) => s + v * ab[x], 0) / l ** 2)), d = length(sub(p, a.map((v, x) => v + ab[x] * t) as Vec3));
+			if (d < near) (near = d), (best = k);
+		}
+		groups[best].push(i);
+	}
+	const out: Segment[] = [];
+	groups.forEach((own, k) => {
+		if (own.length < volume.res ** 3) return;
+		const along = sub(points[cuts[k + 1]], points[cuts[k]]), l = length(along) || 1, unit = along.map((v) => v / l) as Vec3;
+		const part = shapeOf(volume, own);
+		// The flat side of the whole part, not of a short piece of it.
+		const flat = shape.extent[1] / shape.extent[2] > 1.4 ? shape.axes[2] : null;
+		const axes: Vec3[] = [unit];
+		if (flat) {
+			const across: Vec3 = [flat[1] * unit[2] - flat[2] * unit[1], flat[2] * unit[0] - flat[0] * unit[2], flat[0] * unit[1] - flat[1] * unit[0]], s = length(across) || 1;
+			axes.push(across.map((v) => v / s) as Vec3);
+		}
+		let rotation = options.middle !== null ? nod(unit) : allowed(axesToAngles(axes, !!flat), options.turning);
+		if (options.middle !== null) rotation = allowed(rotation, options.turning);
+		if (options.turning.singleAxis && rotation.filter((v) => v).length > 1) {
+			const k = [0, 1, 2].reduce((a, b) => (Math.abs(rotation[b]) > Math.abs(rotation[a]) ? b : a));
+			rotation = rotation.map((v, i) => (i === k ? v : 0)) as Vec3;
+		}
+		const pivot = part.mean.map((v, a) => (a === 0 && options.middle !== null ? options.middle : Math.round(v * 2) / 2)) as Vec3;
+		const frame: Frame = { pivot, rotation }, member = new Uint8Array(volume.solid.length);
+		for (const i of own) member[i] = 1;
+		const field = new Field(volume, member, own, frame);
+		const [box] = fitBoxes(field, { most: 1, least: 0, middle: options.middle });
+		if (box) out.push({ frame, box: { from: box.from, size: box.size }, joint: points[cuts[k]] });
+	});
+	overlap(out);
+	return out;
+}
+const nod = (unit: Vec3): Vec3 => {
+	const tilt = (Math.atan2(unit[1], -unit[2]) * 180) / Math.PI;
+	return [((((tilt + 45) % 90) + 90) % 90) - 45, 0, 0];
+};
+/** Lengthens neighbours by half a pixel or one, until the outside of each bend is closed. */
+function overlap(row: Segment[]): void {
+	for (let k = 0; k + 1 < row.length; k++) {
+		const [a, b] = [row[k], row[k + 1]];
+		const middle = (s: Segment) => {
+			const c = s.box.from.map((v, i) => v + s.box.size[i] / 2 - s.frame.pivot[i]), axes = columnsOf(s.frame.rotation);
+			return [0, 1, 2].map((i) => axes[0][i] * c[0] + axes[1][i] * c[1] + axes[2][i] * c[2] + s.frame.pivot[i]) as Vec3;
+		};
+		const way = sub(middle(b), middle(a));
+		const [ua, ub] = [a, b].map((s) => {
+			const axes = columnsOf(s.frame.rotation), along = axes.map((axis) => axis[0] * way[0] + axis[1] * way[1] + axis[2] * way[2]);
+			const k = [0, 1, 2].reduce((p, q) => (Math.abs(along[q]) > Math.abs(along[p]) ? q : p));
+			return { k, sign: Math.sign(along[k]), axis: axes[k] };
+		});
+		const angle = Math.acos(Math.min(1, Math.abs(ua.axis[0] * ub.axis[0] + ua.axis[1] * ub.axis[1] + ua.axis[2] * ub.axis[2])));
+		const across = Math.min(...a.box.size.filter((_, i) => i !== ua.k), ...b.box.size.filter((_, i) => i !== ub.k));
+		// Both reach half the thickness times the tangent of half the angle too short.
+		const need = Math.round((across / 2) * Math.tan(angle / 2) * 2 + 0.3);
+		if (need < 1) continue;
+		b.box.size[ub.k] += need;
+		if (ub.sign > 0) b.box.from[ub.k] -= need;
+	}
+}
