@@ -1,4 +1,7 @@
 import { toPicture } from './grid.ts';
+import { fitting, type Box } from './fit.ts';
+import { horn } from './horn.ts';
+import { ring, roundOf, type Round } from './round.ts';
 import { holds } from './picture.ts';
 import type { Body, Side } from './relief.ts';
 import type { PartInput, Role } from './schema.ts';
@@ -7,6 +10,8 @@ import type { Reading } from './state.ts';
 
 /** Cells per model pixel. A quarter of a pixel is less than anybody sees on an edge. */
 const S = 4, RIM = 2;
+/** How far around its area a part takes what no other part claims, pixels. */
+export const REACH = 3;
 /** Smallest difference between two faces that lie over each other. */
 const APART = 0.1;
 
@@ -70,6 +75,7 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 	});
 	const rest = parts.findIndex(({ item }) => item.area === 'rest' && !item.over);
 	if (rest >= 0) for (let k = 0; k < size; k++) if (solid.v[k] && owner[k] < 0 && claims(parts[rest], k, at(k))) owner[k] = rest;
+	spread(owner, solid, parts);
 	parts.forEach(({ edited }, n) => edited?.forEach((filled, cell) => {
 		const [x, y] = [cell % frame.w, Math.floor(cell / frame.w)];
 		for (let i = 0; i < S; i++) for (let j = 0; j < S; j++) {
@@ -90,8 +96,8 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 		return own.length ? mean(most ? most[1] : own) : [0, 0];
 	});
 
-	interface Layer { part: number; level: number; depth: number; list: Slab[]; again?: (open: (k: number) => boolean) => Slab[] }
-	const layers: Layer[] = [], thickness: Float32Array[] = parts.map(() => new Float32Array(0));
+	interface Layer { part: number; level: number; depth: number; list: Slab[]; whole?: boolean; again?: (open: (k: number) => boolean) => Slab[]; tidy?: (list: Slab[]) => Slab[] }
+	const middle = mirrorOf(filled, like), layers: Layer[] = [], thickness: Float32Array[] = parts.map(() => new Float32Array(0)), rounds: (Round | undefined)[] = [];
 	parts.forEach(({ item, body }, n) => {
 		const swell = item.swell ?? 1, root = roots[n];
 		let own: Uint8Array = tops[n]?.slice() ?? Uint8Array.from(owner, (v) => Number(v === n));
@@ -107,9 +113,26 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 		thickness[n] = inner;
 		const half = own.reduce((most, v, k) => (v && inner[k] > most ? inner[k] : most), 0);
 		// What is thicker hides what reaches under it, so no slit opens where two parts meet.
-		const line = mirrorOf(own, like);
+		const alone = mirrorOf(own, like), line = middle !== undefined && evened(own, like, middle, 0.6, filled) ? middle : alone !== undefined && evened(own, like, alone, 0, filled) ? alone : undefined;
+		// A board with a boss in front of its middle is a board, not a ring.
+		rounds[n] = roundOf(own, like) ?? roundOf(behind(own, like, (k) => owner[k] >= 0 && parts[owner[k]].body.depth > body.depth), like);
 		const under = tops[n] ? undefined : Uint8Array.from(owner, (v, k) => Number(v >= 0 && v !== n && !own[k] && (parts[v].body.depth > body.depth || (parts[v].body.depth === body.depth && v > n)))), beside = distance(like, (k) => own[k] > 0);
 		if (under) for (let k = 0; k < size; k++) if (beside[k] > 2.5 || outside[k] < 0.7) under[k] = 0;
+		if (item.role === 'spike' && line === undefined) {
+			const one = { inner, beside, ...(under ? { under } : {}), others: (k: number) => owner[k] >= 0 && owner[k] !== n, least: options.least * 0.22, ...(options.step ? { step: options.step } : {}) };
+			const list = horn({ ...one, own: { ...like, v: own }, root, most: options.budget }), left = own.slice();
+			// A hand with several claws: what the first chain leaves over grows out of it as chains of their own.
+			for (let round = 0; round < 6; round++) {
+				for (const slab of list) for (const k of cellsIn(slab, like, -0.15)) left[k] = 0;
+				const prong = largestOf(left, like);
+				if (prong.length < 2.2 * S * S) break;
+				const v = new Uint8Array(size), near = distance(like, (k) => own[k] > 0 && !left[k]);
+				for (const k of prong) (v[k] = 1), (left[k] = 0);
+				list.push(...horn({ ...one, own: { ...like, v }, inner: distance(like, (k) => !v[k]), under: Uint8Array.from(own, (on, k) => Number((on && !v[k]) || under?.[k])), root: at(prong.reduce((a, b) => (near[b] < near[a] ? b : a))), most: 4 }));
+			}
+			layers.push({ part: n, level: 0, depth: body.depth, list, whole: true });
+			return;
+		}
 		const away = body.sides ? toSides(own, free, like, body.sides) : free;
 		for (const [level, { inset, depth }] of profile(item.role, body, half, options.layers).entries()) {
 			const next = profile(item.role, body, half, options.layers)[level + 1]?.inset ?? Infinity;
@@ -126,29 +149,43 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 			const list = cover({ loops, ...(under ? { under: { ...like, v: under } } : {}), worth: { ...like, v: worth }, ...(line === undefined ? {} : { mirror: line }), upright: item.role === 'spike' ? 0 : level ? 0.6 : 0.3, least: options.least * (level ? 3.5 : item.role === 'spike' ? 0.6 : 1), most: options.budget, ...(options.step ? { step: options.step, slack: options.slack } : {}) });
 			// Slits between the boxes, once it is known which boxes there are.
 			const again = (open: (k: number) => boolean) => {
-				const room = Uint8Array.from(own, (on, k) => Number((on && free[k] > 0.4) || under?.[k])), v = Float32Array.from(own, (on, k) => ((on || (room[k] && beside[k] < 0.5)) && open(k) ? (free[k] > 0.4 ? 4 : 0.1) : 0));
+				const room = Uint8Array.from(own, (on, k) => Number((on && free[k] > 0.5) || under?.[k])), v = Float32Array.from(own, (on, k) => ((on || (room[k] && beside[k] < 0.5)) && open(k) ? (free[k] > 0.4 ? 4 : 0.1) : 0));
 				return v.some((worth) => worth > 1) ? cover({ loops, under: { ...like, v: room }, worth: { ...like, v }, least: 0.8, most: 8, ...(options.step ? { step: options.step, slack: options.slack } : {}) }) : [];
 			};
-			layers.push({ part: n, level, depth, list, ...(level ? {} : { again }) });
+			const disc = level ? rounds[n] && { ...rounds[n]!, r: rounds[n]!.r - inset } : rounds[n];
+			if (disc && (!level || disc.r > 1)) {
+				layers.push({ part: n, level, depth, list: ring(disc), whole: true, ...(level ? {} : { again }) });
+				continue;
+			}
+			// Then as a hand would: a little out here for a little in there, and what adds nothing goes.
+			const tidy = (slabs: Slab[]): Slab[] => {
+				const hold = (k: number) => (own[k] ? (free[k] <= 0.6 ? 1.5 : 1) : under?.[k] && beside[k] < 2 ? (beside[k] < 0.8 ? 0.2 : 0.02) : owner[k] >= 0 ? -0.5 : -0.45 - 1.5 * beside[k]), fit = fitting(like, line === undefined ? hold : (k) => (at(k)[0] > line ? 0 : hold(k)));
+				const still = slabs.filter(({ x }) => line !== undefined && Math.abs(x - line) < 0.02), side = slabs.filter((slab) => line === undefined || (slab.x < line && !still.includes(slab)));
+				const list = fit.thinOut(side.map((slab): Box => ({ ...slab })), ({ w, h }) => options.least * (Math.min(w, h) < 1.2 ? 2 : 1), { thin: 1, fixed: still, ...(options.step ? { step: options.step } : {}) });
+				return [...still, ...list.flatMap((box) => (line === undefined ? [box] : [box, { ...box, x: 2 * line - box.x, angle: -box.angle }])).map((box) => ({ ...box, gain: box.w * box.h }))];
+			};
+			layers.push({ part: n, level, depth, list, ...(level ? {} : { again, tidy }) });
 		}
 	});
 
 	// The boxes that add most, wherever they are. Every part has one, and every list is taken from its start.
-	const all = layers.flatMap(({ list, level }, l) => list.map(({ gain }, i) => ({ l, i, gain: i === 0 && !level ? Infinity : gain * (level ? 0.7 : 1) }))).sort((a, b) => b.gain - a.gain), taken = layers.map(() => 0);
+	const all = layers.flatMap(({ list, level, whole }, l) => list.map(({ gain }, i) => ({ l, i, gain: whole || (i === 0 && !level) ? Infinity : gain * (level ? 0.7 : 1) }))).sort((a, b) => b.gain - a.gain), taken = layers.map(() => 0);
 	for (const { l, i } of all.slice(0, options.budget)) taken[l] = Math.max(taken[l], i + 1);
 	if (all.length > options.budget) lines.push(`${all.length - options.budget} smaller boxes were left out to stay at ${options.budget} cubes, the largest would have filled ${Math.round(all[options.budget].gain * 10) / 10} px. More: limits.cubes in the brief.`);
 
 	const slabs: DeepSlab[][] = parts.map(() => []), covered = new Uint8Array(size);
 	const chosen = layers.map(({ list }, l) => list.slice(0, taken[l]));
+	layers.forEach(({ tidy }, l) => tidy && (chosen[l] = tidy(chosen[l])));
+	parts.forEach((_, n) => loose(chosen.filter((_list, l) => layers[l].part === n), like));
 	for (const slab of chosen.flat()) for (const k of cellsIn(slab, like, 0.02)) covered[k] = 1;
 	layers.forEach(({ again }, l) => again && chosen[l].push(...again((k) => !covered[k])));
-	parts.forEach((_, n) => loose(chosen.filter((_list, l) => layers[l].part === n), like));
 	layers.forEach(({ part, depth }, l) => {
 		const { item, body } = parts[part];
 		for (const slab of chosen[l]) {
 			// A claw is as thin as it is narrow there, and a body as deep as it is wide.
 			const wide = 2 * cellsIn(slab, like).reduce((most, k) => Math.max(most, thickness[part][k] ?? 0), 0), local = item.role === 'spike' ? Math.min(depth, Math.max(1, wide * 0.8)) : item.role === 'body' ? Math.min(depth, (depth / body.depth) * Math.max(wide, 1)) : depth;
-			slabs[part].push({ ...slab, depth: Math.round(local * 10) / 10 });
+			const whole = (v: number) => (v - Math.floor(v) < 0.03 && v > 1 ? Math.floor(v) : v);
+			slabs[part].push({ ...slab, w: whole(slab.w), h: whole(slab.h), depth: Math.round(local * 10) / 10 });
 		}
 	});
 	parts.forEach(({ item }, n) => {
@@ -212,9 +249,25 @@ function closed({ w, h, s, v }: Raster): Uint8Array {
 	}
 	return out;
 }
-/** Bits of a part that hang on nothing of it go to the neighbour they touch, or away. */
+/** The part and the holes in it that thicker parts fill. */
+function behind(own: Uint8Array, { w, h }: Pick<Raster, 'w' | 'h'>, thicker: (k: number) => boolean): Uint8Array {
+	const open = new Uint8Array(w * h), list = [0];
+	open[0] = 1;
+	for (const k of list) for (const n of [k % w ? k - 1 : -1, k % w < w - 1 ? k + 1 : -1, k - w, k + w]) if (n >= 0 && n < w * h && !own[n] && !open[n]) (open[n] = 1), list.push(n);
+	return Uint8Array.from(own, (v, k) => Number(v || (!open[k] && thicker(k))));
+}
+/** An area is drawn roughly, and what lies between it and the drawn edge belongs to it as well. Cut off there, a claw would get the corners of the area instead of its own. */
+function spread(owner: Int16Array, { w, h, s, v }: Raster, parts: readonly SmoothPart[]): void {
+	let front = [...owner.keys()].filter((k) => owner[k] >= 0 && !parts[owner[k]].item.only);
+	for (let step = 0; step < REACH * s && front.length; step++) {
+		const next: number[] = [];
+		for (const k of front) for (const n of [k % w ? k - 1 : -1, k % w < w - 1 ? k + 1 : -1, k - w, k + w]) if (n >= 0 && n < w * h && v[n] && owner[n] < 0) (owner[n] = owner[k]), next.push(n);
+		front = next;
+	}
+}
+/** Bits of a part that hang on nothing of it go to the neighbour they touch, or away: specks, and the strips that stay over beside an area that was drawn a little too narrow. */
 function islands(owner: Int16Array, { w, h, s }: Pick<Raster, 'w' | 'h' | 's'>, parts: readonly SmoothPart[], lines: string[]): void {
-	const seen = new Uint8Array(w * h), lost: string[] = [];
+	const seen = new Uint8Array(w * h), lost: string[] = [], found: { n: number; list: number[]; touch: Map<number, number> }[] = [];
 	for (let start = 0; start < owner.length; start++) {
 		if (owner[start] < 0 || seen[start]) continue;
 		const n = owner[start], list = [start], touch = new Map<number, number>();
@@ -224,7 +277,11 @@ function islands(owner: Int16Array, { w, h, s }: Pick<Raster, 'w' | 'h' | 's'>, 
 			if (owner[next] !== n) touch.set(owner[next], (touch.get(owner[next]) ?? 0) + 1);
 			else if (!seen[next]) (seen[next] = 1), list.push(next);
 		}
-		if (list.length >= 2 * s * s) continue;
+		found.push({ n, list, touch });
+	}
+	for (const { n, list, touch } of found) {
+		const beside = Math.max(0, ...touch.values()), strip = list.length < 1.2 * s * beside && found.some((other) => other.n === n && other.list.length > 3 * list.length);
+		if (list.length >= 2 * s * s && !strip) continue;
 		const [to] = [...touch].sort((a, b) => b[1] - a[1]);
 		if (!to && list.length >= 0.5 * s * s) lost.push(`${parts[n].item.name} (${Math.round((list.length / s / s) * 10) / 10} px)`);
 		for (const k of list) owner[k] = to ? to[0] : -1;
@@ -232,17 +289,43 @@ function islands(owner: Int16Array, { w, h, s }: Pick<Raster, 'w' | 'h' | 's'>, 
 	if (lost.length) lines.push(`Left out, because it touches nothing: ${lost.join(', ')}.`);
 }
 
-/** The upright line a part is alike on both sides of, if it has one. Its right half then becomes the image of its left one. */
-function mirrorOf(own: Uint8Array, { w, h, s, x0 }: Pick<Raster, 'w' | 'h' | 's' | 'x0'>): number | undefined {
+/** The upright line a shape is alike on both sides of, if it has one. */
+function mirrorOf(own: ArrayLike<number> & { forEach(see: (v: number, k: number) => void): void }, { w, h, s, x0 }: Pick<Raster, 'w' | 'h' | 's' | 'x0'>): number | undefined {
 	let [x1, x2, count] = [w, -1, 0];
 	own.forEach((v, k) => v && ([x1, x2, count] = [Math.min(x1, k % w), Math.max(x2, k % w), count + 1]));
 	if (x2 - x1 < 3 * s) return undefined;
-	const twin = (k: number) => { const x = x1 + x2 - (k % w); return x >= 0 && x < w ? k - (k % w) + x : -1; };
-	let same = 0;
-	own.forEach((v, k) => v && twin(k) >= 0 && own[twin(k)] && same++);
-	if (same / (2 * count - same) < 0.93) return undefined;
-	for (let k = 0; k < w * h; k++) if ((k % w) * 2 > x1 + x2 && twin(k) >= 0) own[k] = own[twin(k)];
-	return x0 + (x1 + x2 + 1) / 2 / s;
+	const twin = (k: number, sum: number) => { const x = sum - (k % w); return x >= 0 && x < w ? k - (k % w) + x : -1; };
+	// A thorn on one side moves the middle of the whole, not the line.
+	let [most, line] = [0, 0];
+	for (let sum = x1 + x2 - 2 * s; sum <= x1 + x2 + 2 * s; sum++) {
+		let same = 0;
+		own.forEach((v, k) => v && twin(k, sum) >= 0 && own[twin(k, sum)] && same++);
+		if (same > most) [most, line] = [same, sum];
+	}
+	return most / (2 * count - most) < 0.9 ? undefined : x0 + (line + 1) / 2 / s;
+}
+/** The largest bit that hangs together. */
+function largestOf(on: Uint8Array, { w, h }: Pick<Raster, 'w' | 'h'>): number[] {
+	const seen = new Uint8Array(w * h);
+	let most: number[] = [];
+	for (let start = 0; start < on.length; start++) {
+		if (!on[start] || seen[start]) continue;
+		const list = [start];
+		seen[start] = 1;
+		for (const k of list) for (const n of [k % w ? k - 1 : -1, k % w < w - 1 ? k + 1 : -1, k - w, k + w]) if (n >= 0 && n < w * h && on[n] && !seen[n]) (seen[n] = 1), list.push(n);
+		if (list.length > most.length) most = list;
+	}
+	return most;
+}
+/** Gives each half of a part what the other one has. In a thing that is alike on both sides so is every part on its middle, even if its area was drawn a little off. */
+function evened(own: Uint8Array, { w, s, x0 }: Pick<Raster, 'w' | 's' | 'x0'>, line: number, least: number, solid: Uint8Array): boolean {
+	const sum = Math.round((line - x0) * 2 * s - 1), twin = (k: number) => { const x = sum - (k % w); return x >= 0 && x < w ? k - (k % w) + x : -1; };
+	let [same, count] = [0, 0];
+	own.forEach((v, k) => v && (count++, twin(k) >= 0 && own[twin(k)] && same++));
+	if (same / Math.max(1, 2 * count - same) < least) return false;
+	const before = own.slice();
+	for (let k = 0; k < own.length; k++) own[k] = Number(before[k] || (solid[k] && twin(k) >= 0 && before[twin(k)]));
+	return true;
 }
 /** A small box that no other box of its part touches would hang in the air. */
 function loose(lists: Slab[][], like: Pick<Raster, 'w' | 'h' | 's' | 'x0' | 'y0'>): void {

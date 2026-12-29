@@ -16,7 +16,7 @@ import { segments, spine, widerEnd, type Segment } from './spine.ts';
 import { boxes, thickness, type Block, type Body, type Side } from './relief.ts';
 import type { PartInput, Role } from './schema.ts';
 import { shadesOf, spanOf, type Tone } from './shade.ts';
-import { slabsOf } from './slabs.ts';
+import { REACH, slabsOf } from './slabs.ts';
 import { tonesOf, type Note, type Reading } from './state.ts';
 
 type Detail = (typeof DETAIL)[number];
@@ -160,10 +160,20 @@ class Tracer {
 		}
 		const rest = this.#parts.findIndex(({ area }) => area === 'rest');
 		if (rest >= 0) on.forEach((v, k) => v && owner[k] < 0 && this.#allows(this.#parts[rest], k) && (owner[k] = rest));
-		const left = on.reduce((sum, v, k) => sum + Number(v && owner[k] < 0), 0);
+		// An area is drawn roughly: a smooth part also gets what lies just outside it, painted like its own edge. No word about that.
+		const near = owner.slice();
+		for (let step = 0; step < REACH; step++) {
+			const from = near.slice();
+			on.forEach((v, k) => {
+				if (!v || from[k] >= 0) return;
+				const x = k % this.#w, next = [x ? k - 1 : -1, x < this.#w - 1 ? k + 1 : -1, k - this.#w, k + this.#w].find((n) => n >= 0 && n < on.length && from[n] >= 0 && !this.#parts[from[n]].only && this.#isSmooth(this.#parts[from[n]]));
+				if (next !== undefined) near[k] = from[next];
+			});
+		}
+		const left = on.reduce((sum, v, k) => sum + Number(v && near[k] < 0), 0);
 		if (left) {
 			const spots: string[] = [];
-			on.forEach((v, k) => v && owner[k] < 0 && spots.length < 6 && spots.push(`${k % this.#w},${Math.floor(k / this.#w)}`));
+			on.forEach((v, k) => v && near[k] < 0 && spots.length < 6 && spots.push(`${k % this.#w},${Math.floor(k / this.#w)}`));
 			this.#lines.push(`${left} px of the thing belong to no part yet, e.g. at ${spots.join(' ')}. A part with area "rest" takes them.`);
 		}
 		// Slanted parts first: the others have to know where their neighbours leave the grid.
@@ -590,7 +600,13 @@ class Tracer {
 
 	#build(works: Work[]): TracePlan {
 		const { note } = this.#reading, limits = limitsOf(this.#snapshot);
-		const at: Vec3 = this.#options.at ?? note.at ?? (this.#java ? [8, this.#h <= 32 ? 0 : Math.max(-16, 32 - this.#h), 8] : [0, 0, 0]);
+		const at: Vec3 = [...(this.#options.at ?? note.at ?? (this.#java ? [8, this.#h <= 32 ? 0 : Math.max(-16, 32 - this.#h), 8] : [0, 0, 0]))];
+		// A turned box begins outside the picture before it is turned, and the room of a Java model counts that.
+		if (this.#java && !this.#options.at && !note.at) {
+			const turned = works.filter(({ slab }) => slab), high = Math.max(...turned.map(({ about, blocks }) => this.#h - about[1] + blocks[0].h / 2)), low = Math.min(...turned.map(({ about, blocks }) => this.#h - about[1] - blocks[0].h / 2));
+			if (at[1] + high > 32) at[1] = Math.floor((32 - high) * 2) / 2;
+			if (at[1] + low < -16) at[1] = Math.ceil((-16 - low) * 2) / 2;
+		}
 		const corner: Vec2 = [at[0] + this.#w / 2, at[1] + this.#h];
 		const moved = !!note.at && note.at.some((v, i) => Math.abs(v - at[i]) > 1e-4);
 		const built: Record<string, string> = {}, skins: Skin[] = [], freed = new Set<string>(), after: (() => void)[] = [], drawings: TracePlan['drawings'] = [];

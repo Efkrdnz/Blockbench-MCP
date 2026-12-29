@@ -199,7 +199,12 @@ function shapeBlade(name: string, asked: NonNullable<ChainInput['blade']>, step:
 		if (more) snaps.note(name, 'blade.length', asked.length, length + more);
 		return boxes;
 	}
-	throw new ToolError('BAD_INPUT', `${name}: a blade ${length} long cannot narrow from ${width} to ${tip} while it bends by ${bend} degrees.`, 'It narrows where the edge bends later than the back. Make it longer or less wide, or bend it more: with lean -22.5 and 22.5 more bend the point still looks the same way.');
+	// Numbers that do work, close to what was asked.
+	const works = (l: number, w: number, b: number) => !!planBlade({ length: l, width: w, thickness, tip, angles: bladeAngles(lean, b, l, step) }), near: string[] = [];
+	for (let l = length + 1; l <= length * 2.5; l++) if (works(l, width, bend)) { near.push(`length ${l}`); break; }
+	for (let w = width - 0.5; w > tip; w -= 0.5) if (works(length, w, bend)) { near.push(`width ${w}`); break; }
+	for (let b = bend + (step || 5); b <= 135; b += step || 5) if (works(length, width, b)) { near.push(`bend ${b}`); break; }
+	throw new ToolError('BAD_INPUT', `${name}: a blade ${length} long cannot narrow from ${width} to ${tip} while it bends by ${bend} degrees.${near.length ? ` With everything else as it is, this works: ${near.join(', or ')}.` : ''}`, 'It narrows where the edge bends later than the back. Make it longer or less wide, or bend it more: with lean -22.5 and 22.5 more bend the point still looks the same way.');
 }
 
 /** A narrower segment leaves a ledge on the inner side of a gentle bend. */

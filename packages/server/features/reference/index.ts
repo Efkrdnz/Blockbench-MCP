@@ -242,7 +242,7 @@ const compare = defineTool({
 		// After an undo, or once a traced model was rebuilt by hand, the place it was traced to says nothing any more.
 		const built = Object.keys(reading.note.built), there = new Set(take.snapshot.bones.map(({ name }) => name)), traced = built.length > 0 && built.every((name) => there.has(name));
 		const seen = traced ? reading : { ...reading, note: { ...reading.note, at: undefined } };
-		const result = match(take.snapshot, take.meshes, seen, view, wanted ? (part) => wanted.some(({ covers }) => covers(part)) : withoutEffects(take.snapshot));
+		const solid = withoutEffects(take.snapshot), result = match(take.snapshot, take.meshes, seen, view, (part) => solid(part) && (!wanted || wanted.some(({ covers }) => covers(part))));
 		remember(ctx, take, 'compare', [view]);
 		return { text: describe(result).join('\n'), images: [attach(result.image, 'picture, model, difference')], next: 'Numbers do not say whether it looks right. Is it the same thing at a glance? What would a friend miss first?' };
 	},

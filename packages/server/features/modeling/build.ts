@@ -377,7 +377,8 @@ export function settleJoints(draft: Draft, wanted: readonly { bone: DraftBone; h
 
 /** The most common mix-up: the creature looks at you, so its left is on your right. */
 function sideMistakes(draft: Draft, limits: Limits, nodes: readonly (DraftBone | DraftCube)[]): string[] {
-	if (!limits.bones) return [];
+	// In a picture of a weapon, left is where the picture has it.
+	if (!limits.bones || /item/.test(draft.snapshot.meta.target ?? '')) return [];
 	const wrong = nodes.filter((node) => {
 		const { side } = sided(node.name), real = sideOf(draft, node);
 		return side && real && side !== real;
