@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { FACES, resolveRef, ToolError, type FaceName, type Palette, type Snapshot, type Texture, type Vec2, type Vec3, type Vec4 } from '@bbmcp/contract';
-import { LEVELS, type DETAIL } from '@bbmcp/quality';
+import { LEVELS, slim, type DETAIL } from '@bbmcp/quality';
 import type { Sketch } from '../../../plugin/features/flat/wire.ts';
 import { Colors, parseHex, toHex, type Rgba } from '../../../plugin/features/texture/color.ts';
 import { blank, cut, flip, trim, type Picture } from '../flat/drawing.ts';
@@ -70,7 +70,7 @@ interface Work {
 	stretch?: { from: number; to: number; quarter: number };
 	blocks: Block[];
 	rest: Uint8Array;
-	depths: Uint8Array;
+	depths: Float32Array;
 	picture: Picture;
 	/** Where its grid lies in the picture, to look closer than one model pixel. */
 	frame: Frame;
@@ -341,7 +341,7 @@ class Tracer {
 		return this.#work(item, { w: box.w, h: box.h, on, joined: new Uint8Array(on.length), tones: tonesOf(this.#reading, sampled, on, item.streaks), angle, x: box.x, y: box.y, about, frame: own_, keep });
 	}
 	#work(item: PartInput, rest: Omit<Work, 'item' | 'blocks' | 'rest' | 'depths' | 'picture' | 'fine' | 'shades'>): Work {
-		return { ...rest, item: { ...item, role: item.role ?? 'mass' }, blocks: [], rest: new Uint8Array(rest.on.length), depths: new Uint8Array(rest.on.length), picture: blank(rest.w, rest.h), fine: blank(0, 0), shades: [] };
+		return { ...rest, item: { ...item, role: item.role ?? 'mass' }, blocks: [], rest: new Uint8Array(rest.on.length), depths: new Float32Array(rest.on.length), picture: blank(rest.w, rest.h), fine: blank(0, 0), shades: [] };
 	}
 
 	/* ---------- colours ---------- */
@@ -453,9 +453,13 @@ class Tracer {
 		const kind = this.#java || /item/.test(this.#snapshot.meta.target ?? '') ? 'item' : 'entity';
 		const most = this.#options.cubes ?? LEVELS[detail].most[kind], budget = Math.max(works.length, most - Math.ceil(works.length * 1.6));
 		const bodies = works.map((work) => this.#body(work, works));
-		// A guard that is as thin as the blade looks cut from the same sheet.
+		// A guard that is as thin as the blade looks cut from the same sheet. Half a pixel proud on each side is enough.
 		const blade = Math.max(0, ...bodies.filter((_, i) => works[i].item.role === 'blade').map((body) => body.depth));
-		works.forEach(({ item }, i) => item.role === 'mass' && !item.depth && blade && (bodies[i].depth = Math.max(bodies[i].depth, blade + 2)));
+		works.forEach(({ item }, i) => item.role === 'mass' && item.depth === undefined && blade && (bodies[i].depth = Math.max(bodies[i].depth, blade + 1)));
+		// The end of a grip is no guard.
+		const grips = bodies.filter((_, i) => works[i].item.role === 'grip').map((body) => body.depth);
+		if (blade && grips.length) works.forEach(({ item }, i) => /pommel|butt/i.test(item.name) && item.depth === undefined && (bodies[i].depth = Math.min(bodies[i].depth, Math.max(...grips))));
+		this.#warn(works, bodies);
 		const plain = works.map((work, i) => thickness(work, bodies[i]));
 		const ground = new Uint8Array(this.#w * this.#h);
 		flat.forEach((work) => plain[works.indexOf(work)].forEach((d, k) => d && (ground[k] = d)));
@@ -466,10 +470,10 @@ class Tracer {
 			const high = Math.max(...plain[i]);
 			plain[i] = plain[i].map((d, k) => (work.on[k] ? Math.max(1, d - high + under + 2 * work.item.over!) : 0));
 		});
-		for (const work of works) if (work.piece) Object.assign(work, { blocks: [{ x: 0, y: 0, w: work.w, h: work.h, depth: work.item.over ? Math.max(...plain[works.indexOf(work)]) : Math.max(1, Math.min(work.item.depth ?? 99, work.w, work.h)) }] });
+		for (const work of works) if (work.piece) Object.assign(work, { blocks: [{ x: 0, y: 0, w: work.w, h: work.h, depth: work.item.over ? Math.max(...plain[works.indexOf(work)]) : this.#clawDepth(work, bodies[works.indexOf(work)].depth) }] });
 		let least = fine.least;
 		for (; ; least++) {
-			works.forEach((work, i) => !work.piece && Object.assign(work, boxes(work.w, work.h, work.on, plain[i], Math.min(work.item.depth ? Math.max(fine.least, Math.ceil(least / 3)) : least, Math.max(2, Math.floor(work.on.reduce((a, b) => a + b, 0) / 5))))));
+			works.forEach((work, i) => !work.piece && Object.assign(work, boxes(work.w, work.h, work.on, plain[i], Math.min(work.item.depth ? Math.max(fine.least, Math.ceil(least / 3)) : work.item.role === 'blade' ? Math.min(least, 8) : least, Math.max(2, Math.floor(work.on.reduce((a, b) => a + b, 0) / 5))))));
 			const count = works.reduce((sum, { blocks }) => sum + blocks.length, 0);
 			if (count <= budget || least >= 24) {
 				if (least > fine.least + 3) this.#lines.push(`To stay near ${most} cubes, boxes below ${least} px were left to the flat drawing in the middle. If small claws or tips became flat, give them a depth, or agree on more cubes in the brief (limits.cubes).`);
@@ -478,17 +482,43 @@ class Tracer {
 		}
 		for (const work of works) for (const { x, y, w, h, depth } of work.blocks) for (let row = y; row < y + h; row++) work.depths.fill(depth, row * work.w + x, row * work.w + x + w);
 	}
+	/** A weapon that cuts, seen flat: everything about it is thin, however broad it is in the picture. */
+	#cuts(works: Work[]): boolean {
+		return works.some(({ item }) => item.role === 'blade') && Math.max(this.#w, this.#h) > 1.4 * Math.min(this.#w, this.#h);
+	}
 	#body(work: Work, works: Work[]): Body {
-		const { item, on, w, h } = work, { role } = item, fine = FINE[this.#options.detail];
-		const wide = widthOf(on, w, h), whole = Math.max(...works.map((other) => widthOf(other.on, other.w, other.h))), big = Math.max(this.#w, this.#h) / 48;
-		const limit = (v: number, low: number, high: number) => Math.max(low, Math.min(high, Math.round(v)));
-		const usual: Record<Role, number> = {
-			blade: limit(wide * 0.22 * fine.deep, 2, 2 + big), mass: limit(wide * 0.6 * fine.deep, 3, 6 * Math.max(1, big)), grip: limit(wide, 2, 6 * Math.max(1, big)),
-			spike: limit(wide * 0.9, 1, 4 * Math.max(1, big)), gem: limit(wide * 0.8, 2, 6), plate: limit(whole > 10 ? 2 : 1, 1, 2), drawing: 0,
+		const { item, on, w, h } = work, { role } = item, fine = FINE[this.#options.detail], long = Math.max(this.#w, this.#h);
+		const wide = widthOf(on, w, h), whole = Math.max(...works.map((other) => widthOf(other.on, other.w, other.h))), big = long / 48;
+		const limit = (v: number, low: number, high: number) => Math.max(low, Math.min(high, Math.round(v * 2) / 2));
+		const plate = limit(whole > 10 ? 2 : 1, 1, 2);
+		// Broad in the picture says nothing about how deep it is: a guard as wide as a hand is still a plate.
+		const usual: Record<Role, number> = this.#cuts(works) ? {
+			blade: limit(wide * 0.35, 1, slim('blade', long).usual), mass: limit(wide * 0.6, 1.5, slim('guard', long).usual), grip: limit(wide, 1, slim('grip', long).usual),
+			spike: limit(wide * 0.7, 1, slim('claw', long).usual), gem: slim('guard', long).usual, plate: Math.min(plate, slim('blade', long).usual), drawing: 0,
+		} : {
+			blade: limit(wide * 0.22 * fine.deep, 1, 2 + big), mass: limit(wide * 0.6 * fine.deep, 2, 6 * Math.max(1, big)), grip: limit(wide, 1, 4 * Math.max(1, big)),
+			spike: limit(wide * 0.8, 1, 4 * Math.max(1, big)), gem: limit(wide * 0.8, 2, 6), plate, drawing: 0,
 		};
 		const depth = item.depth ?? usual[role], form = role === 'drawing' || !depth ? 'flat' : role === 'blade' ? 'sharp' : role === 'plate' ? 'plate' : 'round';
 		const sides: Side[] | undefined = item.sharp;
-		return { form, depth, edge: 1, exact: item.depth !== undefined, wide, bevel: item.bevel ?? Math.max(1, Math.min(3, Math.round(wide / 5))), steps: Math.max(fine.steps, depth >= 6 ? 3 : 2, item.bevel ? 5 : 0), ...(sides ? { sides } : {}) };
+		return { form, depth, edge: Math.min(1, depth), exact: item.depth !== undefined || this.#cuts(works), wide, bevel: item.bevel ?? Math.max(1, Math.min(3, Math.round(wide / 5))), steps: Math.max(fine.steps, depth >= 6 ? 3 : 2, item.bevel ? 5 : 0), ...(sides ? { sides } : {}) };
+	}
+	/** The boxes along a claw get thinner with it, down to one pixel at the tip. */
+	#clawDepth({ item, w, h, stretch }: Work, depth: number): number {
+		const wide = stretch && stretch.quarter % 2 ? h : w, at = stretch ? (stretch.from + stretch.to) / 2 : 0;
+		const full = Math.min(depth, item.depth === undefined ? wide : depth);
+		return Math.max(1, Math.round(full * (1 - 0.6 * Math.max(0, at - 0.25)) * 2) / 2);
+	}
+	/** Whoever asks for more than hand-made weapons have should know it before the first look. */
+	#warn(works: Work[], bodies: Body[]): void {
+		if (!this.#cuts(works)) return;
+		const long = Math.max(this.#w, this.#h), kinds = { blade: 'blade', mass: 'guard', gem: 'guard', grip: 'grip', spike: 'claw' } as const;
+		const thick = new Map<string, string>();
+		works.forEach(({ item }, i) => {
+			const kind = kinds[item.role as keyof typeof kinds];
+			if (kind && item.depth !== undefined && bodies[i].depth > slim(kind, long).most) thick.set(item.name, `${item.name} ${bodies[i].depth} (usual ${slim(kind, long).usual}, at most ${slim(kind, long).most})`);
+		});
+		if (thick.size) this.#lines.push(`Thicker than on hand-made weapons of this length: ${[...thick.values()].join(', ')}. Leave depth out and it follows from the length.`);
 	}
 
 	/* ---------- cubes ---------- */
@@ -560,7 +590,12 @@ class Tracer {
 					for (const [face, side] of Object.entries(sides[i]) as [FaceName, Picture][]) {
 						const skin = dummy(side);
 						skins.push(skin);
-						after.push(() => (cube.faces[face] = { ...cube.faces[face], uv: [...skin.cube.faces.north.uv], texture: texture.uuid }));
+						after.push(() => {
+							// Of half a pixel only half is shown, so that its pixels stay as large as all others.
+							const uv = [...skin.cube.faces.north.uv] as Vec4, short = Math.ceil(block.depth) - block.depth;
+							if (short) uv[face === 'up' || face === 'down' ? 3 : 2] -= short;
+							cube.faces[face] = { ...cube.faces[face], uv, texture: texture.uuid };
+						});
 					}
 				});
 				if (!rest.some(Boolean)) continue;
@@ -617,8 +652,8 @@ class Tracer {
 		const out: Partial<Record<FaceName, Picture>> = {};
 		const lower = (px: number, py: number) => (px < 0 || py < 0 || px >= w || py >= h ? 0 : depths[py * w + px]) < depth;
 		const range = (n: number) => Array.from({ length: n }, (_, i) => i);
-		// From here on everything counts in texture pixels.
-		const F = this.#fine, [left, top, wide, tall, D] = [x * F, y * F, bw * F, bh * F, depth * F];
+		// From here on everything counts in texture pixels. The sheet has room for whole model pixels only.
+		const F = this.#fine, [left, top, wide, tall, D] = [x * F, y * F, bw * F, bh * F, Math.ceil(depth) * F];
 		/** Pixel at this place along the side, `deep` pixels behind the front. Both flat sides look alike, so it counts from the nearer one. */
 		const show = (px: number, py: number, dx: number, dy: number, deep: number): number => {
 			for (let n = Math.min(deep, D - 1 - deep); n > 0; n--) {

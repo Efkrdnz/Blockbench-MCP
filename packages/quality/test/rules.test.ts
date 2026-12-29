@@ -3,7 +3,7 @@ import { cube, FIXTURES, fixture } from '@bbmcp/contract/fixtures';
 import { describe, expect, test } from 'vitest';
 import { buried, covers, DETAIL, gatherFacts, guessStage, keyOf, LEVELS, review, RULES } from '../src/index.ts';
 import { strikingChain, stutterOf } from '../src/motion.ts';
-import { DEFECTS, goodFigure, goodFin, goodSprig, goodVanillaFin } from './defects.ts';
+import { DEFECTS, goodFigure, goodFin, goodSprig, goodSword, goodVanillaFin } from './defects.ts';
 import { build, lamp, toad, toadSpec, type PartSpec } from './samples.ts';
 
 const nameOf = (s: Snapshot, ref: string) => [...s.cubes, ...s.bones, ...s.textures, ...s.animations].find((item) => item.ref === ref)?.name;
@@ -15,6 +15,12 @@ describe('clean models', () => {
 	});
 	test('a figure with vanilla proportions has no complaint about its shape', () => {
 		expect(say(goodFigure(), { areas: ['geometry'] }).filter((line) => !line.includes('perfect_symmetry'))).toEqual([]);
+	});
+	test('a sword as flat as hand-made ones is not too thick, and a drawing across it counts for nothing', () => {
+		const s = goodSword(), thick = (at: Snapshot) => review(at, { stage: 'final', rules: ['geo.thick'] }).findings;
+		expect(thick(s)).toEqual([]);
+		s.cubes.push(cube(900, 'streak', { from: [-0, 15, -12], to: [0, 40, 12] }));
+		expect(thick(s)).toEqual([]);
 	});
 	test.each(FIXTURES)('shared fixture %s: no error and no tell', (name) => {
 		expect(say(fixture(name)).filter((line) => !line.startsWith('note'))).toEqual([]);

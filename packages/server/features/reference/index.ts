@@ -2,6 +2,7 @@ import { ToolError, type Snapshot, type Vec3 } from '@bbmcp/contract';
 import { DETAIL, detailOf } from '@bbmcp/quality';
 import type { Sketched } from '../../../plugin/features/flat/wire.ts';
 import { defineFeature, defineTool, z, type Attachment, type ToolContext, type ToolOutput } from '../../core/api.ts';
+import { notesOf } from '../effects/plan.ts';
 import { asPicture, drawingSheet, inPlace } from '../flat/show.ts';
 import { limitsOf } from '../modeling/snap.ts';
 import { buildScene } from '../vision/scene.ts';
@@ -71,7 +72,7 @@ const reference = defineTool({
 function stretch(part: PartInput, by: number): PartInput {
 	const { area, rows: _rows, depth, ...rest } = part;
 	const points = (list: [number, number][]) => list.map(([x, y]): [number, number] => [x * by, y * by]);
-	return { ...rest, ...(area === undefined ? {} : { area: area === 'rest' ? area : typeof area[0][0] === 'number' ? points(area as [number, number][]) : (area as [number, number][][]).map(points) }), ...(depth === undefined ? {} : { depth: Math.max(1, Math.round(depth * by)) }) };
+	return { ...rest, ...(area === undefined ? {} : { area: area === 'rest' ? area : typeof area[0][0] === 'number' ? points(area as [number, number][]) : (area as [number, number][][]).map(points) }), ...(depth === undefined ? {} : { depth: depth && Math.max(1, Math.round(depth * by * 2) / 2) }) };
 }
 
 /** Pixels in places that are one pixel wide. */
@@ -130,7 +131,7 @@ const trace = defineTool({
 	description: [
 		'Turns areas of the picture read by bb_reference into parts of the model: cubes with a thickness that fits what the part is, painted from the picture in clean ramps, right on both sides, in one undo step. Seen from the front the outline is exact; what is too fine for a box is a flat drawing in its middle plane.',
 		'You say what is what, on the grid of bb_reference: an outline around each part, its role and its ramp. Blade, guard, grip, pommel, each claw, gem. One part for everything gives a cookie; 5 to 12 give a thing.',
-		'- role decides the thickness: a blade is thin at its cutting edge, a grip is as deep as wide, a claw gets thinner to its tip. Correct with depth and sharp.',
+		'- role and the length of the thing decide the thickness, as on hand-made models: thin edge, flat blade, guard a little more, claws thin to the tip. Usually leave depth out; it comes in half pixels. sharp names the cutting side.',
 		'- turn gives slanted claws, spikes and guards their own pixel grid, with straight sides instead of stairs. Not for sprites.',
 		'- over: scales, gems and rivets stand out on both sides.',
 		'- rows: repaint pixels after you have seen them. The picture is the start, not the end: close gaps, sharpen the focal point.',
@@ -174,11 +175,16 @@ const trace = defineTool({
 			const own = tracedOnly(seen.snapshot, plan.note);
 			const images: Attachment[] = [attach(compared.image, 'the picture, the model from the front without light, and where they differ: red missing, blue too much, amber other colour'), attach(sides(buildScene(seen.snapshot, { meshes: seen.meshes, keep: own })), 'in the light of the game: front, two corners, edge')];
 			if (note.kind === 'picture' && fresh.length <= 8) images.push(asPicture(drawingSheet(fresh.map(({ name, picture, piece }) => ({ name: piece ? `${name}_${piece}` : name, picture }))), 'the changed parts as painted'));
-			return { text: lines.join('\n'), images, next: 'Judge it from the corner and from the edge: is it thin where it should cut and thick where it is held? Then look at every part as painted and repaint what does not read, with rows or bb_paint.' };
+			return { text: lines.join('\n'), images, next: 'Judge it from the corner and from the edge: is it as flat as a real one? The edge view is the test: blade, claws and guard in one slim line. Then look at every part as painted and repaint what does not read, with rows or bb_paint.' };
 		}
 		throw new ToolError('USER_BUSY', 'The model kept changing while this was being prepared. Nothing was changed.', 'Wait a few seconds and call again.');
 	},
 });
+/** Lightning around a sword is no part of its outline. */
+function withoutEffects(snapshot: Snapshot) {
+	const effects = new Set(snapshot.bones.filter(({ name }) => name in notesOf(snapshot)).map(({ ref }) => ref));
+	return (part: { bones: string[] }) => !part.bones.some((ref) => effects.has(ref));
+}
 /** Without what was added in front of the traced parts, such as effects. */
 function tracedOnly(snapshot: Snapshot, note: Note) {
 	const own = new Set(snapshot.bones.filter(({ name }) => name in note.built).map(({ ref }) => ref));
@@ -223,8 +229,10 @@ const compare = defineTool({
 	async run({ view, parts }, ctx): Promise<ToolOutput> {
 		const reading = await recall(ctx), take = await current(ctx), wanted = parts && partsOf(take.snapshot, parts);
 		if (!buildScene(take.snapshot, { meshes: take.meshes }).faces.length) throw new ToolError('NOT_FOUND', 'There is nothing to compare yet.', 'Build first: bb_trace or bb_build.');
-		const traced = Object.keys(reading.note.built).length > 0 && view === 'front';
-		const result = match(take.snapshot, take.meshes, reading, view, wanted ? (part) => wanted.some(({ covers }) => covers(part)) : traced ? tracedOnly(take.snapshot, reading.note) : undefined);
+		// After an undo, or once a traced model was rebuilt by hand, the place it was traced to says nothing any more.
+		const built = Object.keys(reading.note.built), there = new Set(take.snapshot.bones.map(({ name }) => name)), traced = built.length > 0 && built.every((name) => there.has(name));
+		const seen = traced ? reading : { ...reading, note: { ...reading.note, at: undefined } };
+		const result = match(take.snapshot, take.meshes, seen, view, wanted ? (part) => wanted.some(({ covers }) => covers(part)) : withoutEffects(take.snapshot));
 		remember(ctx, take, 'compare', [view]);
 		return { text: describe(result).join('\n'), images: [attach(result.image, 'picture, model, difference')], next: 'Numbers do not say whether it looks right. Is it the same thing at a glance? What would a friend miss first?' };
 	},

@@ -31,21 +31,24 @@ export interface Body {
 	steps: number;
 }
 
+/** Half pixels are enough for relief: a layer that stands half a pixel proud on both sides, without making the whole thing thick. */
+const half = (v: number) => Math.round(v * 2) / 2;
+
 /** Thickness of every pixel of a part, 0 where it is a drawing without any. */
-export function thickness(shape: Shape, body: Body): Uint8Array {
-	const { w, h, on, joined } = shape, out = new Uint8Array(w * h), { form, depth } = body;
+export function thickness(shape: Shape, body: Body): Float32Array {
+	const { w, h, on, joined } = shape, out = new Float32Array(w * h), { form, depth } = body;
 	if (form === 'flat' || depth < 1) return out;
 	if (form === 'plate') return out.map((_, i) => (on[i] ? depth : 0));
 	const both = Uint8Array.from(on, (v, i) => v | joined[i]);
 	if (form === 'sharp') {
 		const away = distanceTo(shape, both, body.sides), slim = taper(shape, depth);
-		for (let i = 0; i < w * h; i++) if (on[i]) out[i] = Math.min(slim(i), body.edge + Math.max(0, Math.round(((away[i] - 1) / body.bevel) * (depth - body.edge))));
+		for (let i = 0; i < w * h; i++) if (on[i]) out[i] = Math.min(slim(i), body.edge + Math.max(0, half(((away[i] - 1) / body.bevel) * (depth - body.edge))));
 	} else {
 		// Like a stick or a horn: as thick as it is wide at that place, thinner towards both sides.
 		for (let i = 0; i < w * h; i++) {
 			if (!on[i]) continue;
-			const { wide, off } = across(w, h, both, i), full = Math.max(1, Math.round(body.exact ? depth * Math.min(1, (wide / Math.max(1, body.wide ?? 1)) * 1.2) : Math.min(depth, wide)));
-			out[i] = Math.max(1, Math.round(full * Math.sqrt(1 - off * off * 0.8)));
+			const { wide, off } = across(w, h, both, i), full = Math.max(1, half(body.exact ? depth * Math.min(1, (wide / Math.max(1, body.wide ?? 1)) * 1.2) : Math.min(depth, wide)));
+			out[i] = Math.max(1, half(full * Math.sqrt(1 - off * off * 0.8)));
 		}
 	}
 	return fewer(out, on, body.steps);
@@ -60,10 +63,10 @@ function taper({ w, h, on, joined }: Shape, depth: number): (i: number) => numbe
 	// It hangs on the side where the rest of the thing is.
 	let weight = 0;
 	joined.forEach((v, i) => v && (weight += Math.sign(along(i) - (from + to) / 2)));
-	if (depth < 3 || !weight || long < 2 * (tall ? x2 - x1 + 1 : y2 - y1 + 1)) return () => depth;
+	if (depth < 2 || !weight || long < 2 * (tall ? x2 - x1 + 1 : y2 - y1 + 1)) return () => depth;
 	return (i) => {
 		const t = (weight > 0 ? along(i) - from : to - along(i)) / long;
-		return t < 0.17 ? Math.ceil(depth / 2) : t < 0.4 ? Math.ceil(depth * 0.75) : depth;
+		return Math.max(1, t < 0.17 ? half(depth / 2) : t < 0.4 ? half(depth * 0.75) : depth);
 	};
 }
 
@@ -100,7 +103,7 @@ function across(w: number, h: number, on: Uint8Array, i: number): { wide: number
 }
 
 /** Keeps the thinnest and the thickest and what lies evenly between them. */
-function fewer(depths: Uint8Array, on: Uint8Array, steps: number): Uint8Array {
+function fewer(depths: Float32Array, on: Uint8Array, steps: number): Float32Array {
 	const all = [...new Set(depths.filter((_, i) => on[i]))].sort((a, b) => a - b);
 	if (all.length <= steps) return depths;
 	const kept = steps < 2 ? [all[all.length - 1]] : Array.from({ length: steps }, (_, k) => all[Math.round((k * (all.length - 1)) / (steps - 1))]);
@@ -119,7 +122,7 @@ export interface Block {
  * too small even for the thinnest is left to one flat drawing in the middle. So the outline seen from the front is always
  * exact, however few boxes there are.
  */
-export function boxes(w: number, h: number, on: Uint8Array, depths: Uint8Array, least: number): { blocks: Block[]; rest: Uint8Array } {
+export function boxes(w: number, h: number, on: Uint8Array, depths: Float32Array, least: number): { blocks: Block[]; rest: Uint8Array } {
 	const blocks: Block[] = [], open = Uint8Array.from(on), levels = [...new Set(depths.filter((d, i) => on[i] && d > 0))].sort((a, b) => b - a);
 	for (const level of levels) {
 		// Thin parts may be a pixel wide, but a box worth having has some size.
