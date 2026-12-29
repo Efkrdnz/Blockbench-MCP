@@ -1,6 +1,7 @@
 import { parseRef, stageIndex, type Finding, type Ref, type Snapshot, type StageId, type Waiver } from './contract.ts';
 import { animationRules } from './animation.ts';
 import { gatherFacts, type Facts } from './facts.ts';
+import { flatRules } from './flat.ts';
 import { geometryRules } from './geometry.ts';
 import { textureRules, uvRules } from './texture.ts';
 import { cellsOf } from './space.ts';
@@ -9,7 +10,7 @@ import type { Area, Report, ReviewOptions, Rule } from './types.ts';
 export type { Area, Report, ReviewOptions, Rule } from './types.ts';
 export { gatherFacts, type Facts } from './facts.ts';
 
-export const RULES: readonly Rule[] = [...geometryRules, ...uvRules, ...textureRules, ...animationRules];
+export const RULES: readonly Rule[] = [...geometryRules, ...uvRules, ...textureRules, ...flatRules, ...animationRules];
 export const AREAS: readonly Area[] = ['geometry', 'uv', 'texture', 'animation'];
 const WEIGHT = { error: 0, tell: 1, note: 2 };
 

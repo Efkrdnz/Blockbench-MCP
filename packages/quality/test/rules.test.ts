@@ -3,14 +3,14 @@ import { cube, FIXTURES, fixture } from '@bbmcp/contract/fixtures';
 import { describe, expect, test } from 'vitest';
 import { covers, guessStage, keyOf, review, RULES } from '../src/index.ts';
 import { strikingChain, stutterOf } from '../src/motion.ts';
-import { DEFECTS, goodFigure } from './defects.ts';
+import { DEFECTS, goodFigure, goodFin, goodSprig, goodVanillaFin } from './defects.ts';
 import { build, lamp, toad, type PartSpec } from './samples.ts';
 
 const nameOf = (s: Snapshot, ref: string) => [...s.cubes, ...s.bones, ...s.textures, ...s.animations].find((item) => item.ref === ref)?.name;
 const say = (s: Snapshot, options = {}) => review(s, { stage: 'final', ...options }).findings.map((f) => `${f.severity} ${f.rule}: ${f.message}`);
 
 describe('clean models', () => {
-	test.each([['toad', toad], ['lamp', lamp]])('%s: not a single finding, not even a note', (_name, make) => {
+	test.each([['toad', toad], ['lamp', lamp], ['toad with a drawn fin', goodFin], ['the same for the game itself, painted on one side', goodVanillaFin], ['crossed drawings on a block', goodSprig]])('%s: not a single finding, not even a note', (_name, make) => {
 		expect(say(make())).toEqual([]);
 	});
 	test('a figure with vanilla proportions has no complaint about its shape', () => {
