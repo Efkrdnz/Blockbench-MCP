@@ -5,7 +5,9 @@ import { basename } from 'node:path';
 import { defineFeature, defineTool, z } from '../../core/api.ts';
 import type { GridText, PaintReport, UvReport } from '../../../plugin/features/texture/index.ts';
 import { MATERIALS } from '../../../plugin/features/texture/material.ts';
+import { PROFILES } from '../../../plugin/features/texture/run.ts';
 import { SIDES } from '../../../plugin/features/texture/side.ts';
+import { fromPicture } from './lookup.ts';
 import { portrait } from './portrait.ts';
 import { CONTRASTS, makeRamp, paletteNotes, rampNotes } from './ramp.ts';
 
@@ -185,24 +187,30 @@ const paint = defineTool({
 		label: stepLabel.describe('What you paint, for the undo history, e.g. "face and brow"'),
 		steps: z
 			.array(z.object({
-				op: z.enum(['material', 'light', 'fringe', 'planes', 'fill', 'grid', 'stamp', 'line', 'dots', 'shade', 'swap', 'copy']).describe('material: kind, ramp, level, amount, along, size, shift, fade, edge, from, rows. light: edges, on what is there already. fringe: size; tears the lower edge of a shell (inflated cube of moss, hair, cloth, snow) into locks, erases its underside and throws its shadow on what lies behind. planes: ramp, level. fill: color, rect. grid: rows, at. stamp: rows, points. line: points, color. dots: points, color. shade: by, and rect, points or rows. swap: from, color. copy: from (a face), flip'),
+				op: z.enum(['material', 'picture', 'light', 'fringe', 'planes', 'fill', 'grid', 'stamp', 'line', 'dots', 'shade', 'swap', 'copy']).describe('material: kind, ramp, level, surface, amount, along, size, shift, fade, edge, from, rows. picture: takes every pixel of all cubes in on, narrow sides and back too, from the picture read with bb_reference, seen from side (default front); ramp = only what is of this material there, such as gold ornaments on blue steel; ramps = materials to choose from. light: edges, on what is there already. fringe: size; tears the lower edge of a shell (inflated cube of moss, hair, cloth, snow) into locks, erases its underside and throws its shadow on what lies behind. planes: ramp, level. fill: color, rect. grid: rows, at. stamp: rows, points. line: points, color, width, lip, curve, taper. dots: points, color. shade: by, and rect, points or rows. swap: from, color. copy: from (a face), flip'),
 				on: z.union([z.string(), z.array(z.string()).min(1)]).describe('cube.north / east / south / west / up / down, cube.sides, cube.around (east, north, west, south as one strip), cube.all, or "texture". * matches several cubes: leg*.all'),
 				color: z.string().optional().describe('bark.2 (1 is the darkest) or its palette letter, #rrggbb, or none to erase'),
 				ramp: z.string().optional().describe('material, planes: ramp name. A material needs 5 or 6 close shades'),
 				level: z.number().int().min(1).optional().describe('material, planes: base shade of the sides, default the middle one. Tops get one lighter, undersides one darker'),
 				kind: z.enum(MATERIALS).optional().describe('material: what it is made of. horn = tusk, tooth, claw, horn; blade = ground metal edge: both take all cubes of one piece in one step and draw its form along the bend. fitting = pommel, guard, cap, socket, buckle. wrap = cord or strips wound around, boulder = raw rock in two or three chipped planes, stone = one worked surface, cobble = round stones, moss also for grass and algae, skin also for slime and smooth hide, fur = hair in locks, coat = short hair that lies flat (otter, horse, cow, cat)'),
+				surface: z.enum(PROFILES).optional().describe('material: all cubes in on are ONE surface: the pieces of a ring, horn, curved blade, rim, chain link, trunk. Light, grain and marks then run along the bend over all of them, and no cube gets edges of its own. The word is its section: round (ring, horn, pole), bevel (flat with slanted borders), ridge (two planes meeting in the middle, blades), flat, hollow. One surface per step'),
 				amount: z.enum(['calm', 'normal', 'rich']).optional().describe('material: calm = fewer and weaker marks, for areas beside the focal point'),
 				along: z.enum(['x', 'y', 'z']).optional().describe('material: model axis that grain, hair or folds follow. Default: wood, bark and bone their length (a box gets level boards on every wall, so leave it out there), hair and cloth down the sides and along the back, wrap around y'),
 				size: z.number().int().min(2).max(48).optional().describe('material: width of a board (4), height of a brick (4), turn of a wrap (3) in pixels. fringe: how many pixels of the face stay, counted from its top edge; the rest is erased. Default 60% of the face. For a hem with short locks pass nearly the whole height'),
 				shift: z.number().int().min(0).max(31).optional().describe('material: another part of the drawing, for a part that looks like its neighbour'),
-				edge: z.enum(SIDES).optional().describe('material horn, blade: the side its light ridge or sharp edge points to, e.g. front. The root is where it meets other parts'),
+				edge: z.enum(SIDES).optional().describe('material horn, blade, surface, and side along: the side its light ridge or sharp edge points to, e.g. front. The root is where it meets other parts'),
 				fade: z.number().int().min(0).max(3).optional().describe('material: shades darker towards the feet of everything in this step. Default 2 for fur and coat, 1 for skin, scales, feathers, else 0'),
 				holes: z.boolean().optional().describe('material leaves: with gaps to look through'),
-				side: z.enum(SIDES).optional().describe('grid, stamp, line, dots, shade, fill, swap: draw on all cubes in "on" together, as one picture seen straight from this side of the model (left = its own left). A stripe, crack or border then runs over several and turned cubes. bb_texture view with parts and side shows that picture with its size. On cubes turned against that side a line gets steps: draw those face by face. Erasing here cuts thin parts right through'),
+				side: z.enum([...SIDES, 'along']).optional().describe('grid, stamp, line, dots, shade, fill, swap: along = the cubes in "on" are one surface, rolled out into a strip: x runs along the bend (a ring starts at its lowest place and goes clockwise, everything else at its root), y across it, outer or upper border on top; the back gets the same drawing. For grooves, runes, veins and stripes that follow a ring or a curved blade. Or draw on all cubes in "on" together, as one picture seen straight from this side of the model (left = its own left). A stripe, crack or border then runs over several and turned cubes. bb_texture view with parts and side shows that picture with its size. On cubes turned against that side a line gets steps: draw those face by face. Erasing here cuts thin parts right through'),
 				edges: z.enum(['hard', 'soft', 'none']).optional().describe('light: hard = worn lit edges (wood, stone, metal, bone), soft = rounded (fur, skin, cloth, leaves), none = only shadows'),
 				rows: z.array(z.string().min(1)).min(1).optional().describe('One string per pixel row, one character per pixel. Palette letters or your legend; . keeps the pixel, _ erases it. For shade and material every character except . is part of the mask'),
 				at: point.optional().describe('grid, shade or material with rows: top left corner, default 0,0'),
 				points: z.array(point).min(1).optional().describe('dots, line: pixels. stamp: top left corners. shade: pixels to shift'),
+				width: z.number().min(0.5).max(12).optional().describe('line: pixels, default 1'),
+				lip: z.string().optional().describe('line: colour of a lit edge along its lower right side. A dark line with a light lip looks engraved'),
+				curve: z.boolean().optional().describe('line: bend smoothly through all points. For ornaments, veins, cracks'),
+				taper: z.boolean().optional().describe('line: gets thinner towards its last point'),
+				ramps: z.array(z.string()).optional().describe('picture: ramps to sort the colours into. Default: all with 4 shades or more'),
 				rect: z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()]).optional().describe('x, y, width, height on the face'),
 				by: z.number().int().min(-6).max(6).optional().describe('shade: steps along the ramp, -1 is one darker'),
 				from: z.string().optional().describe('swap: old colour. copy: source face. material: paint only over pixels that are in this ramp now'),
@@ -215,12 +223,24 @@ const paint = defineTool({
 		light: z.enum(['hard', 'soft', 'none']).optional().describe('Light everything this call paints, after its last step. hard = worn lit edges (wood, stone, metal, bone), soft = rounded (fur, skin, cloth, leaves), none = only shadows. Pixels you draw by hand (grid, line, dots) at most fall into shadow by one shade'),
 		texture,
 		layer: z.string().optional().describe('Layer name. Default: the active layer'),
-		frame: z.number().int().min(1).optional().describe('Animated texture: which frame, from 1'),
+		frame: z.number().int().min(1).optional().describe('Animated texture: paint only this frame, from 1. Left out: all frames, except pixels that differ between them, which change on frame 1 only'),
 		translucent: z.boolean().optional().describe('Allow half transparent #rrggbbaa. Only for glass, ice, slime'),
 		show: z.boolean().default(true).describe('Return the picture'),
 	},
 	async run({ steps, ...input }, ctx) {
-		const { value, files } = await ctx.call<PaintReport>('texture.paint', { ...input, steps: steps.map((step) => ({ ...step, on: [step.on].flat() })) });
+		const work: object[] = [], told: string[] = [];
+		for (const step of steps) {
+			const on = [step.on].flat();
+			if (step.op !== 'picture') {
+				work.push({ ...step, on });
+				continue;
+			}
+			if (step.side === 'along') throw new ToolError('BAD_INPUT', 'picture needs the side from which the picture shows the thing.', 'Use front, left, right, back or top.');
+			const { pixels, note } = await fromPicture(ctx, { on, side: step.side, ramp: step.ramp, ramps: step.ramps }, input.texture);
+			work.push({ op: 'pixels', on, pixels });
+			told.push(note);
+		}
+		const { value, files } = await ctx.call<PaintReport>('texture.paint', { ...input, steps: work });
 		if (!value.pixels) return { text: ['Nothing changed: these pixels already had these colours.', ...value.notes].join('\n') };
 		const lines = [`${value.pixels} px changed on ${value.texture}${value.layer ? `, layer ${value.layer}` : ''}. The texture has ${value.colors} colours.`];
 		if (value.overlaps.length) lines.push(`UVs overlap: ${list(value.overlaps, 4)}. Run bb_uv with action pack.`);
@@ -228,7 +248,7 @@ const paint = defineTool({
 		if (value.offPalette.length) lines.push(`Not in the palette: ${list(value.offPalette, 10)}`);
 		const own = Object.keys(input.legend ?? {}).join('');
 		if (own && /[a-z]/i.test(own)) lines.push(`Your legend letters ${own} went before palette letters of the same name.`);
-		lines.push(...value.notes.slice(0, 8));
+		lines.push(...told, ...value.notes.slice(0, 8));
 		const model = input.show ? await portrait(ctx, [...new Set(steps.flatMap((step) => step.on))]) : { images: [], values: undefined };
 		if (model.values) lines.push(model.values);
 		return { text: lines.join('\n'), images: [...model.images, ...files] };
@@ -269,7 +289,8 @@ const manage = defineTool({
 		color: z.string().optional().describe('create: fill it with this colour'),
 		parts: z.array(z.string()).optional().describe('view: faces such as head.north. create, assign: only these faces. glow: only pixels on these faces'),
 		grid: z.boolean().optional().describe('view: also as text'),
-		side: z.enum(SIDES).optional().describe('view with parts: these cubes as one picture from this side, with numbers along the edges, as bb_paint draws on it'),
+		edge: z.enum(SIDES).optional().describe('view with side along: the outer side, as in bb_paint'),
+		side: z.enum([...SIDES, 'along']).optional().describe('view with parts: these cubes as one picture from this side, or rolled out along the surface they form, with numbers along the edges, as bb_paint draws on it'),
 		tile: z.number().int().min(2).max(5).optional().describe('view: repeat the picture this many times'),
 		frame: z.number().int().min(1).optional().describe('view: which frame'),
 		layer: z
@@ -298,7 +319,7 @@ const manage = defineTool({
 			return value;
 		};
 		if (action === 'view') {
-			const { value, files } = await ctx.call<LookReport>('texture.look', { on: parts, texture, frame: input.frame, layer: layer?.name, grid: input.grid, tile: input.tile, side: input.side });
+			const { value, files } = await ctx.call<LookReport>('texture.look', { on: parts, texture, frame: input.frame, layer: layer?.name, grid: input.grid, tile: input.tile, side: input.side, edge: input.edge });
 			const lines = [`${value.texture} ${value.width}x${value.height / value.frames}${value.frames > 1 ? `, frame ${value.frame} of ${value.frames}` : ''}, ${value.colorCount} colours: ${list(value.colors.map((c) => `${c.shade ?? c.hex} ${c.count}`), 24)}`];
 			if (value.layers) lines.push(`Layers, bottom to top: ${value.layers.map((l) => `${l.name}${l.active ? ' (active)' : ''}${l.visible ? '' : ' hidden'}${l.opacity === 100 ? '' : ` ${l.opacity}%`}${l.blend === 'default' ? '' : ` ${l.blend}`}`).join(', ')}`);
 			for (const { label, rows } of value.grids) lines.push(label, ...rows.map((row) => `  ${row}`));

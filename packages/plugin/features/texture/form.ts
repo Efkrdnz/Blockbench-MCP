@@ -113,17 +113,18 @@ export class Form {
 		}
 		return null;
 	}
-	/** Is this point inside the model? Shells do not count, unless `only` names the cubes to look at. */
-	inside(point: Vec3, only?: ReadonlySet<string>): boolean {
+	/** Is this point inside the model? Shells do not count, unless `only` names the cubes to look at. `but`: as if these were not there. */
+	inside(point: Vec3, only?: ReadonlySet<string>, but?: ReadonlySet<string>): boolean {
 		for (const { uuid, inverse, min, max } of only ? [...this.#solids, ...this.#shells].filter((solid) => only.has(solid.uuid)) : this.#solids) {
+			if (but?.has(uuid)) continue;
 			const [x, y, z] = apply(inverse, point);
 			if (x > min[0] && x < max[0] && y > min[1] && y < max[1] && z > min[2] && z < max[2]) return true;
 		}
 		return false;
 	}
 	/** Does the model come up again within so many pixels? */
-	near(point: Vec3, direction: Vec3, limit: number, step = 1): boolean {
-		for (let k = 1; k <= limit; k++) if (this.inside(along(point, direction, k * step))) return true;
+	near(point: Vec3, direction: Vec3, limit: number, step = 1, but?: ReadonlySet<string>): boolean {
+		for (let k = 1; k <= limit; k++) if (this.inside(along(point, direction, k * step), undefined, but)) return true;
 		return false;
 	}
 	/** One shade for light from above. A top that is mostly covered shows only as a thin line and keeps the shade of the sides. */
@@ -203,8 +204,8 @@ export type Edges = 'hard' | 'soft' | 'none';
 export const dayOn = ([x, y, z]: Vec3) => x * x * 0.6 + y * y * (y > 0 ? 1 : 0.5) + z * z * 0.8;
 const UP: Vec3 = [0, 1, 0], DOWN: Vec3 = [0, -1, 0];
 
-/** Steps along the ramp for every pixel of a face. */
-export function lightOn(form: Form, plot: Plot, edges: Edges | 'contact'): (x: number, y: number) => number {
+/** Steps along the ramp for every pixel of a face. `own`: parts of the same surface, they throw no shadow on each other. */
+export function lightOn(form: Form, plot: Plot, edges: Edges | 'contact', own?: ReadonlySet<string>): (x: number, y: number) => number {
 	const { width, height, out, right, up } = plot;
 	const unitPx = 1 / plot.density, fine = fineness(plot);
 	const left = right.map((v) => -v) as Vec3, down = up.map((v) => -v) as Vec3;
@@ -222,7 +223,8 @@ export function lightOn(form: Form, plot: Plot, edges: Edges | 'contact'): (x: n
 		const at = plot.world(x, y);
 		const front = along(at, out, 0.4 * unitPx), within = along(at, out, -0.4 * unitPx);
 		// Covered by another part. Where turned parts overlap a sliver of it still shows, and must not shine as a bright line.
-		if (form.inside(front)) return -1;
+		if (form.inside(front)) return own ? 0 : -1;
+		if (own && edges === 'contact') return shadowOf(form, at, front, out, steep, narrow, [left, right, up, down], unitPx, fine, own);
 		let step = 0;
 		// What stands above or on the left keeps the light away. On a floor every wall does.
 		const beside = !steep ? [left, right, up, down] : narrow ? [up] : [left, up];
@@ -261,4 +263,12 @@ export function lightOn(form: Form, plot: Plot, edges: Edges | 'contact'): (x: n
 		}
 		return Math.max(-2, step);
 	};
+}
+
+/** Only what other parts do to this pixel. */
+function shadowOf(form: Form, at: Vec3, front: Vec3, out: Vec3, steep: boolean, narrow: boolean, [left, right, up, down]: Vec3[], px: number, fine: number, own: ReadonlySet<string>): number {
+	const beside = !steep ? [left, right, up, down] : narrow ? [up] : [left, up];
+	const touched = beside.some((side) => form.inside(along(front, side, px), undefined, own));
+	const under = steep && form.inside(along(along(at, out, 0.6 * px), UP, 2 * fine * px), undefined, own);
+	return Math.max(-2, -Number(touched || under) - Number(form.near(front, out, 4 * fine, px, own)));
 }

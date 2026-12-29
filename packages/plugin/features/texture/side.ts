@@ -1,6 +1,6 @@
 import type { Vec3 } from '@bbmcp/contract';
 import type { Form, Plot } from './form.ts';
-import type { Surface } from './surface.ts';
+import type { Placed, Surface } from './surface.ts';
 
 export const SIDES = ['front', 'left', 'back', 'right', 'top', 'bottom'] as const;
 export type Side = (typeof SIDES)[number];
@@ -25,8 +25,13 @@ export function sideSurface(side: Side, parts: readonly { surface: Surface; plot
 	const [toward, right, up] = LOOK[side];
 	/** Of cubes drawn on together the front one gets the paint, shells included. */
 	const only = new Set(parts.map(({ plot }) => plot.cube.uuid));
-	// Parts with a fractional size have slightly finer pixels. The picture has the size of the whole ones.
-	const density = Math.min(...parts.map(({ plot }) => plot.density));
+	// A part of half a pixel, or one that box UV rounds down, has pixels of another size. They must not decide for all.
+	const votes = new Map<number, number>();
+	for (const { plot } of parts) {
+		const own = Math.round(plot.density * 4) / 4;
+		votes.set(own, (votes.get(own) ?? 0) + plot.width * plot.height);
+	}
+	const density = [...votes].sort((a, b) => b[1] - a[1])[0][0];
 	const seen: { at: number; u: number; v: number; label: string; hidden: boolean; thin: boolean }[] = [];
 	for (const { surface, plot } of parts) {
 		const facing = dot(plot.out, toward);
@@ -49,12 +54,17 @@ export function sideSurface(side: Side, parts: readonly { surface: Surface; plot
 	if (!shown.length) return null;
 	const [left, top] = [Math.floor(Math.min(...shown.map((p) => p.u)) + 1e-4), Math.floor(Math.min(...shown.map((p) => p.v)) + 1e-4)];
 	const width = Math.floor(Math.max(...shown.map((p) => p.u)) + 1e-4) - left + 1, height = Math.floor(Math.max(...shown.map((p) => p.v)) + 1e-4) - top + 1;
+	const field: Placed[] = [];
 	const front = new Map<number, number[]>(), all = new Map<number, number[]>();
 	for (const { at, u, v, hidden, thin } of seen) {
 		const x = Math.max(0, Math.min(width - 1, Math.floor(u + 1e-4) - left)), y = Math.max(0, Math.min(height - 1, Math.floor(v + 1e-4) - top));
 		const key = y * width + x;
 		const add = (map: Map<number, number[]>) => void (map.get(key)?.push(at) ?? map.set(key, [at]));
-		if (!hidden) add(front);
+		if (!hidden) {
+			add(front);
+			const off = (v: number) => Math.abs(v - Math.floor(v) - 0.5) > 0.02;
+			field.push({ at, x: u - left, y: v - top, off: off(u) || off(v) });
+		}
 		if (!hidden || thin) add(all);
 	}
 	const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height;
@@ -67,5 +77,5 @@ export function sideSurface(side: Side, parts: readonly { surface: Surface; plot
 		const [w, e, n, s] = [exact(x - 1, y), exact(x + 1, y), exact(x, y - 1), exact(x, y + 1)];
 		return w.length && e.length ? w.slice(0, 1) : n.length && s.length ? n.slice(0, 1) : here;
 	};
-	return { label: `the ${side} side`, width, height, at: (x, y) => spots(x, y)[0] ?? -1, spots, through: read(all), faces: [...new Set(shown.map((p) => p.label))] };
+	return { label: `the ${side} side`, width, height, at: (x, y) => spots(x, y)[0] ?? -1, spots, field, through: read(all), faces: [...new Set(shown.map((p) => p.label))] };
 }

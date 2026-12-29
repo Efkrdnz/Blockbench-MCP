@@ -3,7 +3,8 @@ import { CLEAR, KEEP, sameColor, toHex, type Colors, type Rgba, type Shade } fro
 import { dayOn, fineness, lightOn, lockAt, pick, type Edges, type Form, type Plot } from './form.ts';
 import { Limb } from './limb.ts';
 import { marksOf, type Amount, type MaterialName } from './material.ts';
-import type { Surface } from './surface.ts';
+import { Run, runLight, type Profile } from './run.ts';
+import type { Placed, Surface } from './surface.ts';
 import type { Side } from './side.ts';
 
 /** RGBA pixels, row by row. */
@@ -17,7 +18,7 @@ export const readPixel = (bitmap: Bitmap, at: number): Rgba => {
 	return at < 0 ? CLEAR : [bitmap.data[i], bitmap.data[i + 1], bitmap.data[i + 2], bitmap.data[i + 3]];
 };
 
-export type OpName = 'fill' | 'planes' | 'material' | 'light' | 'fringe' | 'grid' | 'stamp' | 'line' | 'dots' | 'shade' | 'swap' | 'copy';
+export type OpName = 'fill' | 'planes' | 'material' | 'light' | 'fringe' | 'grid' | 'stamp' | 'line' | 'dots' | 'shade' | 'swap' | 'copy' | 'pixels';
 /** One flat shape for all operations: which fields count depends on `op`. */
 export interface PaintOp {
 	op: OpName;
@@ -28,7 +29,14 @@ export interface PaintOp {
 	level?: number;
 	rows?: string[];
 	at?: [number, number];
+	/** pixels, only from our own server: bitmap positions of the first frame per colour, worked out from the reference picture. */
+	pixels?: [string, number[]][];
 	points?: [number, number][];
+	/** line: pixels, a colour for its lower right edge, bent through its points, thinner to the end. */
+	width?: number;
+	lip?: string;
+	curve?: boolean;
+	taper?: boolean;
 	rect?: [number, number, number, number];
 	by?: number;
 	from?: string;
@@ -45,8 +53,10 @@ export interface PaintOp {
 	fade?: number;
 	/** horn, blade: where the light or sharp border is. */
 	edge?: Side;
-	/** Paint on all these cubes together, as one picture seen from this side. */
-	side?: Side;
+	/** Paint on all these cubes together, as one picture seen from this side, or rolled out along the run they form. */
+	side?: Side | 'along';
+	/** material: all these cubes are one surface with this section. */
+	surface?: Profile;
 }
 
 /** material and planes; a plain fill; or drawn pixel by pixel. */
@@ -58,17 +68,21 @@ export interface OpContext {
 	colors: Colors;
 	/** Legend of the whole call. An operation's own legend is added to it. */
 	legend?: Record<string, string>;
-	surfaces(on: string[], side?: Side): Surface[];
+	surfaces(on: string[], side?: Side | 'along', edge?: Side): Surface[];
 	/** A single face in space. undefined for strips and for the flat picture. */
 	plot(surface: Surface): Plot | undefined;
 	form(): Form;
 	/** A face by itself, whatever the steps name. */
 	face(cube: Cube, face: FaceName): Surface | null;
+	/** Where the painted frame starts in the bitmap. */
+	offset?: number;
 	/** Bitmap pixels that were written. */
 	touched: Set<number>;
 	/** Pixels that got a new colour, not only another shade of the one they had, and who chose it. */
 	fresh?: Map<number, Maker>;
 	notes: string[];
+	/** Uuids of the cubes that a step painted as one surface. */
+	runs?: string[][];
 }
 
 const bad = (index: number, op: PaintOp, message: string, next?: string) => new ToolError('BAD_INPUT', `Step ${index + 1} (${op.op} on ${op.on.join(', ')}): ${message}`, next ?? 'Nothing was painted. Fix this step and call again.');
@@ -96,7 +110,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 			bitmap.data.set(color[3] === 0 ? CLEAR : color, at * 4);
 			ctx.touched.add(at);
 			if (op.op === 'shade' || op.op === 'light') return;
-			if (color[3]) ctx.fresh?.set(at, op.kind === 'blade' && limb && limb.pieces > 4 ? 'lit' : op.op === 'material' || op.op === 'planes' ? 'ground' : op.op === 'fill' ? 'fill' : 'hand');
+			if (color[3]) ctx.fresh?.set(at, (op.kind === 'blade' && limb && limb.pieces > 4) || run ? 'lit' : op.op === 'material' || op.op === 'planes' ? 'ground' : op.op === 'fill' ? 'fill' : 'hand');
 			else ctx.fresh?.delete(at);
 		};
 		/** On a picture of a whole side one place can stand for several pixels. */
@@ -104,7 +118,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 		const put = (surface: Surface, x: number, y: number, color: Rgba) => {
 			for (const at of spots(surface, x, y, color[3] === 0)) write(at, color);
 		};
-		const surfaces = ctx.surfaces(op.on, op.side);
+		const surfaces = ctx.surfaces(op.on, op.side, op.edge);
 		const turn = (surface: Surface) => {
 			const plot = ctx.plot(surface);
 			return plot ? ctx.form().turn(plot) : 0;
@@ -113,9 +127,14 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 		let limb: Limb | undefined;
 		let foot: [number, number] | undefined;
 		let extent: ReturnType<typeof extentOf> | undefined;
+		let run: Run | undefined;
 		/** Pixels this step has lit. Cubes that share their pixels are lit once. */
 		const lit = new Set<number>();
 
+		if (op.op === 'pixels') {
+			for (const [color, list] of op.pixels ?? []) for (const at of list) write(at + (ctx.offset ?? 0), colorOf(color));
+			return;
+		}
 		for (const surface of surfaces) {
 			const size = `${surface.label} is ${surface.width}x${surface.height}`;
 			const [rx, ry, rw, rh] = op.rect ?? [0, 0, surface.width, surface.height];
@@ -165,8 +184,15 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					if (level < 1 || level > shades.length) throw fail(`ramp ${op.ramp} has shades 1 to ${shades.length}.`);
 					const plot = ctx.plot(surface);
 					if (!plot) throw fail(`a material needs faces of cubes, not ${surface.label}.`, 'Use cube.sides or cube.all. The drawing runs on from face to face by itself.');
-					const marks = marksOf(plot, { kind: need(op.kind, 'kind'), amount: op.amount ?? 'normal', along: op.along, size: op.size, shift: op.shift ?? 0, length: ctx.form().length, limb: () => (limb ??= new Limb(ctx.form(), surfaces.flatMap((s) => ctx.plot(s)?.cube ?? []), op.edge)), ...(extent ??= extentOf(surfaces.map((s) => ctx.plot(s)))) });
-					const base = level - 1 + turn(surface);
+					if (op.surface && !run) {
+						run = new Run(ctx.form(), surfaces.flatMap((s) => ctx.plot(s)?.cube ?? []), op.edge);
+						ctx.runs?.push([...run.members]);
+					}
+					const marks = marksOf(plot, { run, kind: need(op.kind, 'kind'), amount: op.amount ?? 'normal', along: op.along, size: op.size, shift: op.shift ?? 0, length: ctx.form().length, limb: () => (limb ??= new Limb(ctx.form(), surfaces.flatMap((s) => ctx.plot(s)?.cube ?? []), op.edge)), ...(extent ??= extentOf(surfaces.map((s) => ctx.plot(s)))) });
+					// One light over the whole surface, and shadows only where something else touches it.
+					const lamp = run && runLight(run, plot, { profile: op.surface!, strength: STRENGTH[op.amount ?? 'normal'], shiny: SHINY.has(op.kind!), shift: op.shift ?? 0 });
+					const shadow = run && lightOn(ctx.form(), plot, 'contact', run.members);
+					const base = level - 1 + (run ? 0 : turn(surface));
 					const fade = op.fade ?? FADE[op.kind!] ?? 0;
 					const heights = (foot ??= footOf(surfaces.flatMap((s) => ctx.plot(s)?.cube ?? []), ctx.form()));
 					const sink = (x: number, y: number) => (fade && heights[1] - heights[0] >= 8 ? sunk(plot, x, y, heights, fade) : 0);
@@ -176,7 +202,8 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					const paint = (x: number, y: number) => {
 						const at = surface.at(x, y);
 						if (only && (at < 0 || !only.has(toHex(readPixel(bitmap, at))))) return;
-						const step = marks(x, y);
+						let step = marks(x, y);
+						if (lamp && step !== null) step += lamp(x, y) + shadow!(x, y);
 						if (step === null && op.holes) return write(at, CLEAR);
 						if (covered(x, y)) return write(at, shades[Math.max(0, level - 2)].color);
 						write(at, shades[Math.max(0, Math.min(shades.length - 1, base - sink(x, y) + (step ?? -2)))].color);
@@ -226,11 +253,22 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					break;
 				}
 				case 'line': {
-					const color = colorOf(need(op.color, 'color'));
+					const color = colorOf(need(op.color, 'color')), lip = op.lip === undefined ? null : colorOf(op.lip);
 					const points = need(op.points, 'points');
 					if (points.length < 2) throw fail('a line needs at least two points.');
-					for (const point of points) if (!inside(...point)) throw fail(`${point} is outside, ${size}.`);
-					for (let i = 1; i < points.length; i++) for (const [x, y] of linePixels(points[i - 1], points[i])) put(surface, x, y, color);
+					// Around a ring a line may run on over the end.
+					for (const [x, y] of points) if (!inside(surface.loop ? 0 : x, y)) throw fail(`${[x, y]} is outside, ${size}.`);
+					const wide = op.width ?? 1;
+					if (!surface.field && wide === 1 && !lip && !op.curve && !op.taper) {
+						for (let i = 1; i < points.length; i++) for (const [x, y] of linePixels(points[i - 1], points[i])) put(surface, x, y, color);
+						break;
+					}
+					const field = surface.field ?? Array.from({ length: surface.width * surface.height }, (_, i): Placed => ({ at: surface.at(i % surface.width, Math.floor(i / surface.width)), x: (i % surface.width) + 0.5, y: Math.floor(i / surface.width) + 0.5, off: false }));
+					const path = strokePath(points.map(([x, y]) => [x + 0.5, y + 0.5]), !!op.curve);
+					const hits = field.map((pixel) => strokeHit(path, pixel, wide, !!op.taper, surface.loop ? surface.width : 0));
+					// The lit lower edge first, so that no line loses pixels to the edge of another.
+					if (lip) field.forEach(({ at }, i) => hits[i] === 'lip' && write(at, lip));
+					field.forEach(({ at }, i) => hits[i] === 'line' && write(at, color));
 					break;
 				}
 				case 'dots': {
@@ -300,6 +338,10 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 		}
 	});
 }
+
+/** A run: shades between its light and its dark side. */
+const STRENGTH: Record<Amount, number> = { calm: 1.7, normal: 2.5, rich: 3.4 };
+const SHINY = new Set<MaterialName>(['metal', 'blade', 'fitting', 'horn']);
 
 /** Animals are light on the back and dark at the feet. Without that every leg looks like every other part. */
 const FADE: Partial<Record<MaterialName, number>> = { fur: 2, coat: 2, skin: 1, scales: 1, feathers: 1 };
@@ -405,6 +447,41 @@ function extentOf(plots: (Plot | undefined)[]) {
 	const cubes = plots.flatMap((plot) => plot?.cube ?? []);
 	const side = (pick: (...values: number[]) => number, end: 'from' | 'to') => [0, 1, 2].map((axis) => pick(...cubes.map((cube) => cube[end][axis]))) as [number, number, number];
 	return { from: side(Math.min, 'from'), to: side(Math.max, 'to') };
+}
+
+type Point = readonly [number, number];
+/** Straight pieces, or a curve through all points (Catmull and Rom). */
+function strokePath(points: readonly Point[], curve: boolean): Point[] {
+	if (!curve || points.length < 3) return [...points];
+	const at = (i: number) => points[Math.max(0, Math.min(points.length - 1, i))], out: Point[] = [points[0]];
+	for (let i = 0; i < points.length - 1; i++) {
+		const [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)], steps = Math.max(2, Math.ceil(Math.hypot(c[0] - b[0], c[1] - b[1]) * 2));
+		for (let k = 1; k <= steps; k++) {
+			const t = k / steps, one = (n: 0 | 1) => 0.5 * (2 * b[n] + (c[n] - a[n]) * t + (2 * a[n] - 5 * b[n] + 4 * c[n] - d[n]) * t * t + (3 * b[n] - a[n] - 3 * c[n] + d[n]) * t ** 3);
+			out.push([one(0), one(1)]);
+		}
+	}
+	return out;
+}
+/** Is this pixel on the stroke, or on its lit edge to the lower right? */
+function strokeHit(path: readonly Point[], pixel: Placed, width: number, taper: boolean, loop: number): 'line' | 'lip' | null {
+	let best: 'line' | 'lip' | null = null, done = 0;
+	const total = path.reduce((sum, p, i) => (i ? sum + Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1]) : 0), 0) || 1;
+	for (let i = 1; i < path.length; i++) {
+		const [a, b] = [path[i - 1], path[i]], d: Point = [b[0] - a[0], b[1] - a[1]], length = Math.hypot(...d) || 1e-6;
+		for (const turn of loop ? [-loop, 0, loop] : [0]) {
+			const p: Point = [pixel.x + turn - a[0], pixel.y - a[1]], t = Math.max(0, Math.min(1, (p[0] * d[0] + p[1] * d[1]) / length ** 2));
+			const away: Point = [p[0] - d[0] * t, p[1] - d[1] * t];
+			const half = (taper ? Math.max(0.35, width * (1 - 0.75 * ((done + t * length) / total))) : width) / 2;
+			// On the raster itself one pixel per step along the longer side, like any line. Turned pixels are taken a little generously.
+			const flat = Math.abs(d[0]) >= Math.abs(d[1]), ends = t > 0 && t < 1;
+			const off = !pixel.off && width === 1 && ends ? Math.abs(flat ? p[1] - (p[0] * d[1]) / (d[0] || 1e-6) : p[0] - (p[1] * d[0]) / (d[1] || 1e-6)) + 1e-6 : Math.hypot(...away) - (pixel.off ? 0.1 : 0);
+			if (off <= half + 1e-5) return 'line';
+			if (off <= half + 1 && away[0] + away[1] > 0) best = 'lip';
+		}
+		done += length;
+	}
+	return best;
 }
 
 /** One pixel per step along the longer axis: no doubled corners. */

@@ -8,6 +8,7 @@ import { Form, type Edges, type Plot } from './form.ts';
 import { applyOps, closeSeams, lightFace, readPixel, type Bitmap, type Maker, type PaintOp } from './ops.ts';
 import { mirrorPairs, pack, projectedUv, type CubeUv } from './pack.ts';
 import { sideSurface, type Side } from './side.ts';
+import { Run, runSurface } from './run.ts';
 import { netPicture, palettePicture, surfacePicture } from './picture.ts';
 import { facesBehind, faceSurface, ringSurface, sheetOf, sheetSurface, type Sheet, type Surface } from './surface.ts';
 import { splitTarget, TARGETS_HELP } from './targets.ts';
@@ -115,7 +116,7 @@ interface Scene {
 	sheet: Sheet;
 	frame: number;
 	uses: (cube: Cube, face: FaceName) => boolean;
-	surfaces(targets: readonly string[], side?: Side): Surface[];
+	surfaces(targets: readonly string[], side?: Side | 'along', edge?: Side): Surface[];
 	plot(surface: Surface): Plot | undefined;
 	form(): Form;
 	face(cube: Cube, face: FaceName): Surface | null;
@@ -157,10 +158,11 @@ function openScene(ctx: MethodContext, targets: readonly string[], options: { te
 			return surface;
 		},
 		plot,
-		surfaces(names, side) {
+		surfaces(names, side, edge) {
 			if (side) {
 				if (names.includes('texture')) throw new ToolError('BAD_INPUT', 'side needs cubes, not the flat texture.');
-				const surface = sideSurface(side, this.surfaces(names.map((name) => `${splitTarget(name).name}.all`)).map((face) => ({ surface: face, plot: plot(face)! })), form());
+				const parts = this.surfaces(names.map((name) => `${splitTarget(name).name}.all`)).map((face) => ({ surface: face, plot: plot(face)! }));
+				const surface = side === 'along' ? runSurface(new Run(form(), parts.map((part) => part.plot.cube), edge), parts, `${names.join(', ')} rolled out`) : sideSurface(side, parts, form());
 				if (!surface) throw new ToolError('NOT_FOUND', `Nothing of ${names.join(', ')} can be seen from the ${side}.`);
 				return [surface];
 			}
@@ -468,6 +470,15 @@ function countColors(bitmap: Bitmap): Map<number, { color: Rgba; count: number }
 	return out;
 }
 
+/** A colour that left the palette since glows no more. */
+const glowKey = (colors: Colors, token: string): number[] => {
+	try {
+		return [keyOf(colors.parse(token))];
+	} catch {
+		return [];
+	}
+};
+
 /** Thin lines between overlapping parts, where a material step of this call left them. What a hand painted is never touched. */
 function repairSeams(scene: ReturnType<typeof openScene>, snapshot: Snapshot, colors: Colors, bitmap: Bitmap, fresh: ReadonlyMap<number, Maker>): void {
 	const laid = [...fresh].filter(([, maker]) => maker === 'ground' || maker === 'lit');
@@ -501,14 +512,20 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 	const touched = new Set<number>();
 	const notes: string[] = [];
 	const named = new Set<string>();
-	ctx.transact({ label: params.label, textures: [texture] }, () => {
+	const kept = notesOf(snapshot), runs: string[][] = [];
+	const mask = snapshot.textures.find((t) => t !== picture && MASK.test(bareName(t.name)) && bareName(t.name).replace(MASK, '') === bareName(picture.name));
+	const glowing = mask && kept.glow?.[bareName(mask.name)];
+	const area = glowing && glowArea(ctx, picture, glowing.parts);
+	const size = (sheet.width * sheet.height) / sheet.frames;
+	let moving = 0, follows = false;
+	ctx.transact({ label: params.label, textures: glowing ? [texture, liveTexture(mask!)] : [texture] }, () => {
 		const bitmap = readBitmap(texture, layer);
 		const original: Bitmap = { ...bitmap, data: bitmap.data.slice() };
 		const fresh = new Map<number, Maker>();
 		applyOps(params.steps, {
-			bitmap, colors, touched, fresh, notes, legend: params.legend, plot: scene.plot, form: scene.form, face: scene.face,
-			surfaces: (on, side) => {
-				const found = scene.surfaces(on, side);
+			offset: (frame * sheet.height * sheet.width) / sheet.frames, bitmap, colors, touched, fresh, notes, runs, legend: params.legend, plot: scene.plot, form: scene.form, face: scene.face,
+			surfaces: (on, side, edge) => {
+				const found = scene.surfaces(on, side, edge);
 				for (const surface of found) for (const label of surface.faces ?? [surface.label]) named.add(label);
 				return found;
 			},
@@ -523,6 +540,17 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 		repairSeams(scene, snapshot, colors, bitmap, fresh);
 		for (const at of [...touched]) if (keyOf(readPixel(bitmap, at)) === keyOf(readPixel(original, at))) touched.delete(at);
 		if (!touched.size) return;
+		// No frame named: what stands still changes in all of them, what moves only here.
+		if (params.frame === undefined && sheet.frames > 1) {
+			for (const at of [...touched]) {
+				const before = keyOf(readPixel(original, at)), all = Array.from({ length: sheet.frames - 1 }, (_, i) => at + (i + 1) * size);
+				if (all.some((other) => keyOf(readPixel(original, other)) !== before)) moving++;
+				else for (const other of all) {
+					bitmap.data.set(readPixel(bitmap, at), other * 4);
+					touched.add(other);
+				}
+			}
+		}
 		const visible = layer && readBitmap(texture);
 		writeBitmap(texture, bitmap, layer);
 		finishTexture(texture);
@@ -530,7 +558,16 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 		if (visible && equalPixels(visible, readBitmap(texture))) {
 			throw new ToolError('BAD_INPUT', `Everything painted on layer ${layer.name} is covered by the layers above it.`, 'Paint on the top layer, or clear the covering pixels first.');
 		}
+		if (!glowing) return;
+		const live = liveTexture(mask!), { target } = shiningOf(readBitmap(texture), new Set(glowing.colors.flatMap((token) => glowKey(colors, token))), area ?? null);
+		if (equalPixels(target, readBitmap(live))) return;
+		writeBitmap(live, target);
+		finishTexture(live);
+		follows = true;
 	});
+	if (runs.length) remember(ctx, snapshot, { ...kept, runs: [...(kept.runs ?? []).filter((run) => !run.some((uuid) => runs.some((fresh) => fresh.includes(uuid)))), ...runs] }, 'One surface');
+	if (moving) notes.push(`${moving} px differ from frame to frame, so only frame 1 of ${sheet.frames} got the new paint there. Pass frame to paint the others.`);
+	if (follows) notes.push(`The glow mask ${mask!.ref} was brought along.`);
 
 	const labels = new Set<string>();
 	for (const label of named) {
@@ -543,8 +580,7 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 		for (const at of touched) for (const label of behind.get(at) ?? []) if (!labels.has(label)) also.add(label);
 	}
 	const bitmap = readBitmap(texture);
-	const mask = snapshot.textures.find((t) => t !== picture && MASK.test(bareName(t.name)) && bareName(t.name).replace(MASK, '') === bareName(picture.name));
-	if (mask) {
+	if (mask && !glowing) {
 		const shining = readBitmap(liveTexture(mask));
 		if ([...touched].some((at) => readPixel(shining, at)[3])) notes.push(`Some of these pixels are also in the glow mask ${mask.ref}. Run bb_texture with action glow again so that it matches.`);
 	}
@@ -553,19 +589,19 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 	const overlaps = uvProblems([...scene.cubes, ...snapshot.cubes.filter((cube) => [...also].some((label) => label.startsWith(`${cube.ref}.`)))], sheet, scene.uses).filter((p) => p.kind === 'overlap').map((p) => p.message);
 	if (params.show !== false && touched.size) attachFaces(ctx, scene, bitmap, params.steps);
 	const out: PaintReport = {
-		texture: picture.ref, pixels: touched.size, alsoOn: [...also], colors: used.size, notes, overlaps: [...new Set(overlaps)],
+		texture: picture.ref, pixels: params.frame === undefined ? [...touched].filter((at) => at < size).length : touched.size, alsoOn: [...also], colors: used.size, notes, overlaps: [...new Set(overlaps)],
 		offPalette: colors.shades.length ? [...used.values()].filter(({ color }) => !colors.shadeOf(color)).map(({ color }) => toHex(color)) : [],
 	};
 	if (layer) out.layer = layer.name;
 	return out;
 }
 const SHOWN = 14;
-function attachFaces(ctx: MethodContext, scene: Scene, bitmap: Bitmap, painted: readonly { on: readonly string[]; side?: Side }[]): void {
+function attachFaces(ctx: MethodContext, scene: Scene, bitmap: Bitmap, painted: readonly { on: readonly string[]; side?: Side | 'along'; edge?: Side }[]): void {
 	const targets = painted.flatMap(({ on }) => on);
 	const files: (Attachment | null)[] = [];
 	// What was drawn on a whole side is judged there, not face by face.
-	const sides = new Map(painted.flatMap(({ on, side }) => (side ? [[`${side} ${on.join()}`, { on, side }] as const] : [])));
-	for (const { on, side } of [...sides.values()].slice(0, 3)) files.push(surfacePicture(scene.surfaces(on, side)[0], bitmap));
+	const sides = new Map(painted.flatMap(({ on, side, edge }) => (side ? [[`${side} ${on.join()}`, { on, side, edge }] as const] : [])));
+	for (const { on, side, edge } of [...sides.values()].slice(0, 3)) files.push(surfacePicture(scene.surfaces(on, side, edge)[0], bitmap));
 	const names = new Set(findParts(scene.snapshot, painted.filter(({ side }) => !side).flatMap(({ on }) => on.filter((name) => name !== 'texture'))).map(({ cube }) => cube));
 	const volume = (cube: Cube) => cube.to.reduce((product, v, i) => product * Math.max(0.5, v - cube.from[i]), 1);
 	const cubes = [...names].sort((a, b) => volume(b) - volume(a));
@@ -582,6 +618,21 @@ export interface GridText {
 	label: string;
 	rows: string[];
 }
+/** Where every pixel of these cubes lies in the model, for tools that look something up there. First frame. */
+function runPlaces(params: { on: string[]; texture?: string }, ctx: MethodContext): { at: number[]; places: number[] } {
+	const scene = openScene(ctx, params.on, params), at: number[] = [], places: number[] = [], round = (v: number) => Math.round(v * 1000) / 1000;
+	for (const surface of scene.surfaces(params.on)) {
+		const plot = scene.plot(surface);
+		if (!plot) continue;
+		for (let y = 0; y < surface.height; y++) for (let x = 0; x < surface.width; x++) {
+			const pixel = surface.at(x, y);
+			if (pixel < 0) continue;
+			at.push(pixel);
+			places.push(...plot.world(x, y).map(round), ...plot.out.map(round), round(plot.density));
+		}
+	}
+	return { at, places };
+}
 interface ViewParams {
 	on?: string[];
 	texture?: string;
@@ -589,14 +640,15 @@ interface ViewParams {
 	layer?: string;
 	grid?: boolean;
 	tile?: number;
-	side?: Side;
+	side?: Side | 'along';
+	edge?: Side;
 }
 function runView(params: ViewParams, ctx: MethodContext) {
 	const targets = params.on?.length ? params.on : ['texture'];
 	const scene = openScene(ctx, targets, params);
 	const { texture, picture, sheet, frame, snapshot } = scene;
 	const bitmap = readBitmap(texture, params.layer ? surfaceOf(texture, params.layer) : null);
-	const surfaces = scene.surfaces(targets, params.side);
+	const surfaces = scene.surfaces(targets, params.side, params.edge);
 	const colors = new Colors(snapshot.meta.palette);
 	const writer = colors.writer();
 	const grids: GridText[] = [];
@@ -604,7 +656,7 @@ function runView(params: ViewParams, ctx: MethodContext) {
 		for (const surface of surfaces) grids.push({ label: `${surface.label} ${surface.width}x${surface.height}`, rows: Array.from({ length: surface.height }, (_, y) => Array.from({ length: surface.width }, (_, x) => writer.char(readPixel(bitmap, surface.at(x, y)))).join('')) });
 	}
 	if (params.tile && params.tile > 1) for (const surface of surfaces.slice(0, 3)) ctx.attach(surfacePicture(surface, bitmap, params.tile));
-	else attachFaces(ctx, scene, bitmap, [{ on: targets, side: params.side }]);
+	else attachFaces(ctx, scene, bitmap, [{ on: targets, side: params.side, edge: params.edge }]);
 	const used = countColors(bitmap);
 	return {
 		texture: picture.ref, width: sheet.width, height: sheet.height, frames: sheet.frames, frame: frame + 1,
@@ -772,7 +824,9 @@ function animate(ctx: MethodContext, picture: Picture, { frames, frametime, inte
 		// Blockbench and Minecraft count from 0.
 		...(list.length ? { frame_order_type: 'custom', frame_order: list.map((entry) => entry.replace(/^\d+/, (n) => String(Number(n) - 1))).join(' ') } : {}),
 	};
-	ctx.transact({ label: `Animate ${picture.name}`, textures: [texture] }, () => {
+	const shining = ctx.snapshot().textures.find((t) => t.uuid !== picture.uuid && MASK.test(bareName(t.name)) && bareName(t.name).replace(MASK, '') === bareName(picture.name));
+	const mask = shining && sheetFor(shining).frames === count ? liveTexture(shining) : undefined;
+	ctx.transact({ label: `Animate ${picture.name}`, textures: mask ? [texture, mask] : [texture] }, () => {
 		if (count !== sheet.frames) {
 			const height = sheet.height / sheet.frames;
 			redraw(texture, (source) => {
@@ -784,25 +838,36 @@ function animate(ctx: MethodContext, picture: Picture, { frames, frametime, inte
 			});
 		}
 		texture.extend(settings);
+		if (mask) inStep(mask, texture);
 	});
 	return { ref: picture.ref, frames: texture.frameCount || 1, mcmeta: mcmetaOf(texture) };
 }
 const mcmetaOf = (texture: BB.Texture): unknown => ((texture.frameCount || 1) > 1 ? texture.getMCMetaContent() : null);
 
-/** Copies the pixels that shine into a picture of their own. Nothing is blurred: light is the game's business. */
-function glow(ctx: MethodContext, snapshot: Snapshot, picture: Picture, params: TextureParams, colors: Colors): Record<string, unknown> {
-	const wanted = new Set(params.glow!.colors.map((token) => keyOf(colors.parse(token))));
-	const suffix = snapshot.project.format === 'geckolib_model' ? '_glowmask' : snapshot.project.format === 'modded_entity' ? '_eyes' : '_emissive';
-	const name = bareName(params.glow!.name ?? `${bareName(picture.name)}${suffix}`);
-	const texture = liveTexture(picture);
-	const sheet = sheetFor(picture);
-	const source = readBitmap(texture);
-	const allowed = params.parts?.length ? new Set<number>() : null;
-	if (allowed) {
-		for (let frame = 0; frame < sheet.frames; frame++) {
-			for (const surface of openScene(ctx, params.parts!, { texture: picture.ref, frame: frame + 1 }).surfaces(params.parts!)) for (let y = 0; y < surface.height; y++) for (let x = 0; x < surface.width; x++) allowed.add(surface.at(x, y));
-		}
+/** What the texture tools keep in the project: which colours glow, and which cubes are one surface. */
+export interface TextureNotes {
+	glow?: Record<string, { colors: string[]; parts?: string[] }>;
+	/** Uuids of the cubes of each surface. */
+	runs?: string[][];
+}
+const notesOf = (snapshot: Snapshot): TextureNotes => (snapshot.meta.ext?.texture as TextureNotes | undefined) ?? {};
+function remember(ctx: MethodContext, snapshot: Snapshot, notes: TextureNotes, label: string): void {
+	if (JSON.stringify(notes) !== JSON.stringify(notesOf(snapshot))) ctx.setMeta({ ext: { ...ctx.snapshot().meta.ext, texture: notes } }, label);
+}
+/** A mask that plays at its own pace glows beside the picture. */
+function inStep(mask: BB.Texture, texture: BB.Texture): void {
+	const { frame_time, frame_interpolate, frame_order_type, frame_order } = texture as any;
+	mask.extend({ frame_time, frame_interpolate, frame_order_type, frame_order });
+}
+function glowArea(ctx: MethodContext, picture: Picture, parts: string[] | undefined): Set<number> | null {
+	if (!parts?.length) return null;
+	const allowed = new Set<number>();
+	for (let frame = 0; frame < sheetFor(picture).frames; frame++) {
+		for (const surface of openScene(ctx, parts, { texture: picture.ref, frame: frame + 1 }).surfaces(parts)) for (let y = 0; y < surface.height; y++) for (let x = 0; x < surface.width; x++) allowed.add(surface.at(x, y));
 	}
+	return allowed;
+}
+function shiningOf(source: Bitmap, wanted: ReadonlySet<number>, allowed: ReadonlySet<number> | null): { target: Bitmap; count: number; painted: number } {
 	const target: Bitmap = { width: source.width, height: source.height, data: new Uint8ClampedArray(source.data.length) };
 	let count = 0, painted = 0;
 	for (let at = 0; at < source.width * source.height; at++) {
@@ -813,6 +878,17 @@ function glow(ctx: MethodContext, snapshot: Snapshot, picture: Picture, params: 
 		target.data.set(color, at * 4);
 		count++;
 	}
+	return { target, count, painted };
+}
+
+/** Copies the pixels that shine into a picture of their own. Nothing is blurred: light is the game's business. */
+function glow(ctx: MethodContext, snapshot: Snapshot, picture: Picture, params: TextureParams, colors: Colors): Record<string, unknown> {
+	const wanted = new Set(params.glow!.colors.map((token) => keyOf(colors.parse(token))));
+	const suffix = snapshot.project.format === 'geckolib_model' ? '_glowmask' : snapshot.project.format === 'modded_entity' ? '_eyes' : '_emissive';
+	const name = bareName(params.glow!.name ?? `${bareName(picture.name)}${suffix}`);
+	const texture = liveTexture(picture);
+	const allowed = glowArea(ctx, picture, params.parts);
+	const { target, count, painted } = shiningOf(readBitmap(texture), wanted, allowed);
 	if (!count) throw new ToolError('BAD_INPUT', `${picture.ref} has no pixels in ${params.glow!.colors.join(', ')}${allowed ? ' on these parts' : ''}.`, 'Paint the glowing pixels on the normal texture first.');
 	const existing = snapshot.textures.find((t) => bareName(t.name) === name);
 	const { value } = ctx.transact({ label: `Glow mask ${name}`, textures: existing ? [liveTexture(existing)] : [] }, () => {
@@ -820,10 +896,15 @@ function glow(ctx: MethodContext, snapshot: Snapshot, picture: Picture, params: 
 			const mask = liveTexture(existing);
 			writeBitmap(mask, target);
 			finishTexture(mask);
+			inStep(mask, texture);
 			return existing.ref;
 		}
-		return ctx.ref(createTexture({ name, width: target.width, height: target.height, pixels: target.data, renderMode: 'emissive' }));
+		const mask = createTexture({ name, width: target.width, height: target.height, pixels: target.data, renderMode: 'emissive' });
+		inStep(mask, texture);
+		return ctx.ref(mask);
 	});
+	const notes = notesOf(snapshot);
+	remember(ctx, snapshot, { ...notes, glow: { ...notes.glow, [name]: { colors: params.glow!.colors, ...(params.parts?.length ? { parts: params.parts } : {}) } } }, 'What glows');
 	return { ref: value, count, share: count / painted };
 }
 
@@ -880,6 +961,7 @@ export default defineFeature({
 	id: 'texture',
 	methods: {
 		'texture.look': defineMethod<ViewParams, unknown>({ mode: 'read', project: true, run: runView }),
+		'texture.places': defineMethod<{ on: string[]; texture?: string }, unknown>({ mode: 'read', project: true, run: runPlaces }),
 		'texture.uvs': defineMethod<{ texture?: string }, unknown>({ mode: 'read', project: true, run: ({ texture }, ctx) => runUv({ action: 'view', texture }, ctx) }),
 		'texture.uv': defineMethod<UvParams, unknown>({ mode: 'write', project: true, run: runUv }),
 		'texture.paint': defineMethod<PaintParams, unknown>({ mode: 'write', project: true, run: runPaint }),
