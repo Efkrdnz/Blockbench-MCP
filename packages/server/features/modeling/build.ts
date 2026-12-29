@@ -19,6 +19,17 @@ export interface Plan {
 }
 
 export function planBuild(snapshot: Snapshot, asked: BuildInput): Plan {
+	try {
+		return plan(snapshot, asked);
+	} catch (error) {
+		// The other side is made last, so nothing in the same call can hang on it.
+		const twins = [...asked.bones, ...asked.cubes].some(({ mirror }) => mirror) ? [...asked.bones, ...asked.cubes].map(({ name }) => sided(name).twin) : [];
+		const twin = error instanceof ToolError && error.code === 'NOT_FOUND' && twins.find((name) => error.message.includes(`"${name}"`));
+		if (!twin) throw error;
+		throw new ToolError('NOT_FOUND', `${twin} does not exist yet: \`mirror\` makes it at the end of this call.`, `Make what belongs only to ${twin} in a second call. What both sides have goes into the one you mirror.`);
+	}
+}
+function plan(snapshot: Snapshot, asked: BuildInput): Plan {
 	const draft = new Draft(snapshot);
 	const limits = limitsOf(snapshot);
 	const snaps = new Snaps();
@@ -158,7 +169,7 @@ function plainNames(input: BuildInput, snaps: Snaps): BuildInput {
 }
 /** A chain or a row that is built again with fewer cubes, or as a blade, loses the rest. */
 function dropOldRow(draft: Draft, name: string, now: Set<string>): void {
-	const own = new RegExp(`^${name.replace(/[^\w]/g, '\\$&')}(_(edge_)?\\d+)+$`);
+	const own = new RegExp(`^${name.replace(/[^\w]/g, '\\$&')}(_((edge|tip)_)?\\d+)+$`);
 	for (const node of [...draft.nodes.values()]) if (own.test(node.name) && !now.has(node.name) && !node.fresh && draft.nodes.has(node.uuid)) draft.remove(node);
 }
 /** The list of single changes is long and may be cut. This says that nothing got lost. */

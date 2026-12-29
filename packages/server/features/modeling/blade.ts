@@ -27,14 +27,14 @@ export interface BladeBox {
 }
 /** Along the direction it grows in, and towards the side it bends to. */
 export type Flat = [number, number];
-interface Rect extends Pick<BladeBox, 'at' | 'angle' | 'length' | 'low' | 'high'> {}
+export interface Rect extends Pick<BladeBox, 'at' | 'angle' | 'length' | 'low' | 'high'> {}
 
-const cos = (degrees: number) => Math.cos((degrees * Math.PI) / 180), sin = (degrees: number) => Math.sin((degrees * Math.PI) / 180);
-const go = ([u, v]: Flat, degrees: number, along: number, across = 0): Flat => [u + cos(degrees) * along - sin(degrees) * across, v + sin(degrees) * along + cos(degrees) * across];
+export const cos = (degrees: number) => Math.cos((degrees * Math.PI) / 180), sin = (degrees: number) => Math.sin((degrees * Math.PI) / 180);
+export const go = ([u, v]: Flat, degrees: number, along: number, across = 0): Flat => [u + cos(degrees) * along - sin(degrees) * across, v + sin(degrees) * along + cos(degrees) * across];
 /** Where a point lies seen from a box: along it, and across it. */
-const seen = ({ at, angle }: Pick<Rect, 'at' | 'angle'>, [u, v]: Flat): Flat => [(u - at[0]) * cos(angle) + (v - at[1]) * sin(angle), (v - at[1]) * cos(angle) - (u - at[0]) * sin(angle)];
+export const seen = ({ at, angle }: Pick<Rect, 'at' | 'angle'>, [u, v]: Flat): Flat => [(u - at[0]) * cos(angle) + (v - at[1]) * sin(angle), (v - at[1]) * cos(angle) - (u - at[0]) * sin(angle)];
 /** Tells whether a point lies in a box. */
-const holds = ({ at, angle, length, low, high }: Rect, grow = 0) => {
+export const holds = ({ at, angle, length, low, high }: Rect, grow = 0) => {
 	const c = cos(angle), s = sin(angle);
 	return ([u, v]: Flat) => {
 		const along = (u - at[0]) * c + (v - at[1]) * s, across = (v - at[1]) * c - (u - at[0]) * s;
@@ -45,7 +45,7 @@ const outside = (points: Flat[], box: Rect) => {
 	const inside = holds(box, 0.015);
 	return points.filter((point) => !inside(point));
 };
-const cornersOf = (box: Rect): Flat[] => [go(box.at, box.angle, 0, box.low), go(box.at, box.angle, 0, box.high), go(box.at, box.angle, box.length, box.high), go(box.at, box.angle, box.length, box.low)];
+export const cornersOf = (box: Rect): Flat[] => [go(box.at, box.angle, 0, box.low), go(box.at, box.angle, 0, box.high), go(box.at, box.angle, box.length, box.high), go(box.at, box.angle, box.length, box.low)];
 
 interface Line {
 	points: Flat[];
@@ -237,7 +237,7 @@ function layers(boxes: Part[], { thickness, angles }: BladeShape): BladeBox[] {
 	}
 	return out;
 }
-function overlap(a: Rect, b: Rect): boolean {
+export function overlap(a: Rect, b: Rect): boolean {
 	return [a.angle, a.angle + 90, b.angle, b.angle + 90].every((angle) => {
 		const reach = (box: Rect) => cornersOf(box).map((point) => seen({ at: [0, 0], angle }, point)[0]);
 		const [p, q] = [reach(a), reach(b)];
