@@ -13,9 +13,11 @@ are: the server reads the path the user gave. The plugin half only decodes pictu
 | `group.ts` | which pieces are one part, what hangs on what, names |
 | `parts.ts` | what the AI changes: cut, split, join, rename, parent, set |
 | `fit.ts`, `frame.ts`, `bent.ts`, `cast.ts` | few boxes per part: whole pixels, turned as the part leans, a row where it bends, planes where it is thin |
+| `axes.ts` | foot, post and cap share an axis, nearly square is square, blocks stay in their room |
 | `space.ts` | boxes that must touch, must not flicker |
 | `shape.ts`, `plan.ts` | through the ordinary `bb_build` plan, so undo, checks and the user's own edits work as always |
 | `bake.ts`, `colour.ts` | colour of each texture pixel from the surface behind it, then a few ramps in clean patches |
+| `glow.ts` | what shines in the file, and where |
 | `motion.ts`, `keys.ts` | clips of the skeleton on the bones of the model, with few keys |
 | `picture.ts`, `show.ts` | file and model side by side, rulers, how much of the outlines agrees |
 
@@ -31,9 +33,19 @@ are: the server reads the path the user gave. The plugin half only decodes pictu
 - **A renamed part is the same bone.** Calling `shape` again keeps its animations.
 - **Movements only turn the bones** below the first. The file bends a skin over joints that the model does not have; copied positions tear stiff cubes apart.
   A bone aims at where its end lies in the file, a walk that walks away is put back on its spot and the speed is told.
+- **A blade ends in a point**: its last piece stops earlier and one or two narrower ones go on (`point` in `bent.ts`).
 - The numbers in `cast.ts` (`STEPS`), `open.ts` (`GROUPING`) and `group.ts` were set by eye on a fox, a dragon, a sabre and a street lantern.
 
+## What two fresh AIs did with it
+
+Two AIs that saw only the tools turned the dragon (69 cubes) and the lantern (26 cubes) into good models. Both used `bb_mesh` to measure, to name parts and to
+compare, and took the palette, but rebuilt most cubes by hand: the boxes of `shape` were off by a pixel here and there and too plain. The fixes that followed
+(shared axes, part edits in one call, clearer texts) have not been tried by a fresh AI again. So `shape` is a start, and the measuring is worth as much as it.
+
 ## Weak spots
+
+- Sizes come from the file. What a modder would exaggerate, a lamp, a head, a horn, stays as small and plain as it is there.
+- Dark things of one material, like the iron bands on a wooden post, can end up as the darkest shade of the wood.
 
 - Faces: eyes and mouths are smaller than a pixel in most files. They come out as a patch or not at all and have to be painted by hand.
 - Noise in the source (dirt, painted light) becomes patches. Fewer ramps help, material steps of `bb_paint` over them help more.
