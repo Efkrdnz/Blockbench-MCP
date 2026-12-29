@@ -13,6 +13,54 @@ export interface Material {
 }
 
 export const MATERIALS: Record<string, Material> = {
+	fine: {
+		ramp: ['#492920', '#5d3a2b', '#6e4a36', '#7f5b42', '#916f51', '#a38667'],
+		good: [
+			'cdeedddddddddddddddddddd',
+			'ddeedddddddddddddddddddd',
+			'ddfeddddddddddddddeedddd',
+			'ddfeddddddedddddddeedddd',
+			'ddfeddcdddedddddddfedddd',
+			'ddfedccdddedddddddfedddd',
+			'ddeedccdddedddddddfeddcd',
+			'ddeeccddddedccddddfedccd',
+			'ddeeccddddedccddddeedccd',
+			'ddedccddddeccdddddeeccdd',
+			'dddedcbdddeccddddddeeccd',
+			'dddecbddddeccddddddedccd',
+			'ddddcbdddddecddddddedccd',
+			'ddddbddddddecddddddedcbd',
+			'ddddbdddddddcddddddecbdd',
+			'dddbcdddddddcddddddddcbd',
+			'dddddddedddccddddddddbdd',
+			'dddddddedddddddddddddbed',
+		],
+		bad: [
+			'debbcdbdcecdebcdbdeddedc',
+			'dcddbbdddddedbdddedbeedd',
+			'dcedbecdedcedccdbdbeebbe',
+			'eebcbddcdcebebdccedbecde',
+			'bededbcdeddcddcdbcbebded',
+			'cedbbcedddecdeedbeddcdbc',
+			'cecddcedcebdcedccdbbbece',
+			'bdebdcddedbcbdedcdbeedee',
+			'edceebdbddecdcedbedbdbdd',
+			'cdddbcddbdcedcdbbeceecdd',
+			'ebeedecbebbdcdbbededeebe',
+			'cddecddcebecebdeeeedcdce',
+			'edddcdebedcddcbccddbdebc',
+			'bbddcbdcddddccbcbdddbedb',
+			'bceedbbdbccbdbeececeddcc',
+			'dbedcdddcbcebdebbcddccbe',
+			'ececbccdcddcdddedcdbbcec',
+			'dbcedbececceebdddbdbbddc',
+		],
+		text: [
+			'TWICE THE PIXELS: how fine a texture is, texture pixels per model pixel. 1 is Minecraft itself and the default: it blends in, reads from afar and forgives nothing superfluous. Take 2 only when the user asks for fine, detailed, realistic or high resolution textures, when a rich reference picture has to be recognised, for a boss or showpiece weapon that is looked at from near, or when their mod already looks like that. One density for the whole mod: two sizes of pixel side by side look like two games. Never 2 for a plain block next to vanilla blocks. In doubt 1, and say that 2 exists.',
+			'HOW: lay out the UVs as always, then bb_texture create with density 2. Faces, side pictures and light then count texture pixels: a cube of 8 is 16 px wide. material has a second set drawn for it, and boards, bricks, wraps, fringe borders and shadows grow along. Sizes that you pass (size, rect, points, rows) are texture pixels too.',
+			'WHAT THE ROOM IS FOR: form, not more marks. A lit ridge beside its shadow, a bevel in two tones, a groove with a lip, a rivet of 2 x 2 px with a light corner. Ramps of 6 shades. Large planes stay as calm as before. Draw by hand with line, shade and side on areas of your choice; whole faces as rows of 24 letters go wrong and are rarely needed. Single pixels are the size of dust now: every mark is at least 2 px wide or 4 px long. AVOID the 1x drawing blown up to blocks of 2 x 2, smooth gradients, and sand.',
+		].join('\n'),
+	},
 	wood: {
 		ramp: ['#683c29', '#7e4e32', '#8f5f3c', '#a07147', '#b28657', '#c39f6f'],
 		good: [
@@ -117,7 +165,7 @@ export const MATERIALS: Record<string, Material> = {
 		],
 		text: [
 			'START {"op":"material","kind":"moss","ramp":"moss","level":3}: cushions with a lit top and dark hollows; for grass and algae too. Ramp of 6 shades, light: "soft". Moss, snow and dirt lie on top: full on the upper face, a torn edge over the side.',
-			'As a shell (same cube, inflate 0.25 to 0.5): after the material a step {"op":"fringe","on":"moss_*.all","size":5} in a later call without light. It tears the lower edge into locks of different length, darkens their tips, erases the underside and throws the shadow on the hide or stone below. Paint and light what lies below first, erase bare patches before the fringe (it throws its shadow at once). Give neighbouring shells other sizes or a shift.',
+			'As a shell (same cube, inflate 0.25 to 0.5): after the material a step {"op":"fringe","on":"moss_*.all","size":5} in a later call without light. It tears the lower edge into locks of different length, darkens their tips, erases the underside and throws the shadow on the hide or stone below. Paint and light what lies below first, erase bare patches before the fringe (it throws its shadow at once). Give neighbouring shells other sizes or a shift. Loose islands of moss go on the hide itself: on the shell they hover.',
 			'Without a shell draw the edge as a mask on the side: the same material step with rows, where x is moss, for example rows ["xxxxxxxxxxxx","xxxxx.xxxxxx","xx.xx..xx.xx",".x..x...x..x"], then shade the pixels below the fringes one darker. THEN BY HAND at most: one bare patch where the ground shows, a few stalks or one mushroom. AVOID a green corner on every model: leave moss out unless the idea asks for it.',
 		].join('\n'),
 	},
@@ -184,9 +232,37 @@ export const MATERIALS: Record<string, Material> = {
 			'aaaaaaaaaaaaaaaa',
 		],
 		text: [
-			'START {"op":"material","kind":"metal","ramp":"iron","level":3}, ramp of 6 shades with medium contrast, light: "hard". It is smooth: one glint and calm areas. For small fittings under 4 px planes with light are enough. A blade: {"kind":"blade","ramp":"steel","level":3,"edge":"front"} on all its cubes in one step, with edge where it cuts. It draws a bright ground edge with one nick, a dark line where the grind ends, a fuller on broad blades and the shaded back.',
+			'START {"op":"material","kind":"metal","ramp":"iron","level":3}, ramp of 6 shades with medium contrast, light: "hard". It is smooth: one glint and calm areas. For small fittings under 4 px planes with light are enough. A blade: {"kind":"blade","ramp":"steel","level":3,"edge":"front"} on all its cubes in one step, with edge where it cuts. It draws a bright ground edge with one nick, a dark line where the grind ends, a fuller on broad blades and the shaded back. An axe head or a sword built of more than four overlapping cubes gets edge, bevel and back only; draw one large thing on it by hand (side "left" and "right"): an inlaid plate, a groove along the back, a row of runes.',
 			'THEN BY HAND: rivets, one light pixel with a dark one below it. Dents: a dark pixel above a light one. Rust in a ramp of its own, in short runs down from rivets and joints. Engraving: a dark line with a light one below. A guard has a middle and two ends: light ridge, dark under the blade, one worn corner.',
 			'AVOID a dark frame on all four sides with a light middle: that is a pillow. No blade is one flat grey: edge, flat and back are three tones.',
+		].join('\n'),
+	},
+	fitting: {
+		ramp: ['#332a24', '#564430', '#7d6238', '#a68543', '#cdab58', '#f0d98a'],
+		good: [
+			'deeeeedd',
+			'deffecbc',
+			'ddfeecbb',
+			'cdeeedbb',
+			'ccdeecbb',
+			'bccddcba',
+			'aabbbbaa',
+			'aaaaaaaa',
+		],
+		bad: [
+			'eeeeeeee',
+			'edddddde',
+			'ecccccce',
+			'ecccccce',
+			'ecccccce',
+			'ecccccce',
+			'ebbbbbbe',
+			'eeeeeeee',
+		],
+		text: [
+			'For pommels, guards, caps, sockets, buckles, knobs. START {"op":"material","kind":"fitting","ramp":"iron","level":3}, ramp of 6 shades with medium contrast, light: "hard". Every face gets a lit upper rim, a dark foot and either three facets (left in half light, the middle one lightest, the right one turned away) or, where there are 4 px and more both ways, a raised boss with a glint and its own shadow. amount "calm" leaves the boss out.',
+			'THEN BY HAND one thing that this owner needed: a stone in a ramp of its own of 3 or 4 shades (dark rim, one light pixel at the upper left, a lighter glow at the lower right), a carved sign of 3 strokes, a peened end of the tang, wear on the corner that hits the table. A guard is darkest right under the blade and lightest at its two ends. A pommel in a third material, neither blade nor grip, closes the shape: gold, horn, dark iron.',
+			'AVOID a pommel as a box in two flat tones, and the same gem on all four sides.',
 		].join('\n'),
 	},
 	bone: {
@@ -218,7 +294,7 @@ export const MATERIALS: Record<string, Material> = {
 		text: [
 			'START for anything that grew to a point, a fang, tusk, claw, horn or a blade made from one: {"op":"material","kind":"horn","ramp":"ivory","level":5,"edge":"front"} on all its cubes in one step, edge where its sharp side or ridge points (tusks: top). The lit ridge, the shaded back and broken growth lines follow the bend, the root goes dark with a ragged border, the tip is lightest. Two tusks are two steps. Skulls, ribs, plates: {"kind":"bone"}. Ramp of 6 shades with low contrast (medium turns the shaded half into leather); a warm yellow base such as #d6b57f to #dcc8a0, not a pink one. On a part 4 px wide the growth lines are too much: amount "calm" leaves them out. Look at it before you repaint: grids over bent pieces break the lines that run along them.',
 			'THEN BY HAND, on parts at least 6 px wide (on narrower ones a crack or chip reads as a hole): one crack that starts at the edge or the root and forks once, darkest shade with a light pixel beside its mouth. One chip out of the edge. Holes and sockets: painted, darkest shade inside, a light lower rim; erased ones show the inside of the far wall. Carved rings or a cord where it is held.',
-			'A skull or mask is the calmest and lightest thing on the model: large planes in one shade each (top lightest, front one darker, sides two), and only at holes, broken edges and one crack the full contrast. Thin ledges where two pieces overlap go one or two shades darker, or they shine as seams. A short piece such as a pommel gets drawn by hand: a cap with a lit top edge, a dark ring at the grip, one mark. AVOID several shades in patches: that is stone.',
+			'A skull or mask is the calmest and lightest thing on the model: large planes in one shade each (top lightest, front one darker, sides two), and only at holes, broken edges and one crack the full contrast. A pommel or a cap: kind fitting. Seams between overlapping pieces are closed by itself. AVOID several shades in patches: that is stone.',
 		].join('\n'),
 	},
 	leather: {

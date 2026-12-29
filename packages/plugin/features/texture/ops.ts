@@ -1,6 +1,6 @@
 import { ToolError, type Cube, type FaceName } from '@bbmcp/contract';
-import { CLEAR, KEEP, sameColor, toHex, type Colors, type Rgba } from './color.ts';
-import { lightOn, lockAt, pick, type Edges, type Form, type Plot } from './form.ts';
+import { CLEAR, KEEP, sameColor, toHex, type Colors, type Rgba, type Shade } from './color.ts';
+import { dayOn, fineness, lightOn, lockAt, pick, type Edges, type Form, type Plot } from './form.ts';
 import { Limb } from './limb.ts';
 import { marksOf, type Amount, type MaterialName } from './material.ts';
 import type { Surface } from './surface.ts';
@@ -49,6 +49,9 @@ export interface PaintOp {
 	side?: Side;
 }
 
+/** material and planes; a plain fill; or drawn pixel by pixel. */
+export type Maker = 'ground' | 'fill' | 'hand';
+
 export interface OpContext {
 	bitmap: Bitmap;
 	colors: Colors;
@@ -63,7 +66,7 @@ export interface OpContext {
 	/** Bitmap pixels that were written. */
 	touched: Set<number>;
 	/** Pixels that got a new colour, not only another shade of the one they had, and who chose it. */
-	fresh?: Map<number, 'ground' | 'hand'>;
+	fresh?: Map<number, Maker>;
 	notes: string[];
 }
 
@@ -92,7 +95,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 			bitmap.data.set(color[3] === 0 ? CLEAR : color, at * 4);
 			ctx.touched.add(at);
 			if (op.op === 'shade' || op.op === 'light') return;
-			if (color[3]) ctx.fresh?.set(at, op.op === 'material' || op.op === 'planes' || op.op === 'fill' ? 'ground' : 'hand');
+			if (color[3]) ctx.fresh?.set(at, op.op === 'material' || op.op === 'planes' ? 'ground' : op.op === 'fill' ? 'fill' : 'hand');
 			else ctx.fresh?.delete(at);
 		};
 		/** On a picture of a whole side one place can stand for several pixels. */
@@ -161,7 +164,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					if (level < 1 || level > shades.length) throw fail(`ramp ${op.ramp} has shades 1 to ${shades.length}.`);
 					const plot = ctx.plot(surface);
 					if (!plot) throw fail(`a material needs faces of cubes, not ${surface.label}.`, 'Use cube.sides or cube.all. The drawing runs on from face to face by itself.');
-					const marks = marksOf(plot, { kind: need(op.kind, 'kind'), amount: op.amount ?? 'normal', along: op.along, size: op.size, shift: op.shift ?? 0, limb: () => (limb ??= new Limb(ctx.form(), surfaces.flatMap((s) => ctx.plot(s)?.cube ?? []), op.edge)), ...(extent ??= extentOf(surfaces.map((s) => ctx.plot(s)))) });
+					const marks = marksOf(plot, { kind: need(op.kind, 'kind'), amount: op.amount ?? 'normal', along: op.along, size: op.size, shift: op.shift ?? 0, length: ctx.form().length, limb: () => (limb ??= new Limb(ctx.form(), surfaces.flatMap((s) => ctx.plot(s)?.cube ?? []), op.edge)), ...(extent ??= extentOf(surfaces.map((s) => ctx.plot(s)))) });
 					const base = level - 1 + turn(surface);
 					const fade = op.fade ?? FADE[op.kind!] ?? 0;
 					const heights = (foot ??= footOf(surfaces.flatMap((s) => ctx.plot(s)?.cube ?? []), ctx.form()));
@@ -267,17 +270,15 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 				}
 				case 'swap': {
 					const from = colorOf(need(op.from, 'from')), to = colorOf(need(op.color, 'color'));
-					let hits = 0;
 					inRect((x, y) => {
 						for (const at of spots(surface, x, y)) {
 							if (at < 0 || !sameColor(readPixel(bitmap, at), from)) continue;
 							write(at, to);
-							hits++;
 							swapped = true;
 						}
 					});
 					// Twins that share pixels were already done with the first of them.
-					if (!hits && !swapped) ctx.notes.push(`Step ${index + 1}: ${surface.label} has no ${op.from} (${toHex(from)}).`);
+					if (!swapped && surface === surfaces.at(-1)) ctx.notes.push(`Step ${index + 1}: no ${op.from} (${toHex(from)}) on these faces.`);
 					break;
 				}
 				case 'copy': {
@@ -310,7 +311,8 @@ function sunk(plot: Plot, x: number, y: number, [low, high]: [number, number], f
 	if (Math.abs(plot.out[1]) > 0.6) return 0;
 	const at = plot.world(x, y);
 	const column = Math.floor(at[Math.abs(plot.out[0]) > 0.7 ? 2 : 0] * plot.density) + (plot.out[0] > 0 || plot.out[2] > 0 ? 5 : 0);
-	const height = (at[1] + (lockAt(column) * 0.9) / plot.density - low) / (high - low);
+	const fine = fineness(plot), lock = fine > 1 ? lockAt(column >> 1) + lockAt((column + 1) >> 1) : lockAt(column);
+	const height = (at[1] + (lock * 0.9) / plot.density - low) / (high - low);
 	// The darkest zone is the lowest quarter, the last border lies a little above the middle.
 	for (let k = fade; k > 0; k--) if (height < 0.58 - (0.36 * (k - 1)) / Math.max(1, fade - 1)) return k;
 	return 0;
@@ -323,7 +325,7 @@ const isAccent = (colors: Colors, color: Rgba) => {
 	return !shade || colors.ramp(shade.ramp).length < 4;
 };
 /** Every pixel once, also where cubes share them. `only`: leave the others as they are. */
-export function lightFace(surface: Surface, plot: Plot, edges: Edges, { form, colors, bitmap }: Pick<OpContext, 'form' | 'colors' | 'bitmap'>, done: Set<number>, write: Write, only?: ReadonlyMap<number, 'ground' | 'hand'>): void {
+export function lightFace(surface: Surface, plot: Plot, edges: Edges, { form, colors, bitmap }: Pick<OpContext, 'form' | 'colors' | 'bitmap'>, done: Set<number>, write: Write, only?: ReadonlyMap<number, Maker>): void {
 	let steps: ReturnType<typeof lightOn> | undefined, contact: typeof steps;
 	for (let y = 0; y < surface.height; y++) {
 		for (let x = 0; x < surface.width; x++) {
@@ -341,26 +343,59 @@ export function lightFace(surface: Surface, plot: Plot, edges: Edges, { form, co
 	}
 }
 
+/** Slivers between overlapping parts take the shade that looks like the face beside them, although the game lights them differently. */
+export function closeSeams(cube: Cube, { face, plot, form, colors, bitmap }: Pick<OpContext, 'face' | 'plot' | 'form' | 'colors' | 'bitmap'>, write: Write): void {
+	const sides = (['north', 'east', 'south', 'west', 'up', 'down'] as const).flatMap((name) => {
+		const surface = face(cube, name), at = surface && plot(surface);
+		return surface && at ? [{ surface, plot: at }] : [];
+	});
+	for (const { surface, plot: own } of sides) {
+		const narrow = form().sliver(own);
+		for (let y = 0; y < surface.height; y++) for (let x = 0; x < surface.width; x++) {
+			const at = surface.at(x, y), now = readPixel(bitmap, at), mine = colors.shadeOf(now);
+			if (at < 0 || !now[3] || !mine || !narrow(x, y)) continue;
+			const next = form().beside(own, x, y, sides.map((side) => side.plot));
+			const source = next && sides.find((side) => side.plot === next.plot)!;
+			const color = source && readPixel(bitmap, source.surface.at(next.x, next.y));
+			// Beside an eye or a line of another material it stays what it is.
+			if (!color?.[3] || colors.shadeOf(color)?.ramp !== mine.ramp) continue;
+			const ratio = dayOn(next!.plot.out) / dayOn(own.out);
+			const closest = (shades: readonly Shade[]) => shades.reduce((a, b) => (unlike(b.color, color, ratio) < unlike(a.color, color, ratio) ? b : a));
+			let best = closest(colors.ramp(mine.ramp));
+			// Only where the ramp ends before it is dark enough: a dark shade of another material looks more alike than its own darkest.
+			if (best.step === 1) {
+				const other = closest(colors.shades);
+				if (unlike(other.color, color, ratio) < unlike(best.color, color, ratio) * 0.35 && colors.ramp(other.ramp).length > 3) best = other;
+			}
+			if (!sameColor(best.color, now)) write(at, best.color);
+		}
+	}
+}
+const unlike = (shade: Rgba, color: Rgba, ratio: number) => [2, 4, 3].reduce((sum, weight, i) => sum + weight * (shade[i] - color[i] * ratio) ** 2, 0);
+
 /** Tufts 2 or 3 pixels wide, no two neighbours of the same length. */
 const TUFTS = [0, 2, 3, 1, -1, -1, 1, 4, 5, 3, 0, -2, -1, 2, 2, 0, -1, 1, 3, 1, -2, -2, 0, 2];
 /** Tears the lower edge of a shell, darkens the tips and throws their shadow on what lies below. */
 function hangingEdge(surface: Surface, plot: Plot, length: number, shift: number, ctx: OpContext, write: Write): void {
-	const { colors, bitmap } = ctx, form = ctx.form();
+	const { colors, bitmap } = ctx, form = ctx.form(), fine = fineness(plot);
 	const start = Math.round((plot.across.sign > 0 ? plot.cube.from[plot.across.axis] : -plot.cube.to[plot.across.axis]) * plot.density) + { north: 0, east: 7, south: 13, west: 19, up: 0, down: 0 }[plot.face] + shift * 5;
 	const darker = (at: number, by: number) => {
 		const now = readPixel(bitmap, at), next = at >= 0 && now[3] ? colors.step(now, by) : null;
 		if (next) write(at, next);
 	};
 	for (let x = 0; x < surface.width; x++) {
-		const depth = Math.max(1, length + pick(TUFTS, start + x) * (length > 3 ? 1 : 0.5) | 0);
+		// Twice as fine: tufts keep their size and come to a point.
+		const tuft = fine > 1 ? pick(TUFTS, (start + x) >> 1) + pick(TUFTS, (start + x + 1) >> 1) : pick(TUFTS, start + x);
+		const depth = Math.max(1, length + tuft * (length > 3 ? 1 : 0.5) | 0);
 		for (let y = depth; y < surface.height; y++) write(surface.at(x, y), CLEAR);
-		if (depth > surface.height) continue;
+		// Nothing hangs here: no shadow either.
+		if (depth > surface.height || !readPixel(bitmap, surface.at(x, depth - 1))[3]) continue;
 		darker(surface.at(x, depth - 1), -2);
-		if (depth > 2) darker(surface.at(x, depth - 2), -1);
-		for (let y = depth; y < Math.min(depth + 2, surface.height + 1); y++) {
+		for (let y = Math.max(1, depth - 1 - fine); y < depth - 1; y++) darker(surface.at(x, y), -1);
+		for (let y = depth; y < Math.min(depth + 2 * fine, surface.height + 1); y++) {
 			const hit = form.behind(plot.world(x, y), plot.out, 3, plot.cube.uuid);
 			const below = hit && ctx.face(hit.cube, hit.face);
-			if (below) darker(below.at(Math.floor(hit.s * below.width), Math.floor(hit.t * below.height)), y === depth ? -2 : -1);
+			if (below) darker(below.at(Math.floor(hit.s * below.width), Math.floor(hit.t * below.height)), y < depth + fine ? -2 : -1);
 		}
 	}
 }
