@@ -67,7 +67,7 @@ export function legOf(rig: Rig, bone: Ref, knee: Knee = 'forward'): Leg | null {
 		// Bones between the two may be turned at rest.
 		end: ankle ? apply(invert(rig.world(lower ?? bone)), tip) : sole,
 		span: ankle ? length(subtract(tip, apply(rig.world(bone), pivot))) : length(subtract(sole, pivot)),
-		floor: lowest(rig, foot, world),
+		floor: lowest(points, world),
 	};
 }
 /** A sole so long that a tilt shows: a boot, a paw. The end of a plain Minecraft leg is none. */
@@ -83,8 +83,8 @@ export function kneesOf(rig: Rig, legs: Ref[]): Map<Ref, Knee> {
 	const four = at.length === 4 && at[2].z - at[1].z > 1;
 	return new Map(at.map(({ bone }, i) => [bone, four && i > 1 ? 'back' : 'forward']));
 }
-function lowest(rig: Rig, cubes: Cube[], world: Matrix): number {
-	return Math.min(...cubes.flatMap((cube) => rig.corners(cube).map((p) => apply(world, p)[1])));
+function lowest(points: Vec3[], world: Matrix): number {
+	return Math.min(...points.map((p) => apply(world, p)[1]));
 }
 
 /** Turns that poses and waves already gave the foot. They tilt it on the floor instead of getting lost. Copied, because planting writes over them. */
@@ -107,7 +107,7 @@ export function plant(stage: Stage, leg: Leg, path: Curve, tilt: Curve = tiltOf(
 	const rest = rig.turn(bone, undefined);
 	const out = stage.at(bone);
 	const shin = lower ? stage.at(lower) : null, flat = ankle ? stage.at(ankle) : null;
-	const holder = foot[0].parent!;
+	const holder = foot[0].parent!, points = foot.flatMap((cube) => rig.corners(cube));
 	const home = ankle ? turnOnly(rig.world(ankle)) : null, corners = soleAt(rig, leg);
 	const [toe, heel] = [Math.min, Math.max].map((most) => most(...corners.map((p) => p[2])));
 	const pulls: number[] = [];
@@ -152,7 +152,7 @@ export function plant(stage: Stage, leg: Leg, path: Curve, tilt: Curve = tiltOf(
 			out[s].position = left;
 			pulls[s] = -left[1];
 			if (ankle) break;
-			const gap = lowest(rig, foot, rig.world(holder, pose)) - (leg.floor + offset[1]);
+			const gap = lowest(points, rig.world(holder, pose)) - (leg.floor + offset[1]);
 			if (Math.abs(gap) < 0.002) break;
 			goal[1] -= gap;
 			way = subtract(apply(down, goal), pivot);
