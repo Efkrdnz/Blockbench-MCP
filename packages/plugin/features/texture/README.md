@@ -10,6 +10,7 @@ Everything that touches pixels happens here.
 | `material.ts`, `tiles.ts`, `fine.ts` | The ground of 20 materials. Marks drawn by hand in `tiles.ts` and, for textures twice as fine, in `fine.ts`, boards, bricks, boulders and wraps by rule. Placed on the model's own grid, so they run on over cubes |
 | `limb.ts` | `horn` and `blade`: several cubes in a row as one long part, with root, tip, edge and back |
 | `form.ts` | The model in space: what covers what, and the light step |
+| `run.ts` | Several cubes as ONE surface: places along the bend and across it, one light for all of them, the strip for `side: "along"`, and the search for chains of cubes |
 | `side.ts` | Several cubes as one picture from one side |
 | `color.ts` | Palette shades, their letters in grids, stepping along a ramp |
 | `pack.ts` | Layout at one texture pixel per model pixel, twins, vanilla projection for blocks |
@@ -20,7 +21,8 @@ Everything that touches pixels happens here.
 
 - `texture.files` returns every texture as PNG with the content of its `.mcmeta`. Meant for `bb_export`.
 - A stroke that is fully covered by a higher layer is refused. The history compares what is visible, so it could not be undone.
-- The glow mask is a copy made at one moment. `bb_paint` says when it no longer matches.
+- The glow mask is a copy. Since `bb_texture glow` keeps its colours in the project notes, `bb_paint` brings it along in the same undo step, and it plays at the pace of its texture. Only for older masks `bb_paint` asks to run it again.
+- On an animated texture a call without `frame` paints all frames where the pixel stands still, and only frame 1 where it moves.
 - `bb_undo` after a palette change takes back the pixels. The palette is a project note and stays.
 - With one texture per model, painting never goes to a texture called `*_glowmask`, `*_eyes` or `*_emissive` unless it is named.
 
@@ -48,6 +50,20 @@ One is the default and nothing leaves it by itself. `bb_texture create` with `de
 - `fineness(plot)` is 1 or 2. Boards, bricks, wraps, fringes, boulders, metal, horn, blade, fitting and the bands of `light` ask it. Three and more pixels per model pixel use the fine drawings too, which look small there: not offered.
 - `uv.density` is quiet when the brief asks for it.
 - One density for the whole mod. The guide topic `fine` says when to choose it.
+
+## One surface over several cubes
+
+A drawing that starts again on every cube shows how a model is built. So everything that belongs to one surface is measured on the surface, never per cube.
+
+- `Run` finds the middle line of the cubes (a circle around a hole, a bend, or a straight axis), the side the bend is seen from (the axis all pieces turn around) and smooth borders. Each pixel then has a place along it, across it, and in depth.
+- `material` with `surface` lays marks and light by those places. The word is the section: `round`, `bevel`, `ridge`, `flat`, `hollow`. Contact shadows come only from parts that do not belong to it.
+- Without `surface` a step looks for chains itself (`chainsOf`): four or more cubes end to end, half of the joints or more turned, at most three neighbours each, longer than broad. On 49 models of our trials it found the rings, edges and horns and nothing on creatures or boxes. `surface: "apart"` switches it off.
+- `side: "along"` rolls the run out: outer rim, front, inner rim. `line` and `area` go by the exact place of a pixel, here and on every `side`, so they cross turned cubes without a jump. `both` adds the far side, `walls` the narrow ones, `space: "model"` takes places in the model.
+- `picture` (server, `lookup.ts`) lays the picture of `bb_reference` over all cubes at once and sorts its colours into ramps, one scale from dark to light for the whole surface. It is a ground: small ornaments come out ragged and are drawn again by hand.
+- `ext.texture.runs` and `apart` keep what was painted as one or left single. The rule `tex.broken_surface` in `packages/quality` reads them.
+- A picture of a side is worked out once per call. Before that, 60 strokes over 130 cubes ran into the time limit of 30 seconds, now they take 2 to 6.
+
+Not verified: long chains that cross themselves, and rings that are not round.
 
 ## Seams
 

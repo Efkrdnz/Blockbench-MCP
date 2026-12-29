@@ -204,6 +204,6 @@ test('a review can be narrowed down and says what remains to judge', async () =>
 	expect((await run('bb_review', { parts: ['nose'] })).error!.code).toBe('NOT_FOUND');
 	expect((await run('bb_review', { rules: ['taste'] })).error!.code).toBe('BAD_INPUT');
 	const clean = await bench(toad()).run('bb_review', { stage: 'final' });
-	expect(clean.text).toMatch(/52 checks: 0 errors, 0 tells, 0 notes/);
+	expect(clean.text).toMatch(/53 checks: 0 errors, 0 tells, 0 notes/);
 	expect(clean.next).toContain('judge by eye');
 });
