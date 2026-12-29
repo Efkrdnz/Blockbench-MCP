@@ -66,6 +66,8 @@ const uvBounds: Rule = {
 		return bad.length ? [find('uv.bounds', 'error', cubesOf(bad), `${plural(bad.length, 'face')} outside the ${bad[0].texture!.uvWidth}x${bad[0].texture!.uvHeight} texture: ${names(bad.map((f) => `${label(f)} uses ${f.data.uv.map((v) => num(v)).join(', ')}`), 3)}.`, { fix: 'Move the UV inside, or make the texture larger.' })] : [];
 	},
 };
+/** Never laid out nor painted: a new cube has its faces at 0,0. Other rules say that it is empty. */
+const fresh = (cube: CubeFacts) => cube.faces.every(({ data: { uv: [x1, y1, x2, y2] }, grid }) => (cube.cube.boxUv || (Math.min(x1, x2) === 0 && Math.min(y1, y2) === 0)) && !grid?.rgb.some((v) => v >= 0)) && (!cube.cube.boxUv || cube.cube.uvOffset.every((v) => v === 0));
 const overlap: Rule = {
 	id: 'uv.overlap', area: 'uv', severity: 'tell', from: 'uv',
 	about: 'different cubes that share texture pixels by accident',
@@ -80,6 +82,7 @@ const overlap: Rule = {
 		const pairs = new Map<string, { a: CubeFacts; b: CubeFacts; area: number }>();
 		for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
 			const [p, q] = [rects[i], rects[j]];
+			if (fresh(p.face.cube) || fresh(q.face.cube)) continue;
 			if (p.face.cube === q.face.cube || p.face.texture !== q.face.texture) continue;
 			// The same box twice, as on a pair of legs, shares its skin on purpose.
 			if (p.face.cube.size.every((v, k) => Math.abs(v - q.face.cube.size[k]) < 0.01)) continue;
