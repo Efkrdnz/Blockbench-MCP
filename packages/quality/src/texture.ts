@@ -203,7 +203,8 @@ const flat: Rule = {
 	id: 'tex.flat', area: 'texture', severity: 'tell', from: 'final',
 	about: 'faces left in one colour',
 	check(facts) {
-		const faces = facts.painted.filter((face) => face.area >= 16 && face.exposed > 0.5);
+		// A top of which only a rim shows is no large face.
+		const faces = facts.painted.filter((face) => face.area * face.exposed >= 16 && face.exposed > 0.5);
 		const plain = faces.filter(oneColour).sort((a, b) => b.area - a.area);
 		const share = areaOf(plain) / (areaOf(faces) || 1);
 		return share > 0.35 ? [find('tex.flat', 'tell', cubesOf(plain), `${plural(plain.length, 'large face')} still in one flat colour: ${names(plain.map(label))}.`, { measured: `${num(share * 100, 0)}% of the large faces`, limit: '35%', fix: 'Shade the faces people see most. Calm is good, empty is not: one shadow edge and one or two marks are enough.' })] : [];

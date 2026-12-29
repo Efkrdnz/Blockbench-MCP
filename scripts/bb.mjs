@@ -96,7 +96,7 @@ switch (command) {
 		break;
 	}
 	case 'tool':
-		process.exit((await ask(rest[0], rest[1] ? JSON.parse(rest[1].startsWith('@') ? readFileSync(rest[1].slice(1), 'utf8') : rest[1]) : {})) ? 0 : 1);
+		process.exit((await ask(rest[0], rest[1] ? JSON.parse(rest[1].startsWith('@') ? readFileSync(resolve(process.env.INIT_CWD ?? '.', rest[1].slice(1)), 'utf8') : rest[1]) : {})) ? 0 : 1);
 		break;
 	case 'tools':
 		await ask();

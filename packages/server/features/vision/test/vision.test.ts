@@ -276,6 +276,11 @@ describe('bb_look', () => {
 		expect(first.text).toContain('Nothing is painted yet');
 		expect(first.images![0].data).toEqual((await empty.run('bb_look', { show: 'clay' })).images![0].data);
 	});
+	test('a model with every face switched off says so', async () => {
+		const bare = fixture('creature');
+		for (const c of bare.cubes) for (const side of SIDES) c.faces[side].enabled = false;
+		expect((await fakeRunner(vision, bare).run('bb_look', {})).error).toMatchObject({ message: expect.stringContaining('switched off'), next: expect.stringContaining('bb_uv') });
+	});
 	test('faces without paint are named once, and again only after they had paint', async () => {
 		const snapshot = dice(), data = snapshot.pixels!['t~000009'];
 		const { run, bridge } = fakeRunner(vision, snapshot);

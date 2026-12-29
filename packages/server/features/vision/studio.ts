@@ -154,6 +154,7 @@ export function boundsOrThrow(...scenes: Scene[]): Bounds {
 	const bounds = boundsOf(scenePoints(...scenes));
 	if (!bounds) {
 		const hidden = scenes[0].hidden.length;
+		if (!hidden && scenes[0].parts.some(({ kind }) => kind === 'cube')) throw new ToolError('NOT_FOUND', 'Nothing to show: every face of these parts is switched off.', 'Switch faces on again with bb_uv, action set, enabled true.');
 		throw new ToolError('NOT_FOUND', hidden ? `Nothing to show: all ${hidden} parts are hidden in Blockbench.` : 'Nothing to show: the model has no visible part with a surface.', hidden ? 'The user switched them off with the eye icon. Ask before changing that.' : 'Build something first with bb_build.');
 	}
 	return bounds;

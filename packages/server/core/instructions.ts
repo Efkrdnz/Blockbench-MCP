@@ -5,7 +5,7 @@ How to work
 - Start with bb_status, then bb_context to read the model. Handles look like left_arm~3f9a2c. Units: pixels (16 = 1 block), degrees, ticks (20 = 1 s). Y is up, the front faces north (-Z), so a creature's own left is -X.
 - Every answer tells you what your call changed and what THE USER changed meanwhile. The user's edits are decisions: keep them and build on them. On CONFLICT read the shown difference, then adapt your plan.
 - bb_guide has short craft notes with pictures: design and the kind of thing before you start, each material before you paint it.
-- Look often. After a change that affects the shape, call bb_look and judge the picture, silhouette included. Numbers alone do not tell you whether it reads as the thing.
+- Look often. After a change that affects the shape, call bb_look and judge the picture, silhouette included. Painting opens once you have seen the silhouette of the shape from two sides. Numbers alone do not tell you whether it reads as the thing.
 - Each call is one undo step for the user. Prefer one call that builds a whole part over many tiny ones.
 - LOCKED parts belong to the user. USER_BUSY means they are dragging something: wait and retry.
 
