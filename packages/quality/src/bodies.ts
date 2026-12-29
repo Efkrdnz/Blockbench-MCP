@@ -12,20 +12,25 @@ const PLATE = 0.33;
 const BODIES = /(^|[^a-z])((war|great|sledge)?[_ ]?(hammer|club|mace|maul)s?|cudgel|morning_?star|torch|sceptre|scepter|sopa|topuz|g[üu]rz|[cç]eki[cç]|tokmak|me[sş]ale)(?![a-z]*(foot|house))/i;
 const AXES = 'xyz';
 
-/** Depth by width in the middle of a thing, and which way it is flat. */
-function section(cubes: readonly CubeFacts[]): { ratio: number; depth: number; width: number; axis: number; length: number } | null {
+/** Depth by width in the middle of a thing, and which way it is flat. What is not clearly longer one way, like a pommel, is looked at along the whole weapon: `main`. */
+function section(cubes: readonly CubeFacts[], main: number): { ratio: number; depth: number; width: number; axis: number; length: number } | null {
 	const shape = slices(cubes);
 	if (!shape) return null;
+	const spans = [0, 1, 2].map((i) => { const [from, to] = spanOf(cubes, i); return to - from; }), sorted = [...spans].sort((a, b) => b - a);
+	if (sorted[0] < sorted[1] * 1.5) {
+		const [a, b] = [0, 1, 2].filter((i) => i !== main), axis = spans[a] < spans[b] ? a : b, depth = spans[axis], width = Math.max(spans[a], spans[b]);
+		return { ratio: depth / Math.max(width, 0.01), depth, width, axis, length: spans[main] };
+	}
 	const [depth, width] = [middle(shape.slices.map((s) => Math.min(s.depth, s.width))), middle(shape.slices.map((s) => Math.max(s.depth, s.width)))];
 	return { ratio: middle(shape.slices.map((s) => Math.min(s.depth, s.width) / Math.max(s.depth, s.width, 0.01))), depth, width, axis: shape.axis, length: shape.length };
 }
 const spanOf = (cubes: readonly CubeFacts[], i: number): [number, number] => [Math.min(...cubes.map((c) => c.min[i])), Math.max(...cubes.map((c) => c.max[i]))];
 
 /** Bodies that were promised and are plates. */
-function plates(groups: Map<string, { section: Section; cubes: CubeFacts[] }>): Finding[] {
+function plates(groups: Map<string, { section: Section; cubes: CubeFacts[] }>, main: number): Finding[] {
 	return [...groups].flatMap(([part, { section: wanted, cubes }]) => {
 		if (wanted !== 'round' && wanted !== 'square') return [];
-		const solid = cubes.filter((cube) => !cube.plane), seen = section(solid);
+		const solid = cubes.filter((cube) => !cube.plane), seen = section(solid, main);
 		if (!seen || seen.width < 3 || seen.ratio >= FULL) return [];
 		return [{
 			rule: 'geo.flat_body', severity: 'tell' as const, refs: solid.map((cube) => cube.ref),
@@ -55,7 +60,7 @@ function rings(groups: Map<string, { section: Section; cubes: CubeFacts[] }>): F
 		return [{
 			rule: 'geo.flat_body', severity: 'tell' as const, refs: cubes.map((cube) => cube.ref),
 			message: `${part} should grow around the body on all sides, but ${missing.length ? `hardly anything stands out towards ${missing.join(', ')}` : `a third of the way around is bare`}.`, limit: 'at least four directions',
-			fix: `The picture shows one side only. Spread them around the axis of the body: in bb_build a chain takes repeat {"count":5,"around":{"center":[..],"axis":"${AXES[long]}"},"step":[..]}, step moves each one along the body so that they do not form a crown.`,
+			fix: `The picture shows one side only. Spread them around the axis of the body: in bb_build a chain takes repeat {"count":5,"around":{"center":[..],"axis":"${AXES[long]}"},"step":[..]}, step moves each one along the body so that they do not form a crown. If they really lie in one plane, like the links of a chain, call them flat in forms.`,
 		}];
 	});
 }
@@ -71,7 +76,7 @@ export const bodyRule: Rule = {
 			const form = known.get(cube);
 			if (form) groups.set(form.part, { section: form.section, cubes: [...(groups.get(form.part)?.cubes ?? []), cube] });
 		}
-		const out = [...plates(groups), ...rings(groups)];
+		const reach = facts.max.map((v, i) => v - facts.min[i]), out = [...plates(groups, reach.indexOf(Math.max(...reach))), ...rings(groups)];
 		if (brief?.forms?.length) {
 			const lost = facts.stage === 'blockout' ? [] : brief.forms.filter(({ part }) => ![...known.values()].some((form) => form.part === part));
 			if (lost.length) out.push({ rule: 'geo.flat_body', severity: 'note', refs: [], message: `The brief says how ${lost.map(({ part }) => part).join(', ')} should be, but no bone or cube has such a name, so nobody can check it.`, fix: 'Name the bones after the parts in forms, or correct forms in bb_brief.' });

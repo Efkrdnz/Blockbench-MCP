@@ -28,6 +28,11 @@ describe('clean models', () => {
 		expect(say_(mixedWeapon(2)())).toEqual([]);
 		expect(say_(mixedWeapon(6)()).map(({ rule, refs }) => [rule, refs.length])).toEqual([['geo.thick', 1]]);
 	});
+	test('a low square pommel is looked at along the weapon, not along itself', () => {
+		const s = goodClub();
+		s.meta.brief!.forms = [{ part: 'collar', section: 'square' }];
+		expect(review(s, { stage: 'final', rules: ['geo.flat_body'] }).findings).toEqual([]);
+	});
 	test('what is made from a picture asks once which parts are flat, and a promised part has to have its name', () => {
 		const s = goodSword(), ask = () => review(s, { stage: 'form', rules: ['geo.flat_body'] }).findings.map(({ severity, message }) => `${severity} ${message}`);
 		s.meta.brief = { idea: 'a sword' };

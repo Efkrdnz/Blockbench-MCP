@@ -33,6 +33,8 @@ export interface Body {
 	steps: number;
 }
 
+/** From this height on a wide body lies on its side, like a hammer head. */
+const LYING = 6;
 /** Half pixels are enough for relief: a layer that stands half a pixel proud on both sides, without making the whole thing thick. */
 const half = (v: number) => Math.round(v * 2) / 2;
 
@@ -45,7 +47,8 @@ export function thickness(shape: Shape, body: Body): Float32Array {
 	if (form === 'square') {
 		// A post: at every place as deep as it is wide there, up to its rim.
 		const xs = [...on.keys()].filter((i) => on[i]).map((i) => i % w), ys = [...on.keys()].filter((i) => on[i]).map((i) => Math.floor(i / w)), reach = (list: number[]) => list.reduce((a, b) => Math.max(a, b), 0) - list.reduce((a, b) => Math.min(a, b), Infinity);
-		const tall = reach(ys) >= reach(xs), [long, wide] = tall ? [h, w] : [w, h], at = (a: number, b: number) => (tall ? a * w + b : b * w + a);
+		// A ring or a cap is wider than tall and still belongs to an upright post; only what is a good deal tall itself lies on its side.
+		const tall = reach(ys) >= reach(xs) || reach(ys) < LYING, [long, wide] = tall ? [h, w] : [w, h], at = (a: number, b: number) => (tall ? a * w + b : b * w + a);
 		for (let a = 0; a < long; a++) {
 			let count = 0;
 			for (let b = 0; b < wide; b++) count += on[at(a, b)];
@@ -58,9 +61,10 @@ export function thickness(shape: Shape, body: Body): Float32Array {
 		for (let i = 0; i < w * h; i++) if (on[i]) out[i] = Math.min(slim(i), body.edge + Math.max(0, half(((away[i] - 1) / body.bevel) * (depth - body.edge))));
 	} else {
 		// Like a stick or a horn: as thick as it is wide at that place, thinner towards both sides.
+		const rows = body.own ? [...on.keys()].filter((i) => on[i]).map((i) => Math.floor(i / w)) : [], disc = rows.length > 0 && rows.reduce((a, b) => Math.max(a, b), 0) - rows.reduce((a, b) => Math.min(a, b), Infinity) < LYING;
 		for (let i = 0; i < w * h; i++) {
 			if (!on[i]) continue;
-			const { wide, off } = across(w, h, body.own ? on : both, i), full = Math.max(1, half(body.exact ? depth * Math.min(1, (wide / Math.max(1, body.wide ?? 1)) * 1.2) : Math.min(depth, wide)));
+			const { wide, off } = disc ? row(w, on, i) : across(w, h, body.own ? on : both, i), full = Math.max(1, half(body.exact ? depth * Math.min(1, (wide / Math.max(1, body.wide ?? 1)) * 1.2) : Math.min(depth, wide)));
 			out[i] = Math.max(1, half(full * Math.sqrt(1 - off * off * 0.8)));
 		}
 	}
@@ -113,6 +117,15 @@ function across(w: number, h: number, on: Uint8Array, i: number): { wide: number
 		if (wide < best.wide) best = { wide, off: Math.abs(a - b) / count };
 	}
 	return best;
+}
+
+/** The same along its row alone. */
+function row(w: number, on: Uint8Array, i: number): { wide: number; off: number } {
+	const first = i - (i % w), last = first + w - 1;
+	let [a, b] = [0, 0];
+	while (i - a - 1 >= first && on[i - a - 1]) a++;
+	while (i + b + 1 <= last && on[i + b + 1]) b++;
+	return { wide: a + b + 1, off: Math.abs(a - b) / (a + b + 1) };
 }
 
 /** Keeps the thinnest and the thickest and what lies evenly between them. */

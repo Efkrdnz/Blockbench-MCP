@@ -6,7 +6,7 @@ export const EFFECTS = [
 	'Which kind:\n'
 	+ '- electric: jumps. Every picture is another bolt: a thick strike, thinner, broken up, a gap. 2 ticks per frame. A bolt that keeps its shape and slides looks like a worm.\n'
 	+ '- aura: flows one way for ever, tongues of different length with 2 or 3 long ones. flow [0,1,0] rises, along the blade it looks like speed. Slow, 3 ticks.\n'
-	+ '- flame: wide foot, bright inside, tips tear off. In a bowl or on a wick with at and size, a cross of two planes. On a broad top (a burning club, a brazier) planes: 4 stand in a square, so that the fire has an inside from every side.\n'
+	+ '- flame: wide foot, bright inside, tips tear off. In a bowl or on a wick with at and size, a cross of two planes. On a broad top (a burning club, a brazier) planes: 4 stand in a square, so that the fire has an inside from every side; set at on the height of the rim, not on the floor of a hollow, where the walls hide it, and make it as wide as the opening.\n'
 	+ '- sparks: few, 1 or 2 px, for embers and metal. smoke: matte, does not glow. Both leave the model, so a particle does it better.\n'
 	+ '- slash: happens once, on a swing. Always a particle.',
 	'Around: name the parts that carry it, without grip, feet and face. The mask or eyes of a creature stay free. On a blade the bolts run from guard to tip; courses are for a picture you follow or for two poles with a gap between them.',

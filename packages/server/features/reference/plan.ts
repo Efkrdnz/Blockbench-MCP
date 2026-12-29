@@ -492,7 +492,7 @@ class Tracer {
 		const limit = (v: number, low: number, high: number) => Math.max(low, Math.min(high, Math.round(v * 2) / 2));
 		const plate = limit(whole > 10 ? 2 : 1, 1, 2);
 		// Broad in the picture says nothing about how deep it is: a guard as wide as a hand is still a plate.
-		const body = limit(Math.min(wide * 1.6, 48), 2, 48), bodied = works.some((other) => other.item.role === 'body');
+		const broad = Math.max(...Array.from({ length: h }, (_, y) => on.subarray(y * w, y * w + w).reduce((sum, v) => sum + v, 0))), body = limit(Math.max(wide * 1.6, broad), 2, 48), bodied = works.some((other) => other.item.role === 'body');
 		const usual: Record<Role, number> = this.#cuts(works) ? {
 			body,
 			blade: limit(wide * 0.35, 1, slim('blade', long).usual), mass: limit(wide * 0.6, 1.5, slim('guard', long).usual), grip: limit(wide, 1, slim('grip', long).usual),

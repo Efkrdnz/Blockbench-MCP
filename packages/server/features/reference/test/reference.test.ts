@@ -188,6 +188,9 @@ test('a body is as deep as it is wide, round or square, also next to a blade', (
 	const deep = (cross: 'round' | 'square') => trace(gecko(), reading, parts(cross), { detail: 'detailed' }).model.cubes.filter((c) => c.name.startsWith('body')).map((c) => c.to[2] - c.from[2]);
 	expect(Math.max(...deep('round'))).toBeGreaterThanOrEqual(9);
 	expect(Math.min(...deep('round'))).toBeLessThan(8);
+	// A ferrule on a shaft is wider than tall. It is a ring, not a stick that lies there.
+	const ring = trace(gecko(), read(fromRows(Array.from({ length: 48 }, (_, y) => (y > 20 && y < 24 ? '.rrrrrrrrr.' : '....bbb....')), { r: '#c03030', b: '#3050c0' }), note, { size: 48 }), [{ name: 'ring', area: [[0, 21], [11, 21], [11, 24], [0, 24]], role: 'body', cross: 'square' }, { name: 'grip', area: 'rest', role: 'grip' }], { detail: 'detailed' });
+	expect(Math.max(...ring.model.cubes.filter((c) => c.name.startsWith('ring')).map((c) => c.to[2] - c.from[2]))).toBeGreaterThan(7);
 	expect(deep('square')).toEqual([10]);
 });
 
