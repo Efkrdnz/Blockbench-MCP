@@ -44,5 +44,6 @@ export function paths(target: TargetId, kind: Kind, to: Destination) {
 		textureLink: (name: string) => `${to.modId}:${group}/${name}`,
 		javaModel: java(classes.model),
 		javaAnimations: java(classes.animations),
+		javaLayer: java(classes.layer),
 	};
 }

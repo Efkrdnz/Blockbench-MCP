@@ -1,4 +1,5 @@
 import { FACES, type FaceName, type Snapshot, type Vec3 } from '@bbmcp/contract';
+import { effectParts } from './glow.ts';
 import type { Destination } from './placement.ts';
 import { snapshotQuads, type Quad } from './quads.ts';
 
@@ -26,8 +27,8 @@ function halves(boxes: Box[], room: Box): [Box, Box][] {
 /** One to three boxes that follow the model inside its block. A further one has to save a tenth of the space. `centred`: built around x/z 0. */
 export function outline(snapshot: Snapshot, centred = false): Box[] {
 	const shift = centred ? [8, 0, 8] : [0, 0, 0];
-	const parts = new Map<string, Vec3[]>();
-	for (const { label, corners } of snapshotQuads(snapshot)) {
+	const parts = new Map<string, Vec3[]>(), effect = effectParts(snapshot), body = { ...snapshot, cubes: snapshot.cubes.filter(({ name }) => !effect(name)) };
+	for (const { label, corners } of snapshotQuads(body)) {
 		const cube = label.slice(0, label.lastIndexOf(' '));
 		parts.set(cube, [...(parts.get(cube) ?? []), ...corners.map(({ at }) => at.map((v, i) => v + shift[i]) as Vec3)]);
 	}
