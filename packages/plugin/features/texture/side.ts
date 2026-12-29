@@ -55,7 +55,7 @@ export function sideSurface(side: Side, parts: readonly { surface: Surface; plot
 	const [left, top] = [Math.floor(Math.min(...shown.map((p) => p.u)) + 1e-4), Math.floor(Math.min(...shown.map((p) => p.v)) + 1e-4)];
 	const width = Math.floor(Math.max(...shown.map((p) => p.u)) + 1e-4) - left + 1, height = Math.floor(Math.max(...shown.map((p) => p.v)) + 1e-4) - top + 1;
 	const field: Placed[] = [];
-	const front = new Map<number, number[]>(), all = new Map<number, number[]>();
+	const turned = new Set<number>(), front = new Map<number, number[]>(), all = new Map<number, number[]>();
 	for (const { at, u, v, hidden, thin } of seen) {
 		const x = Math.max(0, Math.min(width - 1, Math.floor(u + 1e-4) - left)), y = Math.max(0, Math.min(height - 1, Math.floor(v + 1e-4) - top));
 		const key = y * width + x;
@@ -63,7 +63,9 @@ export function sideSurface(side: Side, parts: readonly { surface: Surface; plot
 		if (!hidden) {
 			add(front);
 			const off = (v: number) => Math.abs(v - Math.floor(v) - 0.5) > 0.02;
-			field.push({ at, x: u - left, y: v - top, off: off(u) || off(v) });
+			const crooked = off(u) || off(v);
+			if (crooked) turned.add(key);
+			field.push({ at, x: u - left, y: v - top, off: crooked });
 		}
 		if (!hidden || thin) add(all);
 	}
@@ -74,8 +76,15 @@ export function sideSurface(side: Side, parts: readonly { surface: Surface; plot
 	const spots = (x: number, y: number): readonly number[] => {
 		const here = exact(x, y);
 		if (here.length || !inside(x, y)) return here;
-		const [w, e, n, s] = [exact(x - 1, y), exact(x + 1, y), exact(x, y - 1), exact(x, y + 1)];
+		// Between straight cubes an empty place is a real gap, such as the one between two teeth.
+		const crooked = (px: number, py: number) => (turned.has(py * width + px) ? exact(px, py) : []);
+		const [w, e, n, s] = [crooked(x - 1, y), crooked(x + 1, y), crooked(x, y - 1), crooked(x, y + 1)];
 		return w.length && e.length ? w.slice(0, 1) : n.length && s.length ? n.slice(0, 1) : here;
 	};
-	return { label: `the ${side} side`, width, height, at: (x, y) => spots(x, y)[0] ?? -1, spots, field, through: read(all), faces: [...new Set(shown.map((p) => p.label))] };
+	const place = (axis: Vec3, at: number) => {
+		const i = axis.findIndex((v) => Math.abs(v) > 0.5);
+		return `${'xyz'[i]} ${Math.round(((axis[i] * at) / density) * 100) / 100}`;
+	};
+	const origin = `The upper left corner is ${place(right, left)}, ${place(up, -top)} in the model`;
+	return { label: `the ${side} side`, origin, width, height, at: (x, y) => spots(x, y)[0] ?? -1, spots, field, through: read(all), faces: [...new Set(shown.map((p) => p.label))] };
 }

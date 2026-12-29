@@ -86,7 +86,7 @@ export class Run {
 		cubes = [...new Set(cubes)];
 		this.members = new Set(cubes.map((cube) => cube.uuid));
 		const points = samples(form, cubes), axes = spread(points);
-		this.front = facing(axes);
+		this.front = facing(axes, hinge(form, cubes));
 		const flat = points.map((p) => plus(p, this.front, -dot(sub(p, points[0]), this.front)));
 		const hole = holeOf(flat, this.front);
 		this.closed = !!hole;
@@ -99,7 +99,7 @@ export class Run {
 		this.#line.forEach((p, i) => this.#start.push((sum += i ? size(sub(p, this.#line[i - 1])) : 0)));
 		this.length = sum;
 		// The outer border: away from the middle of a bend, else up, else to the viewer's left. `edge` decides where the maker knows better.
-		const [first, half, last] = [this.#line[0], this.#line[this.#line.length >> 1], this.#line[this.#line.length - 1]];
+		const [first, last] = [this.#line[0], this.#line[this.#line.length - 1]], half = this.#line.length > 2 ? this.#line[this.#line.length >> 1] : mean([first, last]);
 		const along = unit(sub(half, first)), side = cross(along, this.front), bend = sub(half, mean([first, last]));
 		const want = hole ? sub(half, hole.middle) : edge ? TOWARDS[edge] : size(bend) > sum * 0.08 ? bend : Math.abs(along[1]) > 0.8 ? cross([0, 1, 0], this.front) : ([0, 1, 0] as Vec3);
 		this.#outward = dot(hole ? cross(unit(sub(this.#line[(this.#line.length >> 1) + 1], half)), this.front) : side, want) < 0 ? -1 : 1;
@@ -209,10 +209,19 @@ export function chainsOf(form: Form, cubes: readonly Cube[]): Run[] {
 	return out;
 }
 
+/** The axis that pieces of a bend turn around. The bend is seen along it, also when a claw is deeper than it is high. */
+function hinge(form: Form, cubes: readonly Cube[]): Vec3 | undefined {
+	const edges = cubes.map((cube) => {
+		const c = form.corners(cube);
+		return [4, 2, 1].map((i) => unit(sub(c[i], c[0])));
+	});
+	const shared = edges[0].filter((edge) => edges.every((other) => other.some((e) => Math.abs(dot(e, edge)) > 0.996)));
+	return shared.length === 1 ? shared[0] : undefined;
+}
 /** The front looks at the player if it can. A pole is as deep as wide, so any side would do. */
-function facing(axes: ReturnType<typeof spread>): Vec3 {
-	const [least, middle, most] = axes, round = least.value > middle.value * 0.55;
-	let front = least.axis;
+function facing(axes: ReturnType<typeof spread>, hinge?: Vec3): Vec3 {
+	const [least, middle, most] = axes, round = !hinge && least.value > middle.value * 0.55;
+	let front = hinge ?? least.axis;
 	if (round) front = AXES.filter((axis) => Math.abs(dot(axis, most.axis)) < 0.7).sort((a, b) => b[2] - a[2])[0] ?? least.axis;
 	if (round) front = unit(plus(front, most.axis, -dot(front, most.axis)));
 	const near = AXES.find((axis) => Math.abs(dot(axis, front)) > 0.985);

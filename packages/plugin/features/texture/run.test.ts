@@ -86,6 +86,15 @@ describe('run', () => {
 		expect(run.closed).toBe(false);
 		expect(run.length).toBeGreaterThan(15);
 	});
+	test('a claw that is deeper than high still shows its bend to the front', () => {
+		const claw = model([{ name: 'a', from: [0, 20, -4], to: [3, 21, 4], rotation: [0, 0, 8] }, { name: 'b', from: [0, 20, -4], to: [3, 21, 4], rotation: [0, 0, -9] }, { name: 'c', from: [0, 20, -4], to: [3, 21, 4], rotation: [0, 0, 26] }]);
+		expect(Math.abs(new Run(new Form(claw), claw.cubes).front[2])).toBeCloseTo(1, 5);
+	});
+	test('the upper border of something straight and level is its outer one', () => {
+		const beam = model([0, 1, 2].map((i) => ({ name: `beam_${i}`, from: [i * 4, 0, 0], to: [i * 4 + 4, 4, 2] }) as Box)), form = new Form(beam), run = new Run(form, beam.cubes);
+		const top = faceSurface(beam.cubes[0], 'up', SHEET)!;
+		expect(run.on(form.plot(beam.cubes[0], 'up', top.width, top.height))(1, 1).on).toBe('outer');
+	});
 	test('straight slices are measured to the pixel', () => {
 		const run = new Run(new Form(plank(4)), plank(4).cubes);
 		expect(run.length).toBeCloseTo(16, 5);
@@ -148,5 +157,29 @@ describe('one surface', () => {
 		const at = (from: number, to: number, shade: number) => s.front().filter((p) => p.shade === shade && p.at[1] > from && p.at[1] < to).length;
 		expect(at(12, 16, 1)).toBeGreaterThan(at(0, 4, 1));
 		expect(at(0, 16, 6)).toBeGreaterThan(3);
+	});
+	test('an area fills its outline over all cubes, turned ones too, once each, with a lit lower edge', () => {
+		const s = studio(ring());
+		s.paint({ op: 'fill', color: 'copper.3' });
+		// The front picture of the ring is 16 by 16: a disc of radius 7 around its middle.
+		s.paint({ op: 'area', side: 'front', color: 'copper.1', lip: 'copper.6', curve: true, points: Array.from({ length: 8 }, (_, i): [number, number] => [7.5 + 7 * Math.cos((i / 4) * Math.PI), 7.5 + 7 * Math.sin((i / 4) * Math.PI)]) });
+		for (const { at, shade } of s.front()) {
+			const away = Math.hypot(at[0], at[1]);
+			if (away < 6.7) expect(shade).toBe(1);
+			if (away > 7.3) expect(shade).not.toBe(1);
+		}
+		expect(s.front().some(({ shade }) => shade === 6)).toBe(true);
+		s.paint({ op: 'area', side: 'front', by: 2, points: [[-1, -1], [17, -1], [17, 17], [-1, 17]] });
+		expect(new Set(s.front().map(({ shade }) => shade))).toEqual(new Set([3, 5, 6]));
+	});
+	test('a gap between two straight cubes stays a gap on the side picture', () => {
+		const teeth = model([{ name: 'a', from: [0, 0, 0], to: [2, 4, 2] }, { name: 'b', from: [3, 0, 0], to: [5, 4, 2] }]);
+		const s = studio(teeth), side = sideSurface('front', FACES.flatMap((face) => teeth.cubes.flatMap((part) => {
+			const surface = faceSurface(part, face, SHEET);
+			return surface ? [{ surface, plot: s.form.plot(part, face, surface.width, surface.height) }] : [];
+		})), s.form)!;
+		expect([side.width, side.height]).toEqual([5, 4]);
+		expect(side.at(2, 1)).toBe(-1);
+		expect(side.origin).toBe('The upper left corner is x 5, y 4 in the model');
 	});
 });

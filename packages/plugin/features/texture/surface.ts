@@ -19,6 +19,8 @@ export interface Surface {
 	/** The faces a picture of a whole side is made of. */
 	faces?: string[];
 	/** Rolled out ring: the right end runs on into the left one. */
+	/** Where the upper left corner of a side picture is in the model. */
+	origin?: string;
 	loop?: boolean;
 	/** Rolled out: rows of the outer rim, rows of the front. */
 	zones?: [number, number];

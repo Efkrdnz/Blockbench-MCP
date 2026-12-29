@@ -103,7 +103,7 @@ export function surfacePicture(surface: Surface, bitmap: Bitmap, tile = 1): Atta
 	}
 	for (let ty = 0; ty < tile; ty++) for (let tx = 0; tx < tile; tx++) paintSurface(ctx, surface, bitmap, rim + tx * surface.width * scale, rim + ty * surface.height * scale, scale);
 	const size = surface.spots ? ` ${surface.width}x${surface.height} px` : '';
-	const [outer, front] = surface.zones ?? [0, 0], zones = outer ? `. Rows 0 to ${outer - 1}: outer or upper rim, ${outer} to ${outer + front - 1}: front, and mirrored on the back, from ${outer + front}: inner or lower rim${surface.loop ? '. The right end meets the left one' : ''}` : '';
+	const [outer, front] = surface.zones ?? [0, 0], zones = outer ? `. Rows 0 to ${outer - 1}: outer or upper rim, ${outer} to ${outer + front - 1}: front, and mirrored on the back, from ${outer + front}: inner or lower rim${surface.loop ? '. The right end meets the left one' : ''}` : surface.origin ? `. ${surface.origin}` : '';
 	return toPng(canvas, `${surface.label}${size}, enlarged ${scale}x${zones}${tile > 1 ? `, repeated ${tile}x${tile}` : ''}`);
 }
 export const sheetPicture = (label: string, sheet: Sheet, bitmap: Bitmap, frame: number) => surfacePicture(sheetSurface(label, sheet, frame), bitmap);

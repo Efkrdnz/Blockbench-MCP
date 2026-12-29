@@ -18,7 +18,7 @@ export const readPixel = (bitmap: Bitmap, at: number): Rgba => {
 	return at < 0 ? CLEAR : [bitmap.data[i], bitmap.data[i + 1], bitmap.data[i + 2], bitmap.data[i + 3]];
 };
 
-export type OpName = 'fill' | 'planes' | 'material' | 'light' | 'fringe' | 'grid' | 'stamp' | 'line' | 'dots' | 'shade' | 'swap' | 'copy' | 'pixels';
+export type OpName = 'fill' | 'planes' | 'material' | 'light' | 'fringe' | 'grid' | 'stamp' | 'line' | 'area' | 'dots' | 'shade' | 'swap' | 'copy' | 'pixels';
 /** One flat shape for all operations: which fields count depends on `op`. */
 export interface PaintOp {
 	op: OpName;
@@ -106,6 +106,7 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 			if (value === undefined) throw fail(`it needs "${name}".`);
 			return value;
 		};
+		if (op.op !== 'line' && op.op !== 'area' && op.points?.flat().some((v) => !Number.isInteger(v))) throw fail('points of this step are whole pixels.');
 		const { bitmap, colors } = ctx;
 		const write = (at: number, color: Rgba) => {
 			if (at < 0) return;
@@ -273,16 +274,38 @@ export function applyOps(ops: readonly PaintOp[], ctx: OpContext): void {
 					// Around a ring a line may run on over the end.
 					for (const [x, y] of points) if (!inside(surface.loop ? 0 : x, y)) throw fail(`${[x, y]} is outside, ${size}.`);
 					const wide = op.width ?? 1;
-					if (!surface.field && wide === 1 && !lip && !op.curve && !op.taper) {
+					if (!surface.field && points.flat().every(Number.isInteger) && wide === 1 && !lip && !op.curve && !op.taper) {
 						for (let i = 1; i < points.length; i++) for (const [x, y] of linePixels(points[i - 1], points[i])) put(surface, x, y, color);
 						break;
 					}
-					const field = surface.field ?? Array.from({ length: surface.width * surface.height }, (_, i): Placed => ({ at: surface.at(i % surface.width, Math.floor(i / surface.width)), x: (i % surface.width) + 0.5, y: Math.floor(i / surface.width) + 0.5, off: false }));
+					const field = fieldOf(surface);
 					const path = strokePath(points.map(([x, y]) => [x + 0.5, y + 0.5]), !!op.curve);
 					const hits = field.map((pixel) => strokeHit(path, pixel, wide, !!op.taper, surface.loop ? surface.width : 0));
 					// The lit lower edge first, so that no line loses pixels to the edge of another.
 					if (lip) field.forEach(({ at }, i) => hits[i] === 'lip' && write(at, lip));
 					field.forEach(({ at }, i) => hits[i] === 'line' && write(at, color));
+					break;
+				}
+				case 'area': {
+					const points = need(op.points, 'points');
+					if (points.length < 3) throw fail('an area needs at least three points.');
+					if (op.color === undefined && op.by === undefined) throw fail('it needs "color", or "by" to shift the shades that are there.');
+					const color = op.color === undefined ? null : colorOf(op.color), lip = op.lip === undefined ? null : colorOf(op.lip);
+					const field = fieldOf(surface), closed = points.map(([x, y]): Point => [x + 0.5, y + 0.5]), loop = surface.loop ? surface.width : 0;
+					const outline = strokePath(closed, !!op.curve, true), seen = new Set<number>();
+					const within = ({ x, y }: Placed, dx = 0, dy = 0) => (loop ? [-loop, 0, loop] : [0]).some((turn) => encloses(outline, x + turn + dx, y + dy));
+					for (const pixel of field) {
+						if (pixel.at < 0 || seen.has(pixel.at)) continue;
+						if (within(pixel)) {
+							seen.add(pixel.at);
+							if (color) write(pixel.at, color);
+							else {
+								const shade = colors.shadeOf(readPixel(bitmap, pixel.at)), ramp = shade && colors.ramp(shade.ramp);
+								if (shade && ramp) write(pixel.at, ramp[Math.max(0, Math.min(ramp.length - 1, shade.step - 1 + op.by!))].color);
+							}
+						} else if (lip && within(pixel, -0.7, -0.7)) write(pixel.at, lip);
+					}
+					if (!seen.size) throw fail(`no pixel lies in this outline, ${size}.`);
 					break;
 				}
 				case 'dots': {
@@ -466,11 +489,21 @@ function extentOf(plots: (Plot | undefined)[]) {
 }
 
 type Point = readonly [number, number];
-/** Straight pieces, or a curve through all points (Catmull and Rom). */
-function strokePath(points: readonly Point[], curve: boolean): Point[] {
+/** Straight pieces, or a curve through all points (Catmull and Rom), `round` back to the first one. */
+/** Every pixel of a surface with its exact place on the picture. */
+const fieldOf = (surface: Surface): readonly Placed[] => surface.field ?? Array.from({ length: surface.width * surface.height }, (_, i) => ({ at: surface.at(i % surface.width, Math.floor(i / surface.width)), x: (i % surface.width) + 0.5, y: Math.floor(i / surface.width) + 0.5, off: false }));
+function encloses(outline: readonly Point[], x: number, y: number): boolean {
+	let inside = false;
+	for (let i = 0, k = outline.length - 1; i < outline.length; k = i++) {
+		const [a, b] = [outline[i], outline[k]];
+		if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+	}
+	return inside;
+}
+function strokePath(points: readonly Point[], curve: boolean, round = false): Point[] {
 	if (!curve || points.length < 3) return [...points];
-	const at = (i: number) => points[Math.max(0, Math.min(points.length - 1, i))], out: Point[] = [points[0]];
-	for (let i = 0; i < points.length - 1; i++) {
+	const n = points.length, at = (i: number) => points[round ? (i + n) % n : Math.max(0, Math.min(n - 1, i))], out: Point[] = [points[0]];
+	for (let i = 0; i < (round ? n : n - 1); i++) {
 		const [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)], steps = Math.max(2, Math.ceil(Math.hypot(c[0] - b[0], c[1] - b[1]) * 2));
 		for (let k = 1; k <= steps; k++) {
 			const t = k / steps, one = (n: 0 | 1) => 0.5 * (2 * b[n] + (c[n] - a[n]) * t + (2 * a[n] - 5 * b[n] + 4 * c[n] - d[n]) * t * t + (3 * b[n] - a[n] - 3 * c[n] + d[n]) * t ** 3);
