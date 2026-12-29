@@ -31,7 +31,7 @@ Everything that touches pixels happens here.
 
 - Nothing was looked at inside Minecraft: glow masks, frame order and blending are only checked in Blockbench.
 - GPU rendering. The live tests use software rendering.
-- Seven trials with AIs that saw only the tools painted three known models. They kept little of `material` on small parts and redrew it with grids. The last changes to `light` (covered slivers) and to `side` with shells came after those trials.
+- Eight trials with AIs that saw only the tools painted three known models. They kept little of `material` on small parts and redrew it with grids. The last changes to `light` (covered slivers) and to `side` with shells came after those trials.
 - Textures that Blockbench links to a file on disk, and a user who paints in another program at the same time.
 - `per_texture_uv_size` formats (Bedrock block) and meshes. No target of ours uses them.
 - Play order and blending of animated textures are stored, but a call that changes only those has no undo step yet (they are not in the snapshot).
