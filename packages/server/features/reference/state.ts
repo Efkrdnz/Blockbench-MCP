@@ -7,7 +7,7 @@ import { inkWidth, layGrid, longAxis, outline, sample, type Frame, type Sampled 
 import { materials, nearest, type Material } from './palette.ts';
 import type { Lab, Source } from './picture.ts';
 import type { PartInput } from './schema.ts';
-import { inkOf, tones, type Tone } from './shade.ts';
+import { inkOf, strokesOf, tones, type Tone } from './shade.ts';
 import { asSprite } from './sprite.ts';
 
 /** Written into the .bbmodel, so that the work goes on after a restart. */
@@ -46,6 +46,8 @@ export interface Reading {
 	material: Int8Array;
 	/** Picture pixels that are the drawing's outline. */
 	ink: Uint8Array;
+	/** Thin lines of the same colour inside it. Between two parts they are outline too. */
+	strokes: Uint8Array;
 	/** Picture pixels that a streak covers. */
 	light: Uint8Array;
 }
@@ -105,13 +107,13 @@ export function read(source: Source, note: Omit<Note, 'kind' | 'size' | 'angle' 
 	const lines = sprite || note.around ? [] : streaks(cut), light = new Uint8Array(cut.solid.length);
 	for (const { pixels } of lines) for (const i of pixels) light[i] = 1;
 	if (!sprite) grow(light, cut.source.w);
-	const ink = sprite ? new Uint8Array(cut.solid.length) : inkOf(cut, inkWidth(cut));
+	const ink = sprite ? new Uint8Array(cut.solid.length) : inkOf(cut, inkWidth(cut)), strokes = sprite ? new Uint8Array(cut.solid.length) : strokesOf(cut, ink, inkWidth(cut));
 	const colors: Lab[] = [];
 	cut.solid.forEach((v, i) => v && !ink[i] && !light[i] && colors.push([cut.lab[i * 3], cut.lab[i * 3 + 1], cut.lab[i * 3 + 2]]));
 	const found = materials(colors), centres = found.map(({ centre }) => centre);
 	const reading: Reading = {
 		note: { ...note, kind, angle, size: sprite ? Math.max(frame.w, frame.h) : (wish.size ?? note.size ?? 48), parts: note.parts ?? [], built: note.built ?? {} },
-		cut, by: sprite?.by ?? 1, frame, sampled, on, streaks: lines, materials: found, ink, light, material: new Int8Array(on.length).fill(-1),
+		cut, by: sprite?.by ?? 1, frame, sampled, on, streaks: lines, materials: found, ink, strokes, light, material: new Int8Array(on.length).fill(-1),
 	};
 	sampled.inside.forEach((list, k) => {
 		if (!on[k]) return;
@@ -131,9 +133,9 @@ function grow(map: Uint8Array, w: number): void {
 	});
 }
 
-export function tonesOf(reading: Reading, sampled: Sampled, on: Uint8Array, streaks: 'remove' | 'keep' = 'remove'): (Tone | null)[] {
-	const { cut, ink, light } = reading;
-	return tones(cut, sampled, on, (i) => ink[i] === 1 || (streaks === 'remove' && light[i] === 1));
+export function tonesOf(reading: Reading, sampled: Sampled, on: Uint8Array, streaks: 'remove' | 'keep' = 'remove', seam?: (k: number) => boolean, strange?: Uint8Array): (Tone | null)[] {
+	const { cut, ink, light, strokes } = reading;
+	return tones(cut, sampled, on, (i, k) => ink[i] === 1 || strange?.[i] === 1 || (strokes[i] === 1 && seam?.(k) === true) || (streaks === 'remove' && light[i] === 1));
 }
 
 export function keep(ctx: ToolContext, reading: Reading): void {

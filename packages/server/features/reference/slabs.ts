@@ -1,11 +1,12 @@
 import { toPicture } from './grid.ts';
+import { arm } from './arm.ts';
 import { fitting, type Box } from './fit.ts';
 import { horn } from './horn.ts';
-import { ring, roundOf, upright, type Round } from './round.ts';
+import { boards, ring, roundOf, upright, type Round } from './round.ts';
 import { holds } from './picture.ts';
 import type { Body, Side } from './relief.ts';
 import type { PartInput, Role } from './schema.ts';
-import { areaOf, cellsIn, cover, distance, fill, loopsOf, runsOf, type Point, type Raster, type Slab } from './smooth.ts';
+import { areaOf, cellsIn, cover, distance, faceted, fill, loopsOf, runsOf, type Point, type Raster, type Slab } from './smooth.ts';
 import type { Reading } from './state.ts';
 
 /** Cells per model pixel. A quarter of a pixel is less than anybody sees on an edge. */
@@ -88,16 +89,31 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 	islands(owner, like, parts, lines);
 	const filled = Uint8Array.from(owner, (n) => Number(n >= 0)), outside = distance(like, (k) => !filled[k]);
 
+	const mean = (list: number[]): Point => { const all = list.map(at); return [0, 1].map((i) => all.reduce((sum, p) => sum + p[i], 0) / Math.max(1, all.length)) as Point; };
 	const roots = parts.map((_, n): Point => {
-		const own = [...owner.keys()].filter((k) => (tops[n] ? tops[n]![k] : owner[k] === n)), mean = (list: number[]): Point => { const all = list.map(at); return [0, 1].map((i) => all.reduce((sum, p) => sum + p[i], 0) / Math.max(1, all.length)) as Point; };
+		const own = [...owner.keys()].filter((k) => (tops[n] ? tops[n]![k] : owner[k] === n));
 		const touch = new Map<number, number[]>();
 		if (!tops[n]) for (const k of own) for (const next of [k - 1, k + 1, k - like.w, k + like.w]) if (owner[next] >= 0 && owner[next] !== n) touch.set(owner[next], [...(touch.get(owner[next]) ?? []), k]);
 		const [most] = [...touch].sort((a, b) => b[1].length - a[1].length);
 		return own.length ? mean(most ? most[1] : own) : [0, 0];
 	});
 
+	/** How far a thicker part around a disc hides its corners, or 0. */
+	const framed = (n: number, { at: [x, y], r }: Round) => {
+		let reach = Infinity;
+		for (let a = 0; a < 48; a++) {
+			const [c, s] = [Math.cos((a * Math.PI) / 24), Math.sin((a * Math.PI) / 24)];
+			let d = r;
+			for (; d < r + 12; d += 0.25) {
+				const v = owner[Math.floor((y + d * s - like.y0) * S) * like.w + Math.floor((x + d * c - like.x0) * S)] ?? -1;
+				if (v !== n && (v < 0 || parts[v].body.depth <= parts[n].body.depth)) break;
+			}
+			reach = Math.min(reach, d);
+		}
+		return reach > r + 1 ? reach - 0.5 : 0;
+	};
 	interface Layer { part: number; level: number; depth: number; list: Slab[]; whole?: boolean; again?: (open: (k: number) => boolean) => Slab[]; tidy?: (list: Slab[]) => Slab[] }
-	const middle = mirrorOf(filled, like), layers: Layer[] = [], thickness: Float32Array[] = parts.map(() => new Float32Array(0)), rounds: (Round | undefined)[] = [];
+	const middle = mirrorOf(filled, like), layers: Layer[] = [], arms: { own: Uint8Array; list: Slab[] }[] = [], thickness: Float32Array[] = parts.map(() => new Float32Array(0)), rounds: (Round | undefined)[] = [];
 	parts.forEach(({ item, body }, n) => {
 		const swell = item.swell ?? 1, root = roots[n];
 		let own: Uint8Array = tops[n]?.slice() ?? Uint8Array.from(owner, (v) => Number(v === n));
@@ -115,10 +131,22 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 		// What is thicker hides what reaches under it, so no slit opens where two parts meet.
 		const alone = mirrorOf(own, like), line = middle !== undefined && evened(own, like, middle, 0.6, filled) ? middle : alone !== undefined && evened(own, like, alone, 0, filled) ? alone : undefined;
 		// A board with a boss in front of its middle is a board, not a ring.
-		rounds[n] = roundOf(own, like) ?? roundOf(behind(own, like, (k) => owner[k] >= 0 && parts[owner[k]].body.depth > body.depth), like);
+		rounds[n] = roundOf(behind(own, like, (k) => owner[k] >= 0 && parts[owner[k]].body.depth > body.depth), like) ?? roundOf(own, like);
 		const under = tops[n] ? undefined : Uint8Array.from(owner, (v, k) => Number(v >= 0 && v !== n && !own[k] && (parts[v].body.depth > body.depth || (parts[v].body.depth === body.depth && v > n)))), beside = distance(like, (k) => own[k] > 0);
 		if (under) for (let k = 0; k < size; k++) if (beside[k] > 2.5 || outside[k] < 0.7) under[k] = 0;
-		if (item.role === 'spike' && line === undefined) {
+		const wide = own.reduce((a, b) => a + b, 0) / S / S / Math.max(1, longest(own, like));
+		// A cutting part has two edges, and each is one clean line of a few straight runs: a crescent, a scythe, a cleaver. One that is symmetric across, like a pickaxe, is two arms.
+		const bow = line !== undefined && bowed(own, like, line), edged = (item.role === 'spike' || item.role === 'blade') && wide >= BROAD && (line === undefined || bow) && !tops[n];
+		const facets = (): Slab[] => {
+			const twin = middle === undefined || bow ? undefined : arms.find((one) => twins(one.own, own, like, middle));
+			if (twin) return twin.list.map((slab) => ({ ...slab, x: 2 * middle! - slab.x, angle: -slab.angle }));
+			const part = bow ? Uint8Array.from(own, (on, k) => Number(on && at(k)[0] < line!)) : own, other = distance(like, (k) => (owner[k] >= 0 && owner[k] !== n) || (own[k] > 0 && !part[k])), joined = ([x, y]: Point) => (other[Math.floor((y - like.y0) * S) * like.w + Math.floor((x - like.x0) * S)] ?? 9) < 0.3;
+			const end: Point = bow ? [line!, mean([...own.keys()].filter((k) => own[k] && Math.abs(at(k)[0] - line!) < 0.5))[1]] : root;
+			const list = arm({ own: { ...like, v: part }, root: end, tolerance: options.tolerance, joined, least: options.least * 0.5, ...(options.step ? { step: options.step } : {}) }), all = bow ? list.flatMap((slab) => [slab, { ...slab, x: 2 * line! - slab.x, angle: -slab.angle }]) : list;
+			arms.push({ own, list: all });
+			return all;
+		};
+		if (item.role === 'spike' && line === undefined && !edged) {
 			const one = { inner, beside, ...(under ? { under } : {}), others: (k: number) => owner[k] >= 0 && owner[k] !== n, least: options.least * 0.22, ...(options.step ? { step: options.step } : {}) };
 			const list = horn({ ...one, own: { ...like, v: own }, root, most: options.budget }), left = own.slice();
 			// A hand with several claws: what the first chain leaves over grows out of it as chains of their own.
@@ -139,7 +167,7 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 			const mask = level ? Uint8Array.from(own, (v, k) => Number(v && away[k] > inset)) : own;
 			if (level && mask.reduce((a, b) => a + b, 0) < 5 * S * S) break;
 			const tolerance = options.tolerance * (item.role === 'grip' || item.role === 'body' ? 1.7 : level ? 2.4 : item.role === 'spike' ? 0.75 : 1.25);
-			const loops = loopsOf({ ...like, v: mask }).filter((loop) => Math.abs(areaOf(loop)) > 1).map((loop) => runsOf(loop, tolerance)).filter((loop) => loop.length > 2);
+			const loops = loopsOf({ ...like, v: mask }).filter((loop) => Math.abs(areaOf(loop)) > 1).map((loop) => (options.step && !level ? faceted(runsOf(loop, 0.35), options.step) : runsOf(loop, tolerance))).filter((loop) => loop.length > 2);
 			if (!loops.length) continue;
 			const inside = fill(loops, like), worth = new Float32Array(size);
 			for (let k = 0; k < size; k++) {
@@ -152,9 +180,14 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 				const room = Uint8Array.from(own, (on, k) => Number((on && free[k] > 0.5) || under?.[k])), v = Float32Array.from(own, (on, k) => ((on || (room[k] && beside[k] < 0.5)) && open(k) ? (free[k] > 0.4 ? 4 : 0.1) : 0));
 				return v.some((worth) => worth > 1) ? cover({ loops, under: { ...like, v: room }, worth: { ...like, v }, least: 0.8, most: 8, ...(line === undefined ? {} : { mirror: line }), ...(options.step ? { step: options.step, slack: options.slack } : {}) }) : [];
 			};
+			if (edged && !level) {
+				layers.push({ part: n, level, depth, list: facets(), whole: true, again });
+				continue;
+			}
 			const disc = level ? rounds[n] && { ...rounds[n]!, r: rounds[n]!.r - inset } : rounds[n];
 			if (disc && (!level || disc.r > 1)) {
-				layers.push({ part: n, level, depth, list: ring(disc), whole: true, ...(level ? {} : { again }) });
+				const reach = !level && !disc.hole && framed(n, disc);
+				layers.push({ part: n, level, depth, list: reach ? boards(disc, reach) : ring(disc), whole: true, ...(level ? {} : { again }) });
 				continue;
 			}
 			// Then as a hand would: a little out here for a little in there, and what adds nothing goes.
@@ -201,6 +234,8 @@ export function slabsOf(reading: Reading, parts: readonly SmoothPart[], options:
 	return { slabs, roots, lines };
 }
 
+/** From this mean width on a curved part is a blade with two edges, below it a claw. */
+const BROAD = 3.2;
 const polygons = ({ area }: PartInput) => (area === undefined || area === 'rest' ? [] : typeof area[0][0] === 'number' ? [area] : area) as [number, number][][];
 
 /** How deep a part is, from its rim to its middle: a thin edge and a thick heart, in steps as cubes can show them. */
@@ -305,6 +340,45 @@ function mirrorOf(own: ArrayLike<number> & { forEach(see: (v: number, k: number)
 		if (same > most) [most, line] = [same, sum];
 	}
 	return most / (2 * count - most) < 0.9 ? undefined : x0 + (line + 1) / 2 / s;
+}
+/** Symmetric across, and much wider than it is high in its middle: two arms that meet there. */
+function bowed(own: Uint8Array, { w, s, x0 }: Omit<Raster, 'v'>, line: number): boolean {
+	const x = Math.floor((line - x0) * s);
+	let [high, far] = [0, 0];
+	own.forEach((on, k) => on && ((far = Math.max(far, Math.abs((k % w) - x))), Math.abs((k % w) - x) < 1 && high++));
+	return far > 0.75 * high;
+}
+/** Is one part the other one, mirrored at the upright line? */
+function twins(a: Uint8Array, b: Uint8Array, { w, s, x0 }: Raster | Omit<Raster, 'v'>, line: number): boolean {
+	let [both, one] = [0, 0];
+	b.forEach((on, k) => {
+		const i = k % w, j = Math.round((2 * line - 2 * x0) * s) - 1 - i, other = j >= 0 && j < w ? a[k - i + j] : 0;
+		if (on && other) both++;
+		if (on || other) one++;
+	});
+	return both > one * 0.72;
+}
+/** How long a part is, along the way from one end to the other. */
+function longest(own: Uint8Array, { w, h, s }: Pick<Raster, 'w' | 'h' | 's'>): number {
+	const walk = (from: number) => {
+		const far = new Float32Array(w * h).fill(-1);
+		let front = [from], last = from;
+		far[from] = 0;
+		while (front.length) {
+			const next: number[] = [];
+			for (const k of front) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+				const x = (k % w) + dx, y = Math.floor(k / w) + dy, n = y * w + x, d = far[k] + Math.hypot(dx, dy) / s;
+				if (x < 0 || y < 0 || x >= w || y >= h || !own[n] || (far[n] >= 0 && far[n] <= d + 1e-4)) continue;
+				far[n] = d;
+				if (d > far[last]) last = n;
+				next.push(n);
+			}
+			front = next;
+		}
+		return [last, far[last]];
+	};
+	const first = own.indexOf(1);
+	return first < 0 ? 0 : walk(walk(first)[0])[1];
 }
 /** The largest bit that hangs together. */
 function largestOf(on: Uint8Array, { w, h }: Pick<Raster, 'w' | 'h'>): number[] {

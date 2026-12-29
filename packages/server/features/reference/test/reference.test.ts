@@ -148,7 +148,8 @@ test('traced from a picture: turned upright, few boxes, and close to the picture
 	// The default redraws in clear shapes with a bright edge. As close to the picture as it gets is finish picture.
 	expect(colour).toBeGreaterThan(0.4);
 	const plain = trace(gecko(), reading, plan.note.parts.map((part) => ({ ...part, finish: 'picture' as const })));
-	expect(match(plain.model, [], reading, 'front').colour).toBeGreaterThan(0.7);
+	// The drawn outline is not painted, so its pixels differ.
+	expect(match(plain.model, [], reading, 'front').colour).toBeGreaterThan(0.68);
 	expect(plan.palette.ramps.map(({ name }) => name).sort()).toEqual(['glass', 'wood']);
 	// A model that is not like it gets no good mark.
 	expect(match({ ...model, cubes: model.cubes.slice(0, 2) }, [], reading, 'front').outline).toBeLessThan(0.6);

@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 import { block, gecko } from '../../flat/test/help.ts';
 import { cutOut } from '../cutout.ts';
 import { richness, stairs } from '../edges.ts';
-import { match } from '../match.ts';
+import { describe, match } from '../match.ts';
 import { planTrace } from '../plan.ts';
 import type { PartInput } from '../schema.ts';
 import { cover, distance, fill, loopsOf, runsOf } from '../smooth.ts';
@@ -143,4 +143,71 @@ test('a sprite stays on its pixels, whatever the style', () => {
 	const reading = read(fromRows(['..aa', '.aba', 'aba.', 'aa..'], { a: '#223344', b: '#88aacc' }), note, {});
 	const { model } = trace(gecko(), reading, [{ name: 'gem', area: 'rest', role: 'plate' }]);
 	expect(model.cubes.every(({ rotation }) => rotation.every((v) => v === 0))).toBe(true);
+});
+
+/** A shield as somebody draws it: dark outlines, a rim, a board of planks, a boss, a brass rivet. */
+const shield = () => {
+	const ring = (r: number, [x, y] = [350, 350]) => Array.from({ length: 72 }, (_, i): [number, number] => [x + r * Math.cos((i * Math.PI) / 36), y + r * Math.sin((i * Math.PI) / 36)]), ink = '#17130f', bar = (x: number): [number, number][] => [[x - 3, 100], [x + 3, 100], [x + 3, 600], [x - 3, 600]];
+	return drawn(700, 700, [{ color: ink, points: ring(306) }, { color: '#7d8691', points: ring(300) }, { color: ink, points: ring(262) }, { color: '#7a4a26', points: ring(256) }, ...[206, 278, 350, 422, 494].map((x) => ({ color: '#4c2a15', points: bar(x) })), { color: ink, points: ring(98) }, { color: '#8e99a6', points: ring(92) }, { color: ink, points: ring(14, [457, 92]) }, { color: '#d8b45a', points: ring(11, [457, 92]) }]);
+};
+const round = (r: number): [number, number][] => Array.from({ length: 24 }, (_, i) => [21 + r * Math.cos((i * Math.PI) / 12), 21 + r * Math.sin((i * Math.PI) / 12)]);
+const SHIELD: PartInput[] = [{ name: 'rim', area: 'rest', role: 'plate', depth: 3, ramp: 'steel' }, { name: 'planks', area: round(18), role: 'plate', depth: 2, ramp: 'wood', finish: 'picture' }, { name: 'boss', area: round(6.7), role: 'gem', ramp: 'steel' }, { name: 'rivet', area: [[27.4, 2.3], [29.4, 2.3], [29.4, 4.3], [27.4, 4.3]], role: 'gem', over: 0.5, ramp: 'brass' }];
+
+test('planks in a rim stand upright, their corners lie under the rim, and nothing stays open', () => {
+	for (const make of [gecko, block]) {
+		const { model, seen } = trace(make(), look(shield(), 42), SHIELD, { detail: 'standard' }), planks = model.cubes.filter(({ name }) => name.startsWith('planks'));
+		expect(planks.length).toBeGreaterThan(2);
+		expect(planks.every(({ rotation }) => rotation[2] === 0)).toBe(true);
+		const middle = (Math.min(...model.cubes.map((cube) => cube.from[0])) + Math.max(...model.cubes.map((cube) => cube.to[0]))) / 2, high = (Math.min(...planks.map((cube) => cube.from[1])) + Math.max(...planks.map((cube) => cube.to[1]))) / 2;
+		const corner = Math.max(...planks.flatMap(({ from, to }) => [from[0], to[0]].flatMap((x) => [from[1], to[1]].map((y) => Math.hypot(x - middle, y - high)))));
+		expect(corner).toBeLessThan(21);
+		expect([seen.loose, seen.stairs]).toEqual([[], []]);
+		expect(seen.outline).toBeGreaterThan(0.95);
+	}
+});
+
+test('the drawn outline between two parts belongs to neither, and a rivet keeps its colour', () => {
+	const { plan } = trace(gecko(), look(shield(), 42), SHIELD, { detail: 'standard' }), of = (name: string) => plan.drawings.find((drawing) => drawing.name === name)!.picture, colors = (name: string) => { const { data } = of(name), out: number[][] = []; for (let k = 0; k < data.length; k += 4) if (data[k + 3]) out.push([data[k], data[k + 1], data[k + 2]]); return out; };
+	for (const name of ['rim', 'planks', 'boss']) expect(colors(name).filter(([r, g, b]) => r + g + b < 110)).toEqual([]);
+	expect(colors('rivet').every(([r, , b]) => r > b + 40)).toBe(true);
+	// The seams of the planks are lines of the thing itself.
+	expect(new Set(colors('planks').map(String)).size).toBeGreaterThan(1);
+});
+
+test('a board drawn too small gets the wood that is left on its rim', () => {
+	const { plan } = trace(gecko(), look(shield(), 42), SHIELD.map((part) => (part.name === 'planks' ? { ...part, area: round(16.6) } : part)), { detail: 'standard' }), { data } = plan.drawings.find(({ name }) => name === 'rim')!.picture;
+	let brown = 0;
+	for (let k = 0; k < data.length; k += 4) if (data[k + 3] && data[k] > data[k + 2] + 30) brown++;
+	expect(brown).toBe(0);
+});
+
+test('a crescent has sharp tips, two clean edges and two arms alike, as one part or as two', () => {
+	const arc = (high: number) => Array.from({ length: 41 }, (_, i): [number, number] => { const a = (i / 40) * Math.PI; return [300 - 262 * Math.cos(a), 330 - high * Math.sin(a)]; });
+	const head = drawn(600, 420, [{ color: '#2f8f8c', points: [...arc(262), ...arc(150).reverse()] }]), arms: PartInput[] = [{ name: 'left', area: [[-1, -1], [22, -1], [22, 40], [-1, 40]], role: 'spike' }, { name: 'right', area: [[22, -1], [46, -1], [46, 40], [22, 40]], role: 'spike' }];
+	for (const make of [gecko, block]) for (const parts of [arms, [{ name: 'head', area: 'rest', role: 'blade' }] as PartInput[]]) {
+		const { model, seen } = trace(make(), look(head, 44), parts), boxes = model.cubes.map((cube) => ({ x: (cube.from[0] + cube.to[0]) / 2, y: (cube.from[1] + cube.to[1]) / 2, thin: sizes(cube)[0] }));
+		expect([seen.loose, seen.stairs]).toEqual([[], []]);
+		expect(seen.outline).toBeGreaterThan(0.88);
+		expect(model.cubes.length).toBeLessThan(44);
+		const middle = (Math.min(...boxes.map(({ x }) => x)) + Math.max(...boxes.map(({ x }) => x))) / 2;
+		// The boxes along the edges are mirror images. Only what fills a slit behind them may differ.
+		if (parts === arms) expect(boxes.filter(({ x, y }) => boxes.some((other) => Math.hypot(other.x - (2 * middle - x), other.y - y) < 0.6)).length / boxes.length).toBeGreaterThan(0.75);
+		if (make === block) for (const { rotation } of model.cubes) expect(Math.abs(rotation[2] / 22.5 - Math.round(rotation[2] / 22.5))).toBeLessThan(1e-6);
+	}
+});
+
+test('nobody is told to trace smooth what is smooth already', () => {
+	const { seen } = trace(gecko(), look(leaning(), 48), [{ name: 'plank', area: 'rest', role: 'plate' }], { style: 'pixel' }), text = (smooth: boolean) => describe({ ...seen, smooth }).join(' ');
+	expect(seen.stairs.length).toBeGreaterThan(1);
+	expect(text(false)).toContain('bb_trace with style smooth');
+	expect(text(true)).not.toContain('bb_trace with style smooth');
+});
+
+test('sides that share one drawing, mirrored, show it and not what lies beside it', () => {
+	const { model } = trace(gecko(), look(shield(), 42), SHIELD, { detail: 'standard' }), { width, ref } = model.textures[0], data = model.pixels![ref], scale = width / model.project.uvWidth;
+	for (const { name, faces } of model.cubes) for (const { uv, texture } of [faces.north, faces.south]) {
+		if (texture === null) continue;
+		const [x, y] = [((uv[0] + uv[2]) / 2) * scale, ((uv[1] + uv[3]) / 2) * scale], solid = [0.1, 0.5, 0.9].every((t) => data[(Math.floor(y) * width + Math.floor((uv[0] + (uv[2] - uv[0]) * t) * scale)) * 4 + 3] === 255);
+		expect([name, solid, x > 0]).toEqual([name, true, true]);
+	}
 });

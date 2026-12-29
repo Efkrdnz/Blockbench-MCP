@@ -19,6 +19,8 @@ only turns files into pixels, because Blockbench is a browser and reads every fo
 | `finish.ts` | how a part is drawn: light and dark of the picture turned into the clear shapes of a blade, claw, plate, scale, wrap; colours of another material inside a part (a glowing crack) |
 | `bolts.ts`, `effects.ts` | lines of light, and the `bb_effect` call that follows from them |
 | `relief.ts` | thickness from outline and role (sharp, round, plate, flat), few boxes from that, the rest one flat drawing in the middle |
+| `arm.ts` | blades, crescents, scythes: each of the two edges as a few straight runs with one box on each, both running into the tip |
+| `round.ts` | discs, rings, and boards of upright planks inside a rim |
 | `smooth.ts`, `slabs.ts` | style smooth: the outline as few straight runs, covered with long turned boxes; who owns which place, layers of thickness, symmetry, no two faces in one plane |
 | `fit.ts`, `horn.ts`, `round.ts` | moves boxes until they lie on the outline as well as they can; claws as one chain from root to tip; discs and rings with 8 or 16 sides |
 | `edges.ts` | stairs and loose bits in an outline, how rich a picture is |
@@ -30,7 +32,8 @@ only turns files into pixels, because Blockbench is a browser and reads every fo
 
 ## Decisions
 
-- **Smooth is the default for pictures, pixel for sprites.** A greedy cover with boxes inside the outline leaves crumbs at corners and splinters in claws, so its boxes are then settled: each may stick out a little where it lacks a little elsewhere, and one that adds nothing goes. Seen from the front all boxes of a part show one drawing.
+- **Smooth is the default for pictures, pixel for sprites.** A greedy cover with boxes inside the outline leaves crumbs at corners and splinters in claws, so its boxes are then settled: each may stick out a little where it lacks a little elsewhere, and one that adds nothing goes. Seen from the front all boxes of a part show one drawing. Broad blades and spikes go another way: their edge comes first, one box along each straight run of it, and the inside is filled afterwards.
+- **Ink between parts is nobody's.** Thin lines in the colour of the drawn outline are left out where two parts meet, and stay where they lie inside one, as seams or scales.
 - **An area is drawn roughly.** What lies up to 3 px outside it and belongs to nobody goes to the nearest part, strips left over beside a part go to that part. Otherwise a claw gets the corners of the area instead of its own.
 - **Claws** (role spike) are chains whose neighbours share a point in the middle of the claw. What the first chain leaves over (a hand with several claws) grows out of it as more chains.
 - **Alike on both sides** in the picture means alike in the model, also when areas are drawn a little off.

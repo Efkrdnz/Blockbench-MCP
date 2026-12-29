@@ -32,6 +32,8 @@ export interface Match {
 	shape: number;
 	/** The outline was laid over it by its size, not by the place it was traced to. */
 	fitted: boolean;
+	/** The parts are built of turned boxes already. */
+	smooth: boolean;
 }
 export interface Spot {
 	x: number;
@@ -185,14 +187,14 @@ export function match(snapshot: Snapshot, meshes: readonly Mesh[], reading: Read
 		image.blit(part, i * (width + 8), 16);
 		image.text(i * (width + 8) + 4, 4, ['picture', 'model', 'difference'][i], hex('#20242b'), width < 110 ? 1 : 1);
 	});
-	return { image, outline: sum.both / Math.max(1, sum.any), colour: near / Math.max(1, counted), missing: spots(gone).map((spot) => ({ ...spot, part: (traced ? wantedAt(spot.x, spot.y) : undefined) ?? partAt(spot.x, spot.y) })), extra: spots(more).map((spot) => ({ ...spot, part: partAt(spot.x, spot.y) })), off, fitted: !traced,
+	return { image, outline: sum.both / Math.max(1, sum.any), colour: near / Math.max(1, counted), missing: spots(gone).map((spot) => ({ ...spot, part: (traced ? wantedAt(spot.x, spot.y) : undefined) ?? partAt(spot.x, spot.y) })), extra: spots(more).map((spot) => ({ ...spot, part: partAt(spot.x, spot.y) })), off, fitted: !traced, smooth: traced && reading.note.style === 'smooth',
 		stairs: stepped, loose, shape: Math.max(0, Math.round((100 * sum.both) / Math.max(1, sum.any) - Math.min(40, stepped.reduce((total, { size: n }) => total + n, 0) * 1.2) - Math.min(15, loose.length * 3))) };
 }
 const middle = (list: [number, number][]) => ({ x: Math.round(list.reduce((s, p) => s + p[0], 0) / list.length), y: Math.round(list.reduce((s, p) => s + p[1], 0) / list.length) });
-export function describe({ outline, colour, missing, extra, off, fitted, stairs: steps, loose, shape }: Match): string[] {
+export function describe({ outline, colour, missing, extra, off, fitted, stairs: steps, loose, shape, smooth }: Match): string[] {
 	const percent = (v: number) => `${Math.round(v * 100)}%`, list = (spots: (Spot & { part?: string })[]) => spots.map(({ x, y, size, part }) => `${part ? `${part} ` : ''}${x},${y} (${size} px)`).join(', ');
 	const out = [`Shape ${shape} of 100. Outline ${percent(outline)} the same, colour close on ${percent(colour)} of the common area.${fitted ? ' The model was laid over the picture where the two fit best.' : ''} 85 to 95% of the outline is as good as it gets; from there on clean edges count more than another percent. Colour falls when you repaint in clearer shapes, and that is fine: trust your eye there.`];
-	if (steps.length) out.push(`Stairs where the picture is smooth: ${steps.slice(0, 8).map(({ part, x, y, size }) => `${part} at ${x},${y} (${size} steps)`).join(', ')}${steps.length > 8 ? ` and ${steps.length - 8} more` : ''}. They are what makes it look made by a machine. bb_trace with style smooth lays turned boxes along such an edge; in a model built by hand put one long turned box there instead of the small ones.`);
+	if (steps.length) out.push(`Stairs where the picture is smooth: ${steps.slice(0, 8).map(({ part, x, y, size }) => `${part} at ${x},${y} (${size} steps)`).join(', ')}${steps.length > 8 ? ` and ${steps.length - 8} more` : ''}. They are what makes it look made by a machine. ${smooth ? 'The trace is smooth already, so the same call gives the same again. Look at the place: an area that cuts through the thing there needs to be drawn wider, and what is still a step gets one long turned box from bb_build over it.' : 'bb_trace with style smooth lays turned boxes along such an edge; in a model built by hand put one long turned box there instead of the small ones.'}`);
 	if (loose.length) out.push(`Loose, touching nothing from here: ${loose.slice(0, 6).map(({ part, x, y }) => `${part} at ${x},${y}`).join(', ')}${loose.length > 6 ? ` and ${loose.length - 6} more` : ''}. Join them to what they belong to or delete them.`);
 	if (missing.length) out.push(`Red, in the picture but not in the model, at grid ${list(missing)}.`);
 	if (extra.length) out.push(`Blue, only in the model, at ${list(extra)}.`);
