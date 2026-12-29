@@ -91,7 +91,7 @@ export function besides(opened: Opened, snapshot: Snapshot, meshes: Mesh[], view
 		image.text(6, 5, `file, ${camera.name.replace(/_/g, ' ')}`, INK, 2);
 		return image;
 	});
-	const below = cams.map((camera, i) => drawView(scene, { ...camera, name: `model, ${camera.name}` }, { show, width: cell, height: heights[i], background: show === 'silhouette' ? PAPER : LIGHT, clashes: false }).image);
+	const below = cams.map((camera, i) => drawView(show === 'clay' ? whole(scene, snapshot) : scene, { ...camera, name: `model, ${camera.name}` }, { show: show === 'clay' ? 'textured' : show, width: cell, height: heights[i], background: show === 'silhouette' ? PAPER : LIGHT, clashes: false }).image);
 	return { image: sheet([above, below]), close: closeness(opened, whole(scene, snapshot)) };
 }
 /** A cube that is not painted yet is still there. Only planes have holes. */
@@ -119,6 +119,8 @@ export function uncovered(opened: Opened, snapshot: Snapshot): { name: string; s
 	const bones = boneTransforms(snapshot), { volume } = opened, { n, res, lo } = volume;
 	const cubes = snapshot.cubes.filter((cube) => cube.visible).map((cube) => ({ cube, m: cubeTransform(snapshot, cube, bones) }));
 	return opened.parts.filter((part) => part.form !== 'skip').map((part) => {
+		// Something thin may lie a little beside its plane and still be there.
+		const near = shapeOf(volume, part.cells).thick < 1.3 ? 2 : 0.3;
 		let out = 0, count = 0;
 		const step = Math.max(1, Math.floor(part.cells.length / 1500));
 		for (let k = 0; k < part.cells.length; k += step) {
@@ -128,7 +130,7 @@ export function uncovered(opened: Opened, snapshot: Snapshot): { name: string; s
 				const d = [p[0] - m[3], p[1] - m[7], p[2] - m[11]];
 				return [0, 1, 2].every((a) => {
 					const v = m[a] * d[0] + m[a + 4] * d[1] + m[a + 8] * d[2];
-					return v > cube.from[a] - 0.3 && v < cube.to[a] + 0.3;
+					return v > cube.from[a] - near && v < cube.to[a] + near;
 				});
 			})) out++;
 		}

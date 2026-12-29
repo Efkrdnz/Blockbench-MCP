@@ -18,7 +18,7 @@ export const editsInput = {
 		part: z.string(),
 		lines: z.record(NAME, z.array(vec3).min(2).max(6)).describe('New part to the line that runs through its middle, joint to joint, e.g. {"left_thigh": [[-3,10,2],[-3,5,1]], "body": [...]}'),
 	})).optional().describe('Divides a part among lines, as if you laid a skeleton into it: everything goes to the line it belongs to. Name all pieces, the old part is gone'),
-	join: z.array(z.array(z.string()).min(2)).optional().describe('Makes one part of several, under the first name. Twins are joined alike'),
+	join: z.array(z.array(z.string()).min(2)).optional().describe('Makes one part of several. The first keeps its name; a first name that no part has yet becomes the new one. Twins are joined alike'),
 	rename: z.record(z.string(), NAME).optional().describe('Old name to new one. left_ renames right_ along'),
 	parent: z.record(z.string(), z.string().nullable()).optional().describe('Part to the part it hangs on, null for the root'),
 	set: z.record(z.string(), z.strictObject({
@@ -37,7 +37,7 @@ export function find(opened: Opened, name: string): Part {
 	return part;
 }
 
-/** Changes the list of parts in the order cut, split, join, rename, parent, set. Works on a copy: a mistake changes nothing. */
+/** Changes the list of parts in the order join, cut, split, rename, parent, set. Works on a copy: a mistake changes nothing. */
 export function edit(opened: Opened, edits: Edits): string[] {
 	const { volume, symmetric, stage } = opened, notes: string[] = [];
 	const work: Opened = { ...opened, parts: opened.parts.map((part) => ({ ...part, cells: part.cells })) };
@@ -48,8 +48,32 @@ export function edit(opened: Opened, edits: Edits): string[] {
 		if (known) known.cells = [...known.cells, ...cells];
 		else work.parts.push({ name, cells, parent: from[0]?.name ?? null, twin: null, from: [...new Set(from.flatMap((part) => part.from))].slice(0, 3), form: 'auto' });
 	};
+	// Whoever writes a rename beside a cut may use either name.
+	const old = (name: string) => (work.parts.some((p) => p.name === name) ? name : (Object.entries(edits.rename ?? {}).find(([, fresh]) => fresh === name)?.[0] ?? name));
+	const joining = (edits.join ?? []).flatMap((names) => {
+		const twins = names.map(other);
+		return symmetric && twins.some((name, k) => name !== names[k]) && twins.every((name) => work.parts.some((p) => p.name === name)) && !names.includes(twins[0]) ? [names, twins] : [names];
+	});
+	for (const names of joining) {
+		// A first name that is no part yet is what the whole should be called.
+		const fresh = work.parts.some((p) => p.name === old(names[0])) || names.length < 3 ? null : names[0];
+		const [first, ...rest] = (fresh ? names.slice(1) : names).map((name) => find(work, old(name)));
+		for (const part of rest) {
+			if (part === first) continue;
+			first.cells = [...first.cells, ...part.cells];
+			first.from = [...new Set([...first.from, ...part.from])];
+			if (first.parent === part.name) first.parent = part.parent === first.name ? null : part.parent;
+			for (const p of work.parts) if (p.parent === part.name && p !== first) p.parent = first.name;
+			work.parts = work.parts.filter((p) => p !== part);
+		}
+		first.form = 'auto';
+		if (fresh) {
+			for (const p of work.parts) if (p.parent === first.name) p.parent = fresh;
+			first.name = fresh;
+		}
+	}
 	for (const { part, name, from, to } of edits.cut ?? []) {
-		const sources = part === '*' ? work.parts.slice() : [find(work, part)];
+		const sources = part === '*' ? work.parts.slice() : [find(work, old(part))];
 		const both = symmetric && other(name) !== name;
 		const pool = both && part !== '*' && other(part) !== part ? [...sources, ...work.parts.filter((p) => p.name === other(part))] : sources;
 		const inside = pool.flatMap((p) => p.cells).filter((i) => pointOf(volume, i).every((v, k) => v >= Math.min(from[k], to[k]) && v <= Math.max(from[k], to[k])));
@@ -59,14 +83,22 @@ export function edit(opened: Opened, edits: Edits): string[] {
 			const mirror = new Set(pool.flatMap((p) => p.cells)), twins = inside.map((i) => across(volume, i)).filter((i) => mirror.has(i));
 			if (twins.length) take(other(name), twins, pool);
 		}
+		// Taken from everywhere, it hangs on whatever it touches most.
+		if (part === '*') for (const fresh of both ? [name, other(name)] : [name]) {
+			const made = work.parts.find((p) => p.name === fresh), next = made && nearest(work, made, work.parts.filter((p) => p.cells.length).map((p) => p.name), volume);
+			if (made && next && !below(work, next, fresh)) made.parent = next;
+		}
 		// Horns go with the head that was cut from the neck they hung on.
 		for (const p of work.parts) {
 			const old = pool.find((one) => one.name === p.parent && one.cells.length), fresh = [name, ...(both ? [other(name)] : [])].filter((one) => one !== p.name && work.parts.some((q) => q.name === one));
-			if (old && p.name !== name && !fresh.includes(p.name) && p !== old) p.parent = nearest(work, p, [old.name, ...fresh], volume) ?? p.parent;
+			if (old && p.name !== name && !fresh.includes(p.name) && p !== old) {
+				const next = nearest(work, p, [old.name, ...fresh], volume);
+				if (next && !below(work, next, p.name)) p.parent = next;
+			}
 		}
 	}
-	for (const { part, lines } of edits.split ?? []) {
-		const source = find(work, part), sources = symmetric && other(part) !== part ? [source, ...work.parts.filter((p) => p.name === other(part))] : [source];
+	for (const { part: asked, lines } of edits.split ?? []) {
+		const part = old(asked), source = find(work, part), sources = symmetric && other(part) !== part ? [source, ...work.parts.filter((p) => p.name === other(part))] : [source];
 		const all: { name: string; line: Vec3[]; wide: number }[] = [];
 		for (const [name, line] of Object.entries(lines)) {
 			const wide = widthAlong(opened, line as Vec3[]);
@@ -83,25 +115,8 @@ export function edit(opened: Opened, edits: Edits): string[] {
 		const { parent } = source;
 		work.parts = work.parts.filter((p) => !sources.includes(p));
 		for (const [name, cells] of own) take(name, cells, []);
-		for (const p of work.parts) if (own.has(p.name) || sources.some((s) => s.name === p.parent)) p.parent = nearest(work, p, [...own.keys()], volume) ?? parent;
-		const root = work.parts.filter((p) => own.has(p.name)).sort((a, b) => b.cells.length - a.cells.length)[0];
-		root.parent = parent;
-	}
-	const joining = (edits.join ?? []).flatMap((names) => {
-		const twins = names.map(other);
-		return symmetric && twins.some((name, k) => name !== names[k]) && twins.every((name) => work.parts.some((p) => p.name === name)) && !names.includes(twins[0]) ? [names, twins] : [names];
-	});
-	for (const names of joining) {
-		const [first, ...rest] = names.map((name) => find(work, name));
-		for (const part of rest) {
-			if (part === first) continue;
-			first.cells = [...first.cells, ...part.cells];
-			first.from = [...new Set([...first.from, ...part.from])];
-			if (first.parent === part.name) first.parent = part.parent === first.name ? null : part.parent;
-			for (const p of work.parts) if (p.parent === part.name && p !== first) p.parent = first.name;
-			work.parts = work.parts.filter((p) => p !== part);
-		}
-		first.form = 'auto';
+		hang(work, work.parts.filter((p) => own.has(p.name)), parent, volume);
+		for (const p of work.parts) if (!own.has(p.name) && sources.some((s) => s.name === p.parent)) p.parent = nearest(work, p, [...own.keys()], volume) ?? parent;
 	}
 	const names = Object.entries(edits.rename ?? {}), renamed = new Map(names);
 	for (const [old, name] of names) if (symmetric && other(old) !== old && other(name) !== name && !renamed.has(other(old)) && work.parts.some((p) => p.name === other(old))) renamed.set(other(old), other(name));
@@ -112,10 +127,10 @@ export function edit(opened: Opened, edits: Edits): string[] {
 	}
 	const twice = work.parts.find((p, i) => work.parts.findIndex((q) => q.name === p.name) !== i);
 	if (twice) throw new ToolError('BAD_INPUT', `Two parts would be called ${twice.name}.`, 'Join them, or pick another name.');
-	for (const [name, parent] of Object.entries(edits.parent ?? {})) {
-		const part = find(work, name);
-		if (parent) for (let up: Part | undefined = find(work, parent); up; up = work.parts.find((p) => p.name === up!.parent)) if (up === part) throw new ToolError('BAD_INPUT', `${name} would hang on itself.`);
-		part.parent = parent;
+	for (const [name, parent] of Object.entries(edits.parent ?? {})) find(work, name).parent = parent && find(work, parent).name;
+	// Only the tree that comes out counts, not the way there.
+	for (const part of work.parts) for (let up = part.parent, k = 0; up; up = work.parts.find((p) => p.name === up)?.parent ?? null) {
+		if (up === part.name || k++ > work.parts.length) throw new ToolError('BAD_INPUT', `${part.name} would hang on itself: ${chain(work, part)}.`, 'Give the parent of one of them, or null for the root.');
 	}
 	for (const [name, { as, cubes, turn }] of Object.entries(edits.set ?? {})) for (const part of symmetric && work.parts.some((p) => p.name === other(name)) ? [find(work, name), find(work, other(name))] : [find(work, name)]) {
 		if (as) part.form = as;
@@ -125,12 +140,57 @@ export function edit(opened: Opened, edits: Edits): string[] {
 	const lost = work.parts.filter((p) => !p.cells.length).map((p) => p.name);
 	work.parts = work.parts.filter((p) => p.cells.length);
 	if (lost.length) notes.push(`Nothing is left of ${lost.join(', ')}.`);
-	for (const p of work.parts) if (p.parent && !work.parts.some((q) => q.name === p.parent)) p.parent = nearest(work, p, work.parts.map((q) => q.name), volume);
+	for (const p of work.parts) if (p.parent && !work.parts.some((q) => q.name === p.parent)) {
+		const next = nearest(work, p, work.parts.map((q) => q.name), volume);
+		p.parent = next && !below(work, next, p.name) ? next : null;
+	}
 	if (!work.parts.some((p) => !p.parent)) work.parts.reduce((a, b) => (b.cells.length > a.cells.length ? b : a)).parent = null;
 	findPairs(work);
 	opened.parts = work.parts;
 	relabel(opened);
 	return notes;
+}
+
+/** Does `name` hang on `above`, over however many others? */
+function below({ parts }: Opened, name: string, above: string): boolean {
+	for (let up: string | null | undefined = name, k = 0; up && k <= parts.length; up = parts.find((p) => p.name === up)?.parent, k++) if (up === above) return true;
+	return false;
+}
+function chain({ parts }: Opened, part: Part): string {
+	const out = [part.name];
+	for (let up = part.parent; up && out.length < 12; up = parts.find((p) => p.name === up)?.parent ?? null) {
+		out.push(up);
+		if (up === part.name) break;
+	}
+	return out.join(' on ');
+}
+const opposite = (a: string, b: string) => (/^left_/.test(a) && /^right_/.test(b)) || (/^right_/.test(a) && /^left_/.test(b));
+/** Pieces of one lump: the largest holds, and each next one hangs where it touches most. A head hangs on the neck, not on the body. */
+function hang(opened: Opened, pieces: Part[], parent: string | null, volume: Opened['volume']): void {
+	const at = new Map<number, number>(), { n } = volume, area = pieces.map(() => new Map<number, number>());
+	pieces.forEach(({ cells }, k) => cells.forEach((i) => at.set(i, k)));
+	pieces.forEach(({ cells }, k) => cells.forEach((i) => {
+		for (const s of [1, -1, n[0], -n[0], n[0] * n[1], -n[0] * n[1]]) {
+			const other = at.get(i + s);
+			if (other !== undefined && other !== k) area[k].set(other, (area[k].get(other) ?? 0) + 1);
+		}
+	}));
+	const middle = pieces.map(({ cells }) => shapeOf(volume, cells).mean), open = new Set(pieces.keys());
+	const side = (k: number) => /^(left|right)_/.test(pieces[k].name);
+	const root = [...open].reduce((a, b) => (Number(side(b)) - Number(side(a)) || pieces[a].cells.length - pieces[b].cells.length) < 0 ? b : a);
+	pieces[root].parent = parent;
+	open.delete(root);
+	while (open.size) {
+		let best: [number, number] | null = null, most = -Infinity;
+		for (const k of open) for (let j = 0; j < pieces.length; j++) {
+			if (open.has(j) || opposite(pieces[k].name, pieces[j].name)) continue;
+			const touch = area[k].get(j) ?? 0, value = touch || -Math.hypot(...middle[k].map((v, a) => v - middle[j][a]));
+			if (value > most) (most = value), (best = [k, j]);
+		}
+		const [k, j] = best ?? [[...open][0], root];
+		pieces[k].parent = pieces[j].name;
+		open.delete(k);
+	}
 }
 
 /** Which parts are each other's mirror image, or their own. */
@@ -177,7 +237,7 @@ function widthAlong({ volume }: Opened, line: Vec3[]): number {
 function nearest(opened: Opened, part: Part, names: string[], volume: Opened['volume']): string | null {
 	const own = shapeOf(volume, part.cells);
 	const touching = new Map<string, number>(), at = new Map<number, string>();
-	for (const p of opened.parts) if (p !== part && names.includes(p.name)) for (const i of p.cells) at.set(i, p.name);
+	for (const p of opened.parts) if (p !== part && names.includes(p.name) && !opposite(p.name, part.name)) for (const i of p.cells) at.set(i, p.name);
 	const { n } = volume;
 	for (const i of part.cells) for (const s of [1, -1, n[0], -n[0], n[0] * n[1], -n[0] * n[1]]) {
 		const name = at.get(i + s);
@@ -187,6 +247,6 @@ function nearest(opened: Opened, part: Part, names: string[], volume: Opened['vo
 	// The larger neighbour holds the smaller one.
 	const [best] = [...touching].filter(([name]) => size(name) > part.cells.length).sort((a, b) => b[1] - a[1]);
 	if (best) return best[0];
-	const rest = opened.parts.filter((p) => p !== part && names.includes(p.name) && p.cells.length > part.cells.length).map((p) => ({ name: p.name, d: Math.hypot(...shapeOf(volume, p.cells).mean.map((v, k) => v - own.mean[k])) }));
+	const rest = opened.parts.filter((p) => p !== part && names.includes(p.name) && !opposite(p.name, part.name) && p.cells.length > part.cells.length).map((p) => ({ name: p.name, d: Math.hypot(...shapeOf(volume, p.cells).mean.map((v, k) => v - own.mean[k])) }));
 	return rest.sort((a, b) => a.d - b.d)[0]?.name ?? null;
 }

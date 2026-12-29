@@ -1,9 +1,10 @@
 import type { Vec3 } from '@bbmcp/contract';
 import { LEVELS, type Detail } from '@bbmcp/quality';
+import { align, keepInside } from './axes.ts';
 import { bendOf, corners, fitBent, middleLine } from './bent.ts';
 import { both, closePairs, Field, fitBoxes, isStraight, settle, straight, weigh, type Box, type Fitted, type Frame } from './fit.ts';
 import { allowed, axesToAngles, columnsOf, isSheet, seat, shapeOf, type Shape, type Turning } from './frame.ts';
-import { errorOf, reach, trim } from './space.ts';
+import { errorOf, reach, trim, unflush } from './space.ts';
 import type { Volume } from './volume.ts';
 
 export const FORMS = ['auto', 'boxes', 'bent', 'sheet', 'skip'] as const;
@@ -52,7 +53,7 @@ const STEPS: Record<Detail, { most: number; least: number; bends: number; folds:
 	showpiece: { most: 16, least: 1.2, bends: 7, folds: 3, share: 0.9, flat: 0.6 },
 };
 
-export function castAll(volume: Volume, parts: Part[], options: { detail: Detail; kind: Kind; turning: Turning; middle: number; symmetric: boolean; cubes?: number }): Cast[] {
+export function castAll(volume: Volume, parts: Part[], options: { detail: Detail; kind: Kind; turning: Turning; middle: number; symmetric: boolean; cubes?: number; room?: [number, number] }): Cast[] {
 	const { detail, turning, middle, symmetric } = options, step = { ...STEPS[detail] };
 	// An item is all curves and few parts, a creature the other way round.
 	if (detail === 'standard' && options.kind === 'entity') step.bends = 2;
@@ -87,7 +88,7 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 		const long = shape.extent[0] > 3.2 * Math.sqrt(shape.volume / shape.extent[0]);
 		if (form === 'bent' || (part.form === 'auto' && form === 'boxes' && part.boxes !== 1 && !part.turn && step.bends > 1 && long && (!upright(part) || (!part.parent && options.kind !== 'entity')))) {
 			const line = middleLine(volume, part.cells, part.pivot ?? null, shape), bend = bendOf(line), oblique = Math.max(...shape.axes[0].map(Math.abs)) < 0.95;
-			const row = form === 'bent' || bend > (options.kind !== 'entity' ? 0.045 : oblique ? 0.06 : 0.2) ? fitBent(volume, part.cells, line, shape, { most: part.boxes ?? (leg ? Math.min(2, step.bends) : step.bends), turning, middle: own }) : [];
+			const row = form === 'bent' || bend > (options.kind !== 'entity' ? 0.045 : oblique ? 0.06 : 0.2) ? fitBent(volume, part.cells, line, shape, { most: part.boxes ?? (leg ? Math.min(2, step.bends) : step.bends), turning, middle: own, steps: step.folds > 1 && detail !== 'standard' ? 2 : 1 }) : [];
 			const plain = row.length > 1 && form !== 'bent' ? fitBoxes(field, { most: row.length, least: 0.5, middle: own }).flatMap((box) => both(box, own)).map((box) => ({ frame: field.frame, box })) : [];
 			const [bent, straightened] = [row, plain].map((cubes) => {
 				const { missed, air } = errorOf(volume, part.cells, cubes);
@@ -112,7 +113,7 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 			continue;
 		}
 		const wanted = work.part.boxes;
-		work.boxes = fitBoxes(work.field!, { most: wanted ?? step.most, least: wanted ? 0.5 : step.least, flat: wanted ? 0.5 : step.flat, middle: work.middle });
+		work.boxes = fitBoxes(work.field!, { most: wanted ?? step.most, least: wanted ? 0.5 : step.least, flat: wanted ? 0.5 : /head|face|skull/.test(work.part.name) ? step.flat * 0.8 : step.flat, middle: work.middle }); // The eye goes to the head first.
 		work.boxes.forEach((box, at) => {
 			// Without this one a good part of the shape would simply be gone: a neck, half a tail.
 			const must = at === 1 && detail !== 'plain' && box.gain > 0.2 * work.shape.volume && work.shape.volume > 0.02 * volume.count / volume.res ** 3;
@@ -150,6 +151,7 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 		if (flush) placed.push(...boxes.flatMap((box) => both(box, work.middle)));
 		out.push({ part, form, shape, why, cubes: boxes.flatMap((box) => both(box, work.middle).map((one, i) => ({ frame: field!.frame, box: { from: one.from, size: one.size }, ...(box.pair ? { side: i ? ('right' as const) : ('left' as const) } : {}) }))), ...field!.rest() });
 	}
+	align(out, volume, symmetric);
 	// A spike that lost its foot on the way gets it back, or goes.
 	for (const cast of out) if (cast.form === 'boxes') for (let i = 1; i < cast.cubes.length; i++) {
 		const rest = cast.cubes.filter((_, k) => k !== i);
@@ -164,6 +166,8 @@ export function castAll(volume: Volume, parts: Part[], options: { detail: Detail
 		if (holder && cast.form !== 'sheet' && holder.form !== 'sheet') cast.gap = !reach(cast.cubes, holder.cubes, options.kind === 'entity' ? 4 : 6);
 	}
 	for (const cast of out) if (cast.form === 'boxes') trim(cast.cubes);
+	unflush(out.filter(({ form }) => form === 'boxes').map(({ cubes }) => cubes));
+	if (options.room) keepInside(out, ...options.room);
 	for (const part of parts) {
 		if (part.form === 'skip' || !isTwin(part)) continue;
 		const model = out.find((cast) => cast.part.name === part.twin);

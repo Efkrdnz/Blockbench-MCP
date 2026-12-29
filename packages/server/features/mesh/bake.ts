@@ -216,7 +216,7 @@ export function reduce(maps: FaceMap[], options: { ramps: number; names?: string
 				let d = own.get(b);
 				if (d === undefined) own.set(b, (d = different(a, b)));
 				// A handful of pixels only stays by itself when it stands out, as an eye does.
-				const small = Math.min(a.count, b.count) / total, value = d * (small < 0.004 ? 0.55 : 1);
+				const small = Math.min(a.count, b.count) / total, value = d * (small < 0.004 ? (several && ![...a.stuff.keys()].some((key) => b.stuff.has(key)) ? 0.8 : 0.55) : 1);
 				if (value < least) (least = value), (best = [a, b]);
 			}
 		});
@@ -227,14 +227,31 @@ export function reduce(maps: FaceMap[], options: { ramps: number; names?: string
 	groups.sort((a, b) => b.count - a.count);
 
 	// 2. Each group becomes a ramp of close shades.
-	const strange = (group: Group, stuff: number) => (several && stuff >= 0 && (group.stuff.get(stuff) ?? 0) < 0.05 * group.count ? 0.06 : 0);
-	const ofPixel = labs.map((list, m) => list.map((lab, i) => {
-		const far = (group: Group) => close(lab, group, mean(group)) + strange(group, maps[m].stuff[i]);
-		return groups.reduce((a, b) => (far(b) < far(a) ? b : a));
-	}));
+	const strange = (group: Group, stuff: number) => (several && stuff >= 0 && (group.stuff.get(stuff) ?? 0) < 0.25 * group.count ? 0.09 : 0);
+	const ofPixel = labs.map((list, m) => {
+		const far = (lab: Lab, i: number, group: Group) => close(lab, group, mean(group)) + strange(group, maps[m].stuff[i]);
+		const first = list.map((lab, i) => groups.reduce((a, b) => (far(lab, i, b) < far(lab, i, a) ? b : a)));
+		if (!several) return first;
+		// A thin dark line in a blade is dark blade, and not the leather that happens to be as dark.
+		const here = new Map<Group, number>();
+		first.forEach((group, i) => maps[m].solid[i] && here.set(group, (here.get(group) ?? 0) + 1));
+		const all = [...here.values()].reduce((sum, n) => sum + n, 0) || 1;
+		return first.map((group, i) => {
+			if (!strange(group, maps[m].stuff[i])) return group;
+			const own = (one: Group) => far(list[i], i, one) - (0.25 * (here.get(one) ?? 0)) / all;
+			return groups.reduce((a, b) => (own(b) < own(a) ? b : a));
+		});
+	});
 	const used = new Set<string>(), ramps = groups.map((group, g) => {
 		const own: { lab: Lab; m: number; i: number }[] = [];
 		labs.forEach((list, m) => list.forEach((lab, i) => ofPixel[m][i] === group && maps[m].solid[i] && own.push({ lab, m, i })));
+		const pixels = own.length;
+		// The shades come from the thing that has most of them, not from a dark line that came along.
+		const [main, most] = [...group.stuff].sort((a, b) => b[1] - a[1])[0];
+		if (several && most > 0.5 * group.count) {
+			const pure = own.filter(({ m, i }) => maps[m].stuff[i] === main);
+			if (pure.length > 0.3 * own.length) own.splice(0, own.length, ...pure);
+		}
 		const light = own.map(({ lab }) => lab[0]).sort((a, b) => a - b), at = (q: number) => light[Math.min(light.length - 1, Math.floor(q * light.length))] ?? mean(group)[0];
 		const [low, high] = [at(0.03), at(0.97)], steps = Math.max(1, Math.min(5, Math.round((high - low) / 0.05) + 1));
 		const colors: string[] = [];
@@ -249,8 +266,8 @@ export function reduce(maps: FaceMap[], options: { ramps: number; names?: string
 		const distinct = full.filter((hex, i) => full.indexOf(hex) === i && !used.has(hex));
 		for (const hex of distinct) used.add(hex);
 		// Iron is a better word than dark grey, if the file has one.
-		const [main] = [...group.stuff].sort((a, b) => b[1] - a[1])[0], word = several && group.stuff.get(main)! > 0.7 * group.count ? cleanName(options.materials?.[main] ?? '') : '';
-		return { name: options.names?.[g] ?? word, colors: distinct.length ? distinct : full, pixels: own.length, from: [] as string[] };
+		const word = several && most > 0.7 * group.count ? cleanName(options.materials?.[main] ?? '') : '';
+		return { name: options.names?.[g] ?? word, colors: distinct.length ? distinct : full, pixels, from: [] as string[] };
 	});
 	const names = new Set<string>();
 	for (const ramp of ramps) {

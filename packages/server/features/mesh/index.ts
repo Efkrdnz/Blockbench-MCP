@@ -3,6 +3,7 @@ import { detailOf } from '@bbmcp/quality';
 import { defineFeature, defineTool, z, type ToolOutput } from '../../core/api.ts';
 import { current } from '../vision/studio.ts';
 import { colour } from './colour.ts';
+import { glows } from './glow.ts';
 import { compared, keep, kindOf, memoryOf, readMesh, recall, turningOf, type Kept, type Memory } from './memory.ts';
 import { motion } from './motion.ts';
 import { openMesh, type Opened } from './open.ts';
@@ -30,7 +31,7 @@ const mesh = defineTool({
 	description: [
 		'Opens a 3D file of the user (GLB, glTF, FBX, OBJ, STL, PLY) as the source for a Minecraft model, and divides it into parts. The model stays as it is. bb_cast then makes cubes of it.',
 		'- open: reads the file, says what it found and what it had to guess (which way is up and front, the size), and shows it. Look first: is it upright, does it face front (its nose left in the picture "left")? If not, open again with up, front or straighten.',
-		'- parts: you know what the thing is, the tool does not. Give the parts their names, cut out what should move or be shaped by itself (head, jaw, ears, each leg; blade, guard, grip, pommel), join what belongs together. Read coordinates off the rulers. A few parts well chosen beat many.',
+		'- parts: you know what the thing is, the tool does not. Give the parts their names, cut out what should move or be shaped by itself (head, jaw, ears, each leg; blade, guard, grip, pommel), join what belongs together. Read coordinates off the rulers. A few parts well chosen beat many; leave the skin of a wing in one part. In one call: join, cut, split, rename, parent, set, in this order.',
 		'- look: other sides. compare: the file above, your model below, from the same sides, with numbers. Do it after every bb_cast and after your own changes.',
 	].join('\n'),
 	scope: 'project',
@@ -99,7 +100,8 @@ const mesh = defineTool({
 			if (facts.open > 0.25) doubts.push(`${Math.round(facts.open * 100)}% of the surface has no inside at this size: thin sheets or an open shell. Such parts become planes or 1 px plates.`);
 			if (facts.enclosed > 0.15) doubts.push(`${Math.round(facts.enclosed * 100)}% of the inside was found only because no air gets in: the surface is broken or turned inside out in places. The shape is right, check for lumps.`);
 			if (!mesh.color && !images.some(Boolean) && mesh.materials.every(({ color }) => color.slice(0, 3).every((v) => Math.abs(v - color[0]) < 12))) doubts.push('The file has no colours. bb_cast colour would make it grey, so paint it yourself.');
-			if (mesh.materials.some(({ glow, glowImage }) => glowImage !== null || glow?.some((v) => v > 40))) doubts.push('Some of it glows in the file. Afterwards bb_texture glow can do the same.');
+			const glowing = glows(opened);
+			if (glowing.length) doubts.push(`It glows in the file at ${glowing.map(({ part, color, at }) => `${part} (${color}, around ${at.join(', ')})`).join('; ')}. Afterwards bb_texture glow can do the same.`);
 			return {
 				text: [`Found: ${found.join('; ')}.`, `It stands ${stage.max.map((v, k) => num(v - stage.min[k])).join(' x ')} px (x, y, z).`, ...(guesses.length ? [`Assumed: ${guesses.join('; ')}.`] : []), ...doubts.map((note) => `Note: ${note}`), ...describe(opened)].join('\n'),
 				images: [asPng(openSheet(opened), 'the file, and its parts with rulers in model pixels')],
@@ -116,7 +118,7 @@ const mesh = defineTool({
 		}
 		if (action === 'look') return { images: [asPng(openSheet(opened, input.views ?? ['front', 'left', 'top'], input.show ?? 'parts'), 'the file')] };
 		const take = await current(ctx);
-		if (!take.snapshot.cubes.length) throw new ToolError('BAD_INPUT', 'There is no model to compare with yet.', 'Make one with bb_cast.');
+		if (!take.snapshot.cubes.length) throw new ToolError('BAD_INPUT', 'There is no model to compare with yet.', 'Make one with bb_cast, or by hand with bb_build: both can be compared.');
 		return compared(ctx, opened, input.views, input.show);
 	},
 });

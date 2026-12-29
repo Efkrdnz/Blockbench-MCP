@@ -113,3 +113,19 @@ export function trim(cubes: Placed[]): void {
 		cubes[i] = { ...b, box };
 	}
 }
+
+/** Boxes of different parts keep their overlap, a joint needs it. Where they lie flush there, the smaller one stands a hair to the side. */
+export function unflush(sets: Placed[][]): void {
+	const all = sets.flatMap((row, set) => row.map((cube, i) => ({ row, i, set, size: cube.box.size[0] * cube.box.size[1] * cube.box.size[2] }))).sort((a, b) => b.size - a.size);
+	const straight = ({ frame }: Placed) => frame.rotation.every((v) => !v);
+	all.forEach((one, at) => {
+		for (const other of all.slice(0, at)) {
+			const [a, b] = [other.row[other.i], one.row[one.i]];
+			if (other.set === one.set || !straight(a) || !straight(b)) continue;
+			const deep = [0, 1, 2].map((x) => Math.min(a.box.from[x] + a.box.size[x], b.box.from[x] + b.box.size[x]) - Math.max(a.box.from[x], b.box.from[x]));
+			if (deep.some((v) => v <= 0.06)) continue;
+			const flush = [0, 1, 2].filter((x) => Math.abs(a.box.from[x] - b.box.from[x]) < 0.01 || Math.abs(a.box.from[x] + a.box.size[x] - b.box.from[x] - b.box.size[x]) < 0.01);
+			if (flush.length) one.row[one.i] = { ...b, box: { from: b.box.from.map((v, x) => (flush.includes(x) ? v + 0.05 : v)) as Vec3, size: b.box.size } };
+		}
+	});
+}

@@ -17,7 +17,8 @@ function cubeNames(cast: Cast, taken: Set<string>): string[] {
 	if (form === 'bent') return cubes.map((_, i) => unique(`${part.name}_${i + 1}`));
 	const [first] = cubes, home = first && mid(first);
 	return cubes.map((cube, i) => {
-		if (!i) return unique(part.name);
+		// Not the name of the bone itself, or every later call would have to say which of the two it means.
+		if (!i) return unique(`${part.name}_main`);
 		const at = mid(cube), off = at.map((v, k) => (v - home[k]) / Math.max(1, first.box.size[k])), pair = cube.side ? `${cube.side}_` : side;
 		// What a pair is called says left or right already.
 		const k = [0, 1, 2].filter((axis) => !(cube.side && axis === 0)).reduce((a, b) => (Math.abs(off[b]) > Math.abs(off[a]) + 0.02 ? b : a));

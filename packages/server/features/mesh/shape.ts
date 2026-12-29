@@ -24,7 +24,7 @@ export async function shape(ctx: ToolContext, memory: Memory, { label, cubes }: 
 			return bone ? [{ uuid: bone.uuid, name }] : [];
 		});
 		const snapshot = { ...now, bones: now.bones.map((bone) => ({ ...bone, name: renamed.find(({ uuid }) => uuid === bone.uuid)?.name ?? bone.name })) }, detail = detailOf(snapshot.meta.brief), kind = kindOf(snapshot);
-		const casts = castAll(opened.volume, opened.parts, { detail, kind, turning: turningOf(snapshot), middle: opened.stage.middle, symmetric: opened.symmetric, cubes });
+		const casts = castAll(opened.volume, opened.parts, { detail, kind, turning: turningOf(snapshot), middle: opened.stage.middle, symmetric: opened.symmetric, cubes, ...(snapshot.project.format === 'java_block' ? { room: [-16, 32] as [number, number] } : {}) });
 		if (!casts.some((one) => one.cubes.length)) throw new ToolError('BAD_INPUT', 'No part gave a cube.', 'Open the file larger, or join the parts.');
 		const old = (snapshot.meta.ext?.meshMade as string[] | undefined) ?? [], names = new Set(opened.parts.map(({ name }) => name));
 		const again = snapshot.bones.some(({ name }) => names.has(name) || old.includes(name));

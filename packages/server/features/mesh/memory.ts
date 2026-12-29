@@ -53,7 +53,7 @@ export async function readMesh(ctx: ToolContext, path: string): Promise<{ mesh: 
 			return null;
 		}
 	});
-	const wanted = [...new Set(mesh.materials.map(({ image }) => image).filter((image): image is number => image !== null))];
+	const wanted = [...new Set(mesh.materials.flatMap(({ image, glowImage }) => [image, glowImage]).filter((image): image is number => image !== null))];
 	const images: (Bitmap | null)[] = mesh.images.map(() => null);
 	// One after the other: some files carry a dozen pictures of 20 MB.
 	for (const i of wanted) {
@@ -95,7 +95,7 @@ export async function compared(ctx: ToolContext, opened: Opened, views?: string[
 	const missing = uncovered(opened, take.snapshot).filter(({ share }) => share > 0.3);
 	return {
 		text: [
-			`${take.snapshot.cubes.length} cubes. Outlines that match: ${close.map(({ view, outline }) => `${view} ${Math.round(outline * 100)}%`).join(', ')}. 75 to 90% is usual for a good model: whole pixels cannot do more, and 100% would be a heap of small cubes.`,
+			`${take.snapshot.cubes.length} cubes. Outlines that match: ${close.map(({ view, outline }) => `${view} ${Math.round(outline * 100)}%`).join(', ')}. This tells whether size and place are right, nothing about how good it looks: below 60% something is missing or in the wrong place, and a model improved by hand may well have less than this one.`,
 			...(missing.length ? [`Little of these is there: ${list(missing.map(({ name, share }) => `${name} (${Math.round(share * 100)}% uncovered)`), 6)}.`] : []),
 		].join('\n'),
 		images: [asPng(image, 'the file above, the model below')],

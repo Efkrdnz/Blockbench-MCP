@@ -1,6 +1,7 @@
 import type { Vec3 } from '@bbmcp/contract';
 import { Field, fitBoxes, type Box, type Frame } from './fit.ts';
 import { allowed, axesToAngles, columnsOf, pointOf, shapeOf, type Shape, type Turning } from './frame.ts';
+import { reach } from './space.ts';
 import type { Volume } from './volume.ts';
 
 export interface Segment {
@@ -94,7 +95,7 @@ export function bendOf(line: { at: Vec3 }[]): number {
 }
 
 /** A long, bent part as a row of turned boxes that reach a little into each other at the bends. */
-export function fitBent(volume: Volume, cells: number[], line: { at: Vec3; area: number }[], shape: Shape, options: { most: number; turning: Turning; middle: number | null }): Segment[] {
+export function fitBent(volume: Volume, cells: number[], line: { at: Vec3; area: number }[], shape: Shape, options: { most: number; turning: Turning; middle: number | null; steps?: number }): Segment[] {
 	const points = line.map(({ at }) => at), thick = Math.sqrt(Math.max(1, line.reduce((s, { area }) => s + area, 0) / line.length));
 	// How wide it is counts like a direction: a blade that gets narrower needs a cut there too.
 	const width = line.map(({ at, area }) => [...at, area / (2 * Math.min(Math.max(0.5, shape.thick), Math.sqrt(area) || 1))]);
@@ -139,6 +140,55 @@ export function fitBent(volume: Volume, cells: number[], line: { at: Vec3; area:
 	if (shape.extent[1] / shape.extent[2] > 1.4) follow(out, shape.axes[2]);
 	overlap(out);
 	aside(out);
+	// No daylight between two pieces, however their pixels fell.
+	for (let k = 1; k < out.length; k++) {
+		const [before, own] = [[out[k - 1]], [out[k]]];
+		reach(own, before, 3);
+		out.splice(k - 1, 2, before[0], own[0]);
+	}
+	if (shape.extent[1] / shape.extent[2] > 1.4) for (const end of out.length > 1 ? [0, out.length - 1] : []) out.push(...point(volume, groups.flat(), out, end, shape.axes[2], options.steps ?? 1));
+	return out;
+}
+/** A blade that runs out into a point: its last piece ends earlier, and one or two narrower ones go on from there. */
+function point(volume: Volume, cells: number[], row: Segment[], end: number, flat: Vec3, steps: number): Segment[] {
+	const { frame, box, joint } = row[end], beside = row[end ? end - 1 : 1], axes = columnsOf(frame.rotation), dot = (p: Vec3, q: ArrayLike<number>) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+	const local = (p: ArrayLike<number>) => axes.map((axis, k) => dot(axis, [0, 1, 2].map((i) => p[i] - frame.pivot[i])) + frame.pivot[k]);
+	const centre = (s: Segment): Vec3 => {
+		const own = columnsOf(s.frame.rotation), c = s.box.from.map((v, i) => v + s.box.size[i] / 2 - s.frame.pivot[i]);
+		return [0, 1, 2].map((i) => own[0][i] * c[0] + own[1][i] * c[1] + own[2][i] * c[2] + s.frame.pivot[i]) as Vec3;
+	};
+	const way = sub(centre(row[end]), centre(beside)), long = [0, 1, 2].reduce((p, q) => (Math.abs(dot(axes[q], way)) > Math.abs(dot(axes[p], way)) ? q : p));
+	const thin = [0, 1, 2].filter((k) => k !== long).reduce((p, q) => (Math.abs(dot(axes[q], flat)) > Math.abs(dot(axes[p], flat)) ? q : p)), wide = 3 - long - thin;
+	const sign = Math.sign(dot(axes[long], way)), start = sign > 0 ? box.from[long] : box.from[long] + box.size[long];
+	// How wide it is, pixel by pixel from where the piece begins.
+	const slices: { low: number; high: number }[] = [];
+	for (const i of cells) {
+		const p = local(pointOf(volume, i)), k = Math.floor((p[long] - start) * sign);
+		if (k < 0 || k > box.size[long] + 8 || p[wide] < box.from[wide] - 2 || p[wide] > box.from[wide] + box.size[wide] + 2) continue;
+		const slice = (slices[k] ??= { low: Infinity, high: -Infinity });
+		slice.low = Math.min(slice.low, p[wide] - 0.5 / volume.res);
+		slice.high = Math.max(slice.high, p[wide] + 0.5 / volume.res);
+	}
+	let length = slices.findIndex((_, k) => !slices[k]);
+	if (length < 0) length = slices.length;
+	const breadth = (k: number) => (slices[k] ? slices[k].high - slices[k].low : 0), whole = box.size[wide];
+	if (whole < 3 || length < 5 || breadth(length - 1) > 0.6 * whole) return [];
+	let from = length;
+	while (from > 2 && breadth(from - 1) < (steps > 1 ? 0.8 : 0.65) * whole) from--;
+	if (length - from < 2) return [];
+	const cuts = steps > 1 && length - from >= 4 && whole > 3 ? [from, from + Math.ceil((length - from) / 2), length] : [from, length], out: Segment[] = [];
+	for (let k = 0; k + 1 < cuts.length; k++) {
+		const own = slices.slice(cuts[k], cuts[k + 1]), mean = (side: 'low' | 'high') => own.reduce((sum, slice) => sum + slice[side], 0) / own.length;
+		const size = [...box.size] as Vec3, at = [...box.from] as Vec3, middle = (mean('low') + mean('high')) / 2;
+		size[wide] = Math.max(1, Math.min((out.at(-1)?.box.size[wide] ?? whole) - 1, Math.round(mean('high') - mean('low'))));
+		// On one line with an edge of the piece before it, where it is near.
+		at[wide] = [box.from[wide], box.from[wide] + whole - size[wide]].find((v) => Math.abs(v + size[wide] / 2 - middle) < 0.6) ?? box.from[wide] + Math.round(middle - size[wide] / 2 - box.from[wide]);
+		size[long] = cuts[k + 1] - cuts[k];
+		at[long] = sign > 0 ? start + cuts[k] : start - cuts[k + 1];
+		out.push({ frame, box: { from: at, size }, joint });
+	}
+	box.size[long] = from;
+	if (sign < 0) box.from[long] = start - from;
 	return out;
 }
 const nod = (unit: Vec3): Vec3 => {
