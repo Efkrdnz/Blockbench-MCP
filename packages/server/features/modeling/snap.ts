@@ -11,6 +11,8 @@ export interface Limits {
 	bones: boolean;
 	/** Stands next to vanilla mobs rather than next to a chest. */
 	creature: boolean;
+	/** A curved row may have sides of half pixels: the angles are free, and each side can get its own piece of the texture. Box UV would round them down. */
+	halves: boolean;
 }
 
 /** Follows the target if one is set, otherwise the closest thing the format says about itself. */
@@ -24,6 +26,7 @@ export function limitsOf({ project, meta }: Pick<Snapshot, 'project' | 'meta'>):
 		angles: profile?.limits.cubeAngles ?? null,
 		singleAxis: profile?.limits.singleAxis ?? false,
 		bones: project.boneRig,
+		halves: !profile?.limits.cubeAngles && project.format !== 'java_block' && (!project.boxUv || project.optionalBoxUv),
 		creature: project.boneRig && !block && !/item|armor/.test(meta.target ?? ''),
 	};
 }

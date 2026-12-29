@@ -21,6 +21,19 @@ export function inputSchema(tool: ToolDefinition): z.ZodObject {
 	});
 }
 
+/** `topic` for `topics`, or one thing where a list is wanted: there is no doubt what was meant, so it works. Anything else stays an error. */
+function asMeant(schema: z.ZodObject, args: Record<string, unknown>): Record<string, unknown> {
+	const isList = (field: unknown): boolean => {
+		const { type, innerType } = (field as z.core.$ZodType & { def: { type: string; innerType?: unknown } }).def;
+		return type === 'array' || (!!innerType && isList(innerType));
+	};
+	return Object.fromEntries(Object.entries(args).map(([key, value]) => {
+		const other = key.endsWith('s') ? key.slice(0, -1) : `${key}s`, name = !(key in schema.shape) && other in schema.shape && !(other in args) ? other : key, field = schema.shape[name];
+		if (!field || value === undefined || value === null) return [name, value];
+		return [name, isList(field) ? (Array.isArray(value) ? value : [value]) : name !== key && Array.isArray(value) && value.length === 1 ? value[0] : value];
+	}));
+}
+
 interface Collected {
 	project?: string;
 	rev?: number;
@@ -61,9 +74,10 @@ export class Runner {
 			if (!tool) throw new ToolError('NOT_FOUND', `There is no tool called ${name}.`);
 			// AIs pass `project` everywhere once they had to pass it somewhere.
 			const { project: _unused, ...others } = args;
-			const parsed = inputSchema(tool).safeParse(tool.scope === 'global' && !('project' in tool.input) ? others : args);
+			const schema = inputSchema(tool), given = tool.scope === 'global' && !('project' in tool.input) ? others : args, first = schema.safeParse(given), meant = first.success ? undefined : schema.safeParse(asMeant(schema, given)), parsed = meant?.success ? meant : first;
 			if (!parsed.success) {
 				const problems = parsed.error.issues.slice(0, 6).map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`);
+				if (parsed.error.issues.some(({ code, path }) => code === 'unrecognized_keys' && !path.length)) problems.push(`${name} takes ${Object.keys(schema.shape).join(', ') || 'no arguments'}`);
 				throw new ToolError('BAD_INPUT', problems.join('; '), 'Nothing was changed. Fix the arguments and call again.');
 			}
 			const { project, rev, ...rest } = parsed.data as { project?: string; rev?: number };
@@ -79,6 +93,7 @@ export class Runner {
 			const envelope = this.#envelope(collected);
 			envelope.ok = true;
 			if (output.text) envelope.text = output.text;
+			if (output.whole) envelope.whole = true;
 			if (output.images?.length) envelope.images = output.images;
 			if (output.snapped?.length) envelope.snapped = output.snapped;
 			if (output.next) envelope.next = output.next;

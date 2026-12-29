@@ -67,6 +67,8 @@ export interface ToolContext {
 export interface ToolOutput {
 	/** Written for the AI: short, concrete, handles included. The diff is added automatically, do not repeat it. */
 	text?: string;
+	/** The text is a thing to be read to its end and has a sensible length: never cut it. Default: long texts are cut and say so. */
+	whole?: boolean;
 	images?: Attachment[];
 	snapped?: Snap[];
 	next?: string;

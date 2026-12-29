@@ -46,7 +46,7 @@ const PIECES: Record<Exclude<Role, 'blade' | 'grip' | 'pommel'>, Record<Detail, 
 	tail: { plain: 2, standard: 3, detailed: 4, showpiece: 7 },
 	limb: { plain: 1, standard: 2, detailed: 3, showpiece: 3 },
 };
-const limits = ({ angles, singleAxis }: Turning): Limits => ({ label: 'this target', bounds: null, angles, singleAxis, bones: false, creature: false });
+const limits = ({ angles, singleAxis }: Turning): Limits => ({ label: 'this target', bounds: null, angles, singleAxis, bones: false, creature: false, halves: false });
 
 /** An axis of the model, where the target knows nothing else or the direction is as good as that. */
 function settle(v: Vec3, turning: Turning, within: number): Vec3 {

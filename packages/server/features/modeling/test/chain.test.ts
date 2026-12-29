@@ -281,3 +281,21 @@ test('a blade that does not fit is told the largest that does', () => {
 	}
 	expect(() => chain(mob(), { name: 'blade', at: [0, 4, 0], direction: 'top', toward: 'front', sword: { length: 60, width: 5, curve: 9 } })).not.toThrow();
 });
+
+test('where angles are free a claw may get thinner by half pixels, and its cubes then have a UV for each side', () => {
+	const claw = { name: 'claw', at: [0, 10, 0] as Vec3, direction: 'top' as const, toward: 'right' as const, segments: [{ length: 5, width: 1.5, depth: 3.5 }, { length: 4, bend: 20, width: 1.5, depth: 3 }, { length: 4, bend: 20, width: 1, depth: 2.5 }, { length: 3.5, bend: 20, width: 1, depth: 1.5 }] };
+	const own = mob(), free = { ...own, project: { ...own.project, optionalBoxUv: true } }, sizes = (s: Snapshot) => s.cubes.map((c) => c.to.map((v, i) => Math.round((v - c.from[i]) * 100) / 100).sort((a, b) => a - b));
+	const { after, snaps } = chain(free, claw);
+	expect(snaps.list).toEqual([]);
+	expect(sizes(after)).toEqual([[1.5, 3.5, 5], [1.5, 3, 4], [1, 2.5, 4], [1, 1.5, 3.5]]);
+	expect(after.cubes.every(({ boxUv }) => !boxUv)).toBe(true);
+	looksJoined(after, 'claw');
+	expect(review(after, { stage: 'final', rules: ['geo.subpixel', 'geo.odd_angle'] }).findings).toEqual([]);
+	// Whole numbers keep the UV of the project. Where only whole boxes can be laid out, or on a block, sizes stay whole.
+	expect(chain(free, { ...claw, segments: [{ length: 5, width: 2 }, { length: 4, bend: 20 }] }).after.cubes.every(({ boxUv }) => boxUv)).toBe(true);
+	for (const model of [mob(), block()]) expect(sizes(chain(model, { ...claw, segments: claw.segments.map((s) => ({ ...s, ...(s.bend ? { bend: 22.5 } : {}) })) }).after).flat().every(Number.isInteger)).toBe(true);
+	const blade = chain(free, { name: 'fang', at: [0, 10, 0], direction: 'top', toward: 'right', blade: { length: 12, width: 4, bend: 60, thickness: 1.5 } });
+	expect(blade.snaps.list).toEqual([]);
+	expect(new Set(blade.after.cubes.map((c) => Math.round((c.to[2] - c.from[2]) * 100) / 100))).toEqual(new Set([1.5, 1]));
+	looksJoined(chain(free, claw).after, 'claw');
+});

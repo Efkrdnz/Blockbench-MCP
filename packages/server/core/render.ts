@@ -22,7 +22,7 @@ export function renderEnvelope(envelope: Envelope, limits: RenderLimits = DEFAUL
 		out.push(where ? `ok · ${where}` : 'ok');
 	}
 	if (envelope.reset) out.push('Your picture of this model is out of date (Blockbench restarted or too much happened). Call bb_context before editing.');
-	if (envelope.text) out.push(cut(envelope.text, limits.text));
+	if (envelope.text) out.push(envelope.whole ? envelope.text : cut(envelope.text, limits.text));
 	block(out, 'Changed by this call:', envelope.changed, limits);
 	block(out, 'THE USER EDITED since your last call. Keep these changes and build on them:', envelope.userEdits, limits);
 	block(out, 'Changed by another AI session:', envelope.peerEdits, limits);

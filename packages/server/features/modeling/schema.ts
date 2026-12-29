@@ -92,7 +92,7 @@ export const chainInput = z.strictObject({
 		groove: z.boolean().default(false).describe('Two rails instead of a whole back up to two thirds. The back needs 3 px'),
 		chips: z.array(z.strictObject({ at: z.number().positive().describe('Pixels from the root'), length: z.number().min(1).max(6).default(2), depth: z.number().min(1).max(4).default(1) })).max(4).default([]).describe('Pieces out of the edge'),
 	}).optional().describe('Instead of segments, for long blades, straight or slightly curved: sword, katana, sabre, scimitar, dagger, glaive. `toward` is the side that cuts. Becomes blade_1 (back), blade_edge_1, blade_tip_1'),
-	taper: z.number().min(0).default(0).describe('Pixels each segment is thinner than the one before. Bends of 30 to 45 hide that step best'),
+	taper: z.number().min(0).default(0).describe('Pixels each segment is thinner than the one before. Bends of 30 to 45 hide that step best. Where angles are free (GeckoLib) 0.5 works, and so do widths and depths such as 2.5: a claw then gets thinner without ledges'),
 	edge: z.enum(['outer', 'center', 'inner']).optional().describe('What runs on without a step while it gets thinner. Default outer (away from `toward`), center with bones'),
 	bones: z.boolean().optional().describe('A bone per segment, each inside the one before: for tails and tentacles that move'),
 	mirror: hidden,

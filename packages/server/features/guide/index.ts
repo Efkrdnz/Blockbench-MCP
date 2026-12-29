@@ -11,6 +11,8 @@ const TOPICS: Record<string, string> = { ...KINDS, reference: REFERENCE, mesh: M
 const MATERIALS: Record<string, Material> = { ...PAINT, ...CUTOUTS };
 
 const names = [...Object.keys(TOPICS), ...Object.keys(MATERIALS)] as [string, ...string[]];
+/** Characters in one answer. Some clients cut what is much longer. */
+const ROOM = 14_000;
 const PLATE = hex('#59616b'), INK = hex('#f2f2ee');
 
 /** Two swatches: the way to do it, and the reflex beside it. */
@@ -44,15 +46,23 @@ const guide = defineTool({
 	input: { topics: z.array(z.enum(names)).min(1).max(4).optional().describe('Left out: the list of topics') },
 	async run({ topics }) {
 		if (!topics) return { text: `Topics: ${Object.keys(TOPICS).join(', ')}.\nMaterials to paint: ${Object.keys(PAINT).join(', ')}.\nOutlines to draw: ${Object.keys(CUTOUTS).join(', ')}.`, next: 'Call bb_guide with up to 4 of them.' };
-		const images = topics.filter((name) => name in MATERIALS).map((name) => {
+		const noteOf = (name: string) => {
+			const material = MATERIALS[name];
+			return `${name.toUpperCase()}\n${material ? `${material.text}\nThe left swatch, dark to light a to ${String.fromCharCode(96 + material.ramp.length)}:\n${material.good.join('\n')}` : TOPICS[name]}`;
+		};
+		// Whole notes only: the end of a cut one holds what to do last, and nobody asks for it.
+		const shown: string[] = [], later: string[] = [], notes: string[] = [];
+		for (const name of new Set(topics)) {
+			const note = noteOf(name), used = notes.reduce((sum, text) => sum + text.length + 2, 0);
+			if (notes.length && used + note.length > ROOM) later.push(name);
+			else shown.push(name), notes.push(note);
+		}
+		const images = shown.filter((name) => name in MATERIALS).map((name) => {
 			const image = swatches(MATERIALS[name]);
 			return { mime: 'image/png', data: encodePng(image), width: image.width, height: image.height, label: `${name}: left like this, right the usual mistake` };
 		});
-		const text = topics.map((name) => {
-			const material = MATERIALS[name];
-			return `${name.toUpperCase()}\n${material ? `${material.text}\nThe left swatch, dark to light a to ${String.fromCharCode(96 + material.ramp.length)}:\n${material.good.join('\n')}` : TOPICS[name]}`;
-		}).join('\n\n');
-		return { text, images };
+		const text = notes.join('\n\n');
+		return { text, whole: true, images, ...(later.length ? { next: `Not in this answer, because it would be too long: ${later.join(', ')}. Call bb_guide with topics ${JSON.stringify(later)} for the rest.` } : {}) };
 	},
 });
 

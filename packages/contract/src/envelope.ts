@@ -30,6 +30,8 @@ export interface Envelope {
 	rev?: number;
 	/** The tool's own answer, already written for the AI. */
 	text?: string;
+	/** The text must not be shortened. */
+	whole?: boolean;
 	images?: Attachment[];
 	/** What this call did. */
 	changed?: Diff;

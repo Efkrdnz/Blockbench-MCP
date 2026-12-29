@@ -18,7 +18,7 @@ const ASIDE = [0, 0.05, -0.05];
 
 interface Segment {
 	name: string;
-	/** Whole pixels: along the curve, across it, and thick in the plane of the curve. */
+	/** Whole pixels, or halves where the target has them: along the curve, across it, and thick in the plane of the curve. */
 	length: number;
 	width: number;
 	depth: number;
@@ -53,7 +53,10 @@ export function closeBend(a: number, b: number, bend: number): { ahead: number; 
 
 /** Works out a bent, tapering row of boxes, or a blade, as ordinary bones and cubes. A blade that is too long is told what fits. */
 export function planChain(input: ChainInput, limits: Limits, order: 'XYZ' | 'ZYX', snaps: Snaps): ChainPlan {
-	const plan = drawChain(input, limits, order, snaps), { name, at, blade, sword } = input, asked = (blade ?? sword)?.length, { bounds } = limits;
+	const plan = drawChain(input, limits, order, snaps);
+	// Box UV rounds half pixels down. One row has one kind of UV.
+	if (plan.cubes.some(({ size }) => size.some((v) => Math.abs(v - Math.round(v)) > 1e-3))) for (const cube of plan.cubes) cube.box_uv = false;
+	const { name, at, blade, sword } = input, asked = (blade ?? sword)?.length, { bounds } = limits;
 	if (!asked || !bounds) return plan;
 	const over = (cubes: ChainPlan['cubes']) => Math.max(...cubes.flatMap(({ from, size }) => map3((i) => Math.max(bounds.min[i] - from![i], from![i] + size[i] - bounds.max[i]))));
 	const most = over(plan.cubes);
@@ -94,7 +97,7 @@ function drawChain(input: ChainInput, limits: Limits, order: 'XYZ' | 'ZYX', snap
 			const [x, y] = turned(corner, quarter);
 			return map3((k) => joint[k] + T[k] * x + N[k] * y + W[k] * ((side - 0.5) * width + aside));
 		});
-		return { from: tidy(map3((k) => Math.min(near[k], far[k]))), size: map3((k) => Math.round(Math.abs(near[k] - far[k]))) };
+		return { from: tidy(map3((k) => Math.min(near[k], far[k]))), size: map3((k) => round(Math.abs(near[k] - far[k]), 0.5)) };
 	};
 	const across = cross(t, n);
 	const root = (name: string, at: Flat, angle: number, back: number, low: number, high: number, width: number) => out.roots.push({
@@ -119,7 +122,7 @@ function drawChain(input: ChainInput, limits: Limits, order: 'XYZ' | 'ZYX', snap
 		return out;
 	}
 	if (blade) {
-		const boxes = shapeBlade(name, blade, step, snaps), count = { back: 0, edge: 0 };
+		const boxes = shapeBlade(name, blade, step, limits.halves, snaps), count = { back: 0, edge: 0 };
 		for (const { row, at, angle, length, low, high, thickness, shift } of boxes) {
 			const quarter = lying(angle), joint = tidy(place(at));
 			const label = `${name}_${row === 'edge' ? 'edge_' : ''}${++count[row]}`;
@@ -131,7 +134,7 @@ function drawChain(input: ChainInput, limits: Limits, order: 'XYZ' | 'ZYX', snap
 		return out;
 	}
 
-	const asked = input.segments!, segments = measure(input, asked, step, input.edge ?? (boned ? 'center' : 'outer'), snaps);
+	const asked = input.segments!, segments = measure(input, asked, step, input.edge ?? (boned ? 'center' : 'outer'), limits.halves, snaps);
 	connect(segments, boned, snaps);
 	let sum = 0;
 	const wanted = segments.map((_s, i) => round((sum += asked[i].bend ?? 0)));
@@ -186,13 +189,13 @@ function bladeAngles(lean: number, bend: number, length: number, step: number): 
 	// 90 degrees in three bends of 22.5, 45 and 22.5.
 	return Array.from({ length: bends + 1 }, (_, i) => round(lean + (step ? Math.round((units * i) / bends) * unit : Math.round((bend * i) / bends))));
 }
-function shapeBlade(name: string, asked: NonNullable<ChainInput['blade']>, step: number, snaps: Snaps): BladeBox[] {
+function shapeBlade(name: string, asked: NonNullable<ChainInput['blade']>, step: number, halves: boolean, snaps: Snaps): BladeBox[] {
 	const take = (field: 'length' | 'thickness' | 'tip' | 'bend' | 'lean', unit: number, least = -Infinity) => {
 		const got = unit ? Math.max(least, Math.round(asked[field] / unit) * unit) : asked[field];
 		if (got !== asked[field]) snaps.note(name, `blade.${field}`, asked[field], got);
 		return got;
 	};
-	const length = take('length', 1, 4), thickness = take('thickness', 1, 1), tip = take('tip', 1, 1), bend = take('bend', step, step), lean = take('lean', step), { width } = asked;
+	const length = take('length', 1, 4), thickness = take('thickness', halves ? 0.5 : 1, 1), tip = take('tip', 1, 1), bend = take('bend', step, step), lean = take('lean', step), { width } = asked;
 	for (const more of [0, 1, -1, 2, -2, 3]) {
 		const boxes = planBlade({ length: length + more, width, thickness, tip, angles: bladeAngles(lean, bend, length, step) });
 		if (!boxes) continue;
@@ -219,7 +222,7 @@ function steps(name: string, segments: readonly Segment[]): string[] {
 	return found.length ? [`${name}: its inner side has a step of up to ${round(Math.max(...found.map(({ step }) => step)), 0.1)} px at ${found.map((s) => s.name).join(', ')}. With \`blade\` instead of segments both outlines run on.`] : [];
 }
 
-function measure({ name, taper }: ChainInput, segments: NonNullable<ChainInput['segments']>, step: number, edge: 'outer' | 'center' | 'inner', snaps: Snaps): Segment[] {
+function measure({ name, taper }: ChainInput, segments: NonNullable<ChainInput['segments']>, step: number, edge: 'outer' | 'center' | 'inner', halves: boolean, snaps: Snaps): Segment[] {
 	const out: Segment[] = [];
 	const square = !segments.some((item) => item.depth);
 	let asked = 0;
@@ -228,7 +231,7 @@ function measure({ name, taper }: ChainInput, segments: NonNullable<ChainInput['
 		if (!before && !item.width) throw new ToolError('BAD_INPUT', `${name}: the first segment needs a width.`);
 		const label = item.name ?? (segments.length > 1 ? `${name}_${i + 1}` : name);
 		const whole = (field: string, value: number) => {
-			const got = Math.max(1, Math.round(value));
+			const got = Math.max(1, halves ? round(value, 0.5) : Math.round(value));
 			if (got !== value) snaps.note(label, field, value, got);
 			return got;
 		};

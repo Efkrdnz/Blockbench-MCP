@@ -54,7 +54,7 @@ const build = defineTool({
 		'- `chain` makes anything that bends and tapers, never place rotated cubes yourself. `segments` is one row of cubes: tail, horn, branch. `blade` is for fang, claw, sickle, tusk: both outlines run on without steps, in 6 to 10 cubes. `sword` is for every long blade, straight or curved: thick back, thin edge and a real point, {"name":"blade","at":[8,-1,8],"direction":"top","toward":"right","sword":{"length":33,"width":5,"upper":4,"curve":5.5}}.',
 		'- `repeat` on a cube or chain makes a row in one line: teeth, ribs, fingers, spines. `trim` gives a plate, door or lid a raised border.',
 		'- Build left_ parts and set mirror: true for the right ones.',
-		'- Sizes snap to whole pixels, positions to half pixels, angles to what the target can show. Every adjustment is reported.',
+		'- Sizes snap to whole pixels (chain segments to half pixels where angles are free), positions to half pixels, angles to what the target can show. Every adjustment is reported.',
 		'- replace: true reshapes parts that already exist and keeps their animations and textures.',
 		'Example: {"label":"leg and tusk","bones":[{"name":"left_leg","parent":"body","mirror":true}],"cubes":[{"name":"left_leg","bone":"left_leg","from":[-4,0,-2],"size":[4,6,4]}],"chain":[{"name":"left_tusk","bone":"jaw","at":[-3,8,-12],"direction":"front","toward":"top","taper":1,"segments":[{"length":4,"width":3},{"length":3,"bend":35},{"length":3,"bend":35}],"mirror":true}]}',
 	].join('\n'),
