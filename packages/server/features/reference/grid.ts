@@ -134,6 +134,15 @@ export function outline({ w, h, cover }: Sampled): Uint8Array {
 		}
 		if (!joined) break;
 	}
+	// One pixel that stands on a straight wall, or is missing in one, comes from where the grid happens to lie. Nobody would draw it.
+	for (const [wx, wy] of [[1, 0], [0, 1]]) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+		const wall = (side: number) => [-2, -1, 1, 2].every((n) => on(x + wx * n + wy * side, y + wy * n + wx * side)), free = (side: number) => [-2, -1, 0, 1, 2].every((n) => !on(x + wx * n + wy * side, y + wy * n + wx * side));
+		const row = [-2, -1, 1, 2].map((n) => on(x + wx * n, y + wy * n));
+		for (const side of [1, -1]) {
+			if (on(x, y) && row.every((v) => !v) && on(x + wy * side, y + wx * side) && wall(side) && share(x, y) < 0.85) out[y * w + x] = 0;
+			if (!on(x, y) && row.every(Boolean) && on(x + wy * side, y + wx * side) && free(-side) && share(x, y) > 0.1) out[y * w + x] = 1;
+		}
+	}
 	return out;
 }
 

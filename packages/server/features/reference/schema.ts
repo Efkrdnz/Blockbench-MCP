@@ -1,5 +1,6 @@
 import { stepLabel, vec3 } from '@bbmcp/contract/schemas';
 import { z } from '../../core/api.ts';
+import { FINISHES, type Finish } from './finish.ts';
 import { FORMS } from './relief.ts';
 
 const spot = z.tuple([z.number(), z.number()]);
@@ -10,6 +11,7 @@ export const referenceInput = {
 	kind: z.enum(['auto', 'picture', 'sprite']).default('auto').describe('sprite: pixel art, every pixel is kept exactly. picture: drawing, render or photo. auto finds out'),
 	size: z.number().int().min(6).max(160).optional().describe('Longer side of the thing in model pixels. Default from the level of detail in the brief and what the target allows. Sprites keep their own size'),
 	up: z.union([z.literal('auto'), z.literal('as_is'), z.strictObject({ from: spot, to: spot })]).optional().describe('What becomes upright. {from, to}: two picture points, e.g. from the pommel to the tip. auto (default) turns long things upright along their axis; as_is keeps the picture as it hangs'),
+	around: z.array(spot).min(3).max(80).optional().describe('For photos and any picture without a plain background: an outline around the thing in picture pixels, a little too wide rather than too tight. Everything outside is background. Look at the picture first and follow the thing closely, 12 to 40 points'),
 	empty: z.array(spot).max(20).optional().describe('Picture points that are background but were taken for the thing (a gap between claws)'),
 	solid: z.array(spot).max(20).optional().describe('Picture points that belong to the thing but were cut away (white parts on white)'),
 };
@@ -34,9 +36,11 @@ export const partInput = z.strictObject({
 	sharp: sides.optional().describe('blade: sides with a cutting edge, seen in the grid. Default both long sides. A sword with one edge has a thick back'),
 	bevel: z.number().int().min(1).max(12).optional().describe('blade: pixels from the cutting edge to the full depth, for a real wedge: depth 4, bevel 4 gives 1/2/3/4'),
 	turn: z.union([z.enum(['none', 'auto', 'follow']), z.number().min(-180).max(180)]).optional().describe('How slanted parts avoid stairs, for pictures only. follow: 2 to 4 boxes along the curve of a claw, horn, tail or arm, each thinner than the one before (default for spikes from detail "detailed" on, when they are long enough; if it looks like broken bars, take none). A number or auto: the whole part on its own pixel grid, clockwise in steps of 22.5 degrees, auto along its long side; for slanted things at least 4 px wide. none: pixels of the main grid'),
+	swell: z.number().min(1).max(2).optional().describe('With turn follow: larger than in the picture, from its root. Small models need their claws and horns too large, 1.3 to 1.6, or they end as stubs'),
 	over: z.number().int().min(1).max(4).optional().describe('Lies on top of what is behind it and stands out by this much on both sides: gem in a guard, scale, rivet. The way to relief: a brow, a scale, a ridge of a few pixels'),
 	ramp: z.string().regex(/^[a-z][a-z0-9_]{0,23}$/).optional().describe('Name of its colours. Parts of the same material share one name. A ramp that the palette has is used, else it is made from the picture'),
 	shades: z.number().int().min(2).max(7).optional().describe('Shades of a new ramp, default 5, 4 for small parts'),
+	finish: z.enum(Object.keys(FINISHES) as [Finish, ...Finish[]]).optional().describe(`How it is drawn. Sampled pixels look like a shrunken photo, so light and dark of the picture are redrawn as clear shapes. Default from the role: blade blade, mass, plate and gem planes, spike horn, grip round. ${Object.entries(FINISHES).map(([name, what]) => `${name}: ${what}`).join('. ')}`),
 	rows: z.array(z.string().min(1)).max(160).optional().describe('Your own pixels over the sampled ones, one string per row, starting at rows_at. 1 to 7: shade of its ramp, letters: palette, . keeps the pixel, _ empties it. A shade on an empty pixel fills it, so a part can also grow'),
 	rows_at: z.tuple([z.number().int(), z.number().int()]).optional().describe('Grid position of the first character of rows. grid: true prints it with each part. Default: top left corner of the part'),
 	streaks: z.enum(['remove', 'keep']).optional().describe('Lines of light on it, such as lightning: remove (default) paints the surface below, because bb_effect draws them in front. keep: painted glow such as runes and cracks'),

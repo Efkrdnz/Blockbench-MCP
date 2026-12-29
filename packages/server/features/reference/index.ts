@@ -31,7 +31,7 @@ const reference = defineTool({
 	title: 'Read a reference picture or sprite',
 	description: [
 		'Start here when the user gives a picture, a drawing or a 2D texture to turn into a model. It measures what you can only guess by looking: cuts the thing out of its background, separates the shine around it, turns it upright, lays model pixels over it, finds its materials with ramps, and lines of light such as lightning.',
-		'You get the picture with a ruler (is the cut right? fix it with empty, solid, up) and the thing on its grid. You are the one who sees what it is: name its parts on that grid for bb_trace.',
+		'You get the picture with a ruler (is the cut right? fix it with empty, solid, up; a photo needs around, an outline of the thing) and the thing on its grid. You are the one who sees what it is: name its parts on that grid for bb_trace.',
 		'- Things seen flat from one side (swords, tools, shields, wings, icons, sprites): bb_trace cuts them into parts, each with its own thickness.',
 		'- Bodies (creatures, blocks, machines): read sizes and proportions off the grid, build with bb_build, then bb_skin lays the picture over the sides it shows.',
 		'- bb_match compares the model with the picture. Do it after every step.',
@@ -48,6 +48,7 @@ const reference = defineTool({
 		const forced = input.kind === 'auto' ? before?.forced : true, kind = input.kind === 'auto' ? before?.kind : input.kind;
 		const reading = read(source, {
 			picture, ...(before ? { size: before.size, angle: before.angle, at: before.at } : {}), ...(forced ? { forced } : {}), ...(kind ? { kind } : {}),
+			...(input.around ?? before?.around ? { around: (input.around ?? before?.around)! } : {}),
 			empty: input.empty ?? before?.empty ?? [], solid: input.solid ?? before?.solid ?? [], parts: before?.parts ?? [], built: before?.built ?? {},
 		}, { size: input.size ?? before?.size ?? usualSize(snapshot, detail), up: input.up });
 		const changed = before && (before.size !== reading.note.size || Math.abs(before.angle - reading.note.angle) > 0.1);

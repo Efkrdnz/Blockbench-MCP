@@ -1,4 +1,5 @@
-import { apart, depthInside, groups, labOf, Sums, type Lab, type Source } from './picture.ts';
+import { materials } from './palette.ts';
+import { apart, depthInside, groups, holds, labOf, Sums, type Lab, type Source } from './picture.ts';
 
 export type Spot = readonly [number, number];
 export interface CutHints {
@@ -6,6 +7,8 @@ export interface CutHints {
 	empty?: readonly Spot[];
 	/** Points of the thing the tool took for background, e.g. a white patch. */
 	solid?: readonly Spot[];
+	/** A rough outline around the thing, for photos: what lies outside is background, whatever it shows. */
+	around?: readonly Spot[];
 	/** Pixel art: its background is one exact colour. Where it is not, the picture is a tile, all of it. */
 	exact?: boolean;
 }
@@ -33,6 +36,12 @@ export function cutOut(source: Source, hints: CutHints = {}): Cutout {
 	const { w, h, data } = source, lab = labOf(source), size = w * h;
 	const solid = new Uint8Array(size), glow = new Float32Array(size), out: Cutout = { source, lab, solid, glow, background: 'plain', holes: [], kept: [] };
 
+	if (hints.around?.length) {
+		out.background = 'busy';
+		traced(out, hints);
+		tidyUp(out);
+		return out;
+	}
 	let see = 0;
 	for (let i = 0; i < size; i++) if (data[i * 4 + 3] < 128) see++;
 	if (see > size * 0.02) {
@@ -132,6 +141,43 @@ const SHINE = 0.34;
 const HOLE = 0.055;
 function* pick(values: Float32Array, list: number[]) {
 	for (const i of list) yield values[i];
+}
+
+/**
+ * A photo has no plain background, so somebody has to say where the thing is. The outline may be drawn a little too wide: from there
+ * inwards, colours that the surroundings have and the thing has not are taken away, but never deep, because a red cup may stand on red wood.
+ */
+function traced({ source: { w, h }, lab, solid }: Cutout, { around = [], empty = [], solid: kept = [] }: CutHints): void {
+	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (holds(around, x + 0.5, y + 0.5)) solid[y * w + x] = 1;
+	const inner = depthInside(w, h, solid, false), outer = depthInside(w, h, Uint8Array.from(solid, (v) => 1 - v), false), deepest = inner.reduce((a, b) => (b < Infinity ? Math.max(a, b) : a), 0);
+	const list = (wanted: (i: number) => boolean) => [...solid.keys()].filter(wanted).map((i) => labAt(lab, i));
+	const centres = (colors: Lab[]) => materials(colors, { count: 5 }).flatMap(({ shades }) => shades);
+	const reach = Math.max(w, h) * 0.06, ground = centres(list((i) => outer[i] > 1 && outer[i] < reach)), own = centres(list((i) => inner[i] > deepest * 0.25));
+	const off = (color: Lab, all: readonly Lab[]) => all.reduce((least, one) => Math.min(least, apart(color, one)), Infinity);
+	const queue = [...solid.keys()].filter((i) => solid[i] && inner[i] < 1.5), seen = new Uint8Array(w * h), limit = Math.min(deepest * 0.3, Math.max(w, h) * 0.035);
+	if (ground.length && own.length) for (const i of queue) {
+		if (seen[i] || !solid[i] || inner[i] > limit) continue;
+		seen[i] = 1;
+		const color = labAt(lab, i);
+		if (off(color, ground) > off(color, own) * 0.8) continue;
+		solid[i] = 0;
+		for (const next of [i - 1, i + 1, i - w, i + w]) if (solid[next] && !seen[next]) queue.push(next);
+	}
+	// The grain of a table leaves a torn edge. A cut with scissors has none.
+	for (let round = 0; round < 3; round++) {
+		const before = solid.slice();
+		for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+			let n = 0;
+			for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) n += before[(y + dy) * w + x + dx];
+			solid[y * w + x] = Number(n > 12);
+		}
+	}
+	for (const [spots, value] of [[empty, 0], [kept, 1]] as const) for (const [x, y] of spots) {
+		const start = Math.round(y) * w + Math.round(x);
+		if (solid[start] === value) continue;
+		const same = groups(w, h, (i) => solid[i] !== value && apart(labAt(lab, i), labAt(lab, start)) < 0.07).find((g) => g.includes(start));
+		for (const i of same ?? []) solid[i] = value;
+	}
 }
 
 /** Crumbs that are not joined to the thing are sparks or dirt. */
