@@ -82,7 +82,7 @@ test.each(['java_block.1_21_1', 'geckolib4.item'])('%s: a sprite file becomes a 
 test('one trace is one undo step, and what the user changed since is not built over', async () => {
 	await start('geckolib4.item');
 	await rig.tool('bb_reference', { picture: 'axe.png' });
-	const before = without(await snapshot());
+	const before = without(await snapshot()), { palette } = (await snapshot()).meta;
 	await rig.tool('bb_trace', { parts: PARTS });
 	const after = without(await snapshot());
 	expect(after.cubes.length).toBeGreaterThan(5);
@@ -90,8 +90,19 @@ test('one trace is one undo step, and what the user changed since is not built o
 	expect(without(await snapshot())).toEqual(before);
 	await rig.tool('bb_undo', { direction: 'redo' });
 	expect(without(await snapshot())).toEqual(after);
-	// The notes of the last trace do not make it think that taken back parts are still there.
+	// What the trace wrote down goes with it: its parts, their order and its ramps. Neither the next trace nor the palette knows them any more.
 	await rig.tool('bb_undo');
+	const notes = async () => (await snapshot()).meta;
+	expect((await notes()).ext!.reference).toMatchObject({ parts: [] });
+	expect((await notes()).palette).toEqual(palette);
+	await rig.tool('bb_undo', { direction: 'redo' });
+	expect(((await notes()).ext!.reference as any).parts.length).toBeGreaterThan(1);
+	// The same when the user does it, and the brief that came later stays.
+	await rig.tool('bb_brief', { idea: 'a pick made for deep stone' });
+	await rig.bb.eval(() => Undo.undo());
+	expect((await notes()).ext!.reference).toMatchObject({ parts: [] });
+	expect((await notes()).brief!.idea).toBe('a pick made for deep stone');
+	await rig.tool('bb_context');
 	await rig.tool('bb_trace', { parts: PARTS });
 	expect((await snapshot()).cubes).toHaveLength(after.cubes.length);
 	await rig.user('Move', () => void (Cube.all[0].from[1] -= 1));

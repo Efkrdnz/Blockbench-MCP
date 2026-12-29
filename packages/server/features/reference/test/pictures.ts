@@ -84,13 +84,17 @@ type Point = [number, number];
 /** Filled polygons on white, the later ones on top, with soft edges as a drawing program makes them. */
 export function drawn(w: number, h: number, shapes: { points: Point[]; color: string }[]): Source {
 	const data = new Uint8Array(w * h * 4).fill(255);
-	const inside = (p: Point[], x: number, y: number) => p.reduce((odd, [ax, ay], i) => { const [bx, by] = p[(i + 1) % p.length]; return ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax ? !odd : odd; }, false);
+	/** Where the outline crosses a line. A point is inside when an odd number of them lies to its right. */
+	const crossings = (p: Point[], y: number) => p.flatMap(([ax, ay], i) => { const [bx, by] = p[(i + 1) % p.length]; return ay > y !== by > y ? [((bx - ax) * (y - ay)) / (by - ay) + ax] : []; });
 	for (const { points, color } of shapes) {
 		const n = parseInt(color.slice(1), 16), rgb = [n >> 16, (n >> 8) & 255, n & 255], xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
-		for (let y = Math.max(0, Math.floor(Math.min(...ys))); y < Math.min(h, Math.max(...ys)); y++) for (let x = Math.max(0, Math.floor(Math.min(...xs))); x < Math.min(w, Math.max(...xs)); x++) {
-			let part = 0;
-			for (const [dx, dy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) part += Number(inside(points, x + dx, y + dy)) / 4;
-			if (part) rgb.forEach((v, i) => (data[(y * w + x) * 4 + i] = Math.round(data[(y * w + x) * 4 + i] * (1 - part) + v * part)));
+		for (let y = Math.max(0, Math.floor(Math.min(...ys))); y < Math.min(h, Math.max(...ys)); y++) {
+			const rows = [0.25, 0.75].map((dy) => crossings(points, y + dy));
+			for (let x = Math.max(0, Math.floor(Math.min(...xs))); x < Math.min(w, Math.max(...xs)); x++) {
+				let part = 0;
+				for (const row of rows) for (const dx of [0.25, 0.75]) part += (row.filter((at) => x + dx < at).length % 2) / 4;
+				if (part) rgb.forEach((v, i) => (data[(y * w + x) * 4 + i] = Math.round(data[(y * w + x) * 4 + i] * (1 - part) + v * part)));
+			}
 		}
 	}
 	return { w, h, data };

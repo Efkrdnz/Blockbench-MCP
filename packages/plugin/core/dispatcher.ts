@@ -4,6 +4,7 @@ import type { ActiveCall, Core, Method, MethodContext } from './api.ts';
 import type { Journal } from './journal.ts';
 import { readMeta, writeMeta } from './meta.ts';
 import { sampleMotion } from './motion.ts';
+import { noteChange, ownStep } from './notes.ts';
 import { settleTextures } from './textures.ts';
 import { busyWith, transact } from './transact.ts';
 
@@ -119,6 +120,7 @@ export class Dispatcher {
 		const state = journal.of(project);
 		const seen = request.seen;
 		const pick = <T extends { name: string; uuid: string }>(items: readonly T[], ref: string, kind: string) => resolveRef(items, ref, kind);
+		const owner = `${client.id} ${request.tool ?? request.method}`;
 		return {
 			client,
 			tool: request.tool ?? request.method,
@@ -129,11 +131,15 @@ export class Dispatcher {
 				if (Project !== project) throw new ToolError('INTERNAL', 'The active project changed during the call.');
 				const doing = busyWith(this.#options.pointerDown());
 				if (doing) throw new ToolError('USER_BUSY', `The user started ${doing}. Nothing was changed.`, 'Wait a few seconds and call again.');
-				return this.#options.asAi(() => transact(journal, { client, seen }, options, edit));
+				const done = this.#options.asAi(() => transact(journal, { client, seen }, options, edit));
+				if (done.entry?.step) ownStep(done.entry.step, owner);
+				return done;
 			},
 			setMeta: (patch: Partial<ProjectMeta>, label: string) => {
 				if ('locks' in patch) throw new ToolError('LOCKED', 'Only the user can change locks.');
-				writeMeta(project, { ...readMeta(project), ...patch });
+				const before = readMeta(project);
+				writeMeta(project, { ...before, ...patch });
+				if (Project === project) noteChange(owner, before, readMeta(project));
 				journal.record({ actor: 'ai', client, label });
 			},
 			record: (label) => void journal.record({ actor: 'ai', client, label, textures: 'all' }),

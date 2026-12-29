@@ -6,6 +6,7 @@ import { Connection } from './connection.ts';
 import { Dispatcher } from './dispatcher.ts';
 import { Journal } from './journal.ts';
 import { installMeta, readMeta, writeMeta } from './meta.ts';
+import { moveNotes } from './notes.ts';
 import { repairAnimationUndo } from './undo.ts';
 import { expectReload, settleTextures, texturesOf } from './textures.ts';
 
@@ -114,8 +115,9 @@ function start(): () => void {
 		const textures = [...(data?.aspects?.textures ?? []), ...(data?.aspects?.layers ?? []).map((layer: any) => layer.texture)].map((t: any) => t?.uuid).filter(Boolean);
 		journal.record({ actor: 'user', label: step?.action ?? 'Edit', step, textures });
 	});
-	for (const event of ['undo', 'redo']) {
+	for (const event of ['undo', 'redo'] as const) {
 		listen(event, ({ entry }) => {
+			if (Project) moveNotes(Project as BB.Project, entry, event);
 			if (ai) return;
 			const project = Project;
 			const label = `${event === 'undo' ? 'Undo' : 'Redo'}: ${entry?.action ?? ''}`;
