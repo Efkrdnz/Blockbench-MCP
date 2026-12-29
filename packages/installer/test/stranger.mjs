@@ -215,7 +215,9 @@ if (isPublic) {
 	}
 	for (const address of new Set([...readme.matchAll(/\]\((https:[^)]+)\)/g)].map((match) => match[1]))) {
 		const answer = await fetch(address).catch((error) => ({ ok: false, status: error.message }));
-		check(`${address} opens`, answer.ok, `status ${answer.status}`);
+		// blockbench.net draws its pages in the browser and answers 404 for every address but the first one.
+		const drawn = answer.status === 404 && new URL(answer.url).host === 'blockbench.net' && (await answer.text()).includes('Blockbench');
+		check(`${address} opens`, answer.ok || drawn, `status ${answer.status}`);
 	}
 } else check('fetched only release files', asked.every((url) => ['/install.ps1', '/install.sh', '/Install-Blockbench-MCP.cmd', '/blockbench-mcp.mjs'].includes(url)), asked.join(' '));
 
