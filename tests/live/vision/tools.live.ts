@@ -132,7 +132,9 @@ test('works without the window being drawn', async () => {
 	await rig.bb.eval(() => {
 		const w = window as any;
 		w.__raf = w.requestAnimationFrame;
-		w.requestAnimationFrame = () => 0;
+		// Kept, not dropped: one of them is the loop that draws the window and refreshes the toolbars.
+		w.__held = [];
+		w.requestAnimationFrame = (then: FrameRequestCallback) => w.__held.push(then);
 		w.__draws = 0;
 		for (const kind of [WebGLRenderingContext, WebGL2RenderingContext]) {
 			for (const name of ['drawElements', 'drawArrays'] as const) {
@@ -155,8 +157,8 @@ test('works without the window being drawn', async () => {
 			const w = window as any;
 			for (const undo of w.__restore) undo();
 			w.requestAnimationFrame = w.__raf;
-			// The view's own loop has to be started again.
-			(window as any).animate?.();
+			for (const then of w.__held) w.requestAnimationFrame(then);
+			w.__held = [];
 		});
 	}
 });

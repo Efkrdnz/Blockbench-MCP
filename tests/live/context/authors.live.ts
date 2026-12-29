@@ -99,7 +99,11 @@ test('dragging a keyframe in the timeline', async () => {
 		clip.getBoneAnimator(head).select();
 		await new Promise((resolve) => setTimeout(resolve, 400));
 		const key = clip.getBoneAnimator(head).rotation.find((k: any) => k.time === 0);
-		const box = document.getElementById(key.uuid)!.getBoundingClientRect();
+		const mark = document.getElementById(key.uuid)!;
+		// The timeline stays scrolled from project to project.
+		for (let box: HTMLElement | null = mark; box; box = box.parentElement) box.scrollLeft = 0;
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		const box = mark.getBoundingClientRect();
 		return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 	});
 	try {
