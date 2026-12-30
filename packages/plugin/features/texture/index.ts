@@ -224,14 +224,15 @@ function lockedCubes(snapshot: Snapshot): Set<string> {
 }
 function withUv(cube: Cube, change: CubeUv): Cube {
 	const faces = structuredClone(cube.faces);
-	const offset = change.offset ?? cube.uvOffset, mirrorUv = change.mirror ?? cube.mirrorUv;
-	if (cube.boxUv) {
+	const offset = change.offset ?? cube.uvOffset, mirrorUv = change.mirror ?? cube.mirrorUv, boxUv = cube.boxUv && !change.perFace;
+	if (boxUv) {
 		const box = boxUvFaces(cube.to.map((v, i) => v - cube.from[i]) as Vec3, offset, mirrorUv, !!Format.box_uv_float_size);
 		for (const face of FACES) faces[face].uv = box[face];
 	} else for (const [face, uv] of Object.entries(change.faces ?? {})) faces[face as FaceName].uv = uv;
-	return { ...cube, uvOffset: offset, mirrorUv, faces };
+	return { ...cube, boxUv, uvOffset: offset, mirrorUv, faces };
 }
 function applyUv(cube: BB.Cube, change: CubeUv): void {
+	if (change.perFace) cube.setUVMode(false);
 	if (change.offset) cube.uv_offset = [...change.offset];
 	if (change.mirror !== undefined) cube.mirror_uv = change.mirror;
 	for (const [face, uv] of Object.entries(change.faces ?? {})) cube.faces[face as FaceName].uv = [...uv];
@@ -312,6 +313,8 @@ export interface UvReport {
 	shared: string[][];
 	problems: UvProblem[];
 	skipped?: string[];
+	/** Cubes that pack took out of box UV, because their size is not whole. */
+	perFace?: string[];
 }
 function report(snapshot: Snapshot, picture: Picture | undefined, only?: ReadonlySet<string>): UvReport {
 	const { uvWidth, uvHeight } = picture ?? snapshot.project;
@@ -329,7 +332,7 @@ function report(snapshot: Snapshot, picture: Picture | undefined, only?: Readonl
 			}),
 		})),
 		shared: sharedIslands(snapshot.cubes, uses).map((group) => group.map((cube) => cube.ref)),
-		problems: uvProblems(snapshot.cubes, sheet, uses),
+		problems: uvProblems(snapshot.cubes, sheet, uses, snapshot.project.optionalBoxUv),
 	};
 }
 
@@ -395,7 +398,10 @@ function runUv(params: UvParams, ctx: MethodContext): UvReport {
 	const uses = several ? usesPicture(before, picture) : (cube: Cube, face: FaceName) => cube.faces[face].enabled;
 	const locked = lockedCubes(before);
 	const named = params.parts?.length ? new Set(findParts(before, params.parts).map((part) => part.cube)) : null;
-	const cubes = named ? [...named] : before.cubes.filter((cube) => !locked.has(cube.uuid) && FACES.some((face) => uses(cube, face)));
+	const chosen = named ? [...named] : before.cubes.filter((cube) => !locked.has(cube.uuid) && FACES.some((face) => uses(cube, face)));
+	// Box UV rounds sizes, so a thin or slanted slice gets faces of no width. Such cubes are laid out face by face.
+	const loosened = new Map(params.action === 'pack' && before.project.optionalBoxUv ? chosen.filter(hasFraction).map((cube) => [cube, { ...cube, boxUv: false }]) : []);
+	const cubes = chosen.map((cube) => loosened.get(cube) ?? cube);
 	if (!cubes.length) throw new ToolError('BAD_INPUT', 'No cube is left to lay out: all are locked or show no texture.');
 
 	let size: Vec2, changes: CubeUv[], free: number | undefined, smaller: Vec2 | undefined;
@@ -409,23 +415,26 @@ function runUv(params: UvParams, ctx: MethodContext): UvReport {
 		const middle = before.project.format === 'java_block' ? 8 : 0;
 		const center = (cube: Cube) => (cube.from[0] + cube.to[0]) / 2 - middle;
 		for (const names of params.groups ?? []) {
-			const group = [...new Set(findParts(before, names).map((part) => part.cube))];
+			const group = [...new Set(findParts(before, names).map((part) => loosened.get(part.cube) ?? part.cube))];
 			const [first] = group;
 			const same = group.every((cube) => cube.boxUv === first.boxUv && cube.to.every((v, i) => Math.abs(v - cube.from[i] - (first.to[i] - first.from[i])) < 0.01));
 			if (!same) throw new ToolError('BAD_INPUT', `${group.map((cube) => cube.ref).join(', ')} cannot share an island: they differ in size.`);
 			groups.push(group.map((cube) => ({ uuid: cube.uuid, mirror: center(cube) * center(first) < 0 })));
 		}
+		const wasBox = (cube: Cube) => before.cubes.some((old) => old.uuid === cube.uuid && old.boxUv);
 		const grouped = new Set(groups.flat().map((entry) => entry.uuid));
 		const loose = cubes.filter((cube) => !grouped.has(cube.uuid));
 		if (params.share === 'mirrored') for (const [right, left] of mirrorPairs(loose, middle)) groups.push([{ uuid: right.uuid, mirror: false }, { uuid: left.uuid, mirror: true }]);
-		if (params.share === 'current') for (const group of sharedIslands(loose, uses)) groups.push(group.map((cube) => ({ uuid: cube.uuid, mirror: group[0].boxUv && cube.mirrorUv !== group[0].mirrorUv })));
+		if (params.share === 'current') for (const group of sharedIslands(loose, uses)) groups.push(group.map((cube) => ({ uuid: cube.uuid, mirror: wasBox(group[0]) && cube.mirrorUv !== group[0].mirrorUv })));
 		for (const group of groups) for (const { uuid } of group.slice(1)) copies.add(uuid);
 		const current: Vec2 = [before.project.uvWidth, before.project.uvHeight];
 		const painted = before.textures.some(isPainted);
 		if (several && params.size && (params.size[0] !== current[0] || params.size[1] !== current[1])) throw new ToolError('BAD_INPUT', `The UV space is ${current.join('x')} for all textures of this model and cannot change for one of them.`);
 		const masked = (list: readonly Cube[]) => list.map((cube) => ({ ...cube, faces: Object.fromEntries(FACES.map((face) => [face, { ...cube.faces[face], enabled: uses(cube, face) }])) as Cube['faces'] }));
-		const packed = pack({ cubes: masked(cubes), all: masked(before.cubes), groups, square: before.project.format === 'java_block', ...(params.size || several ? { size: params.size ?? current } : {}), ...(painted ? { prefer: current } : {}) });
+		const packed = pack({ cubes: masked(cubes), all: masked(before.cubes.map((cube) => loosened.get(cube) ?? cube)), groups, square: before.project.format === 'java_block', ...(params.size || several ? { size: params.size ?? current } : {}), ...(painted ? { prefer: current } : {}) });
 		({ size, cubes: changes, free, smaller } = packed);
+		const freed = new Set([...loosened.keys()].map((cube) => cube.uuid));
+		changes = changes.map((change) => (freed.has(change.uuid) ? { ...change, perFace: true } : change));
 	}
 
 	const resized = size[0] !== before.project.uvWidth || size[1] !== before.project.uvHeight;
@@ -444,6 +453,7 @@ function runUv(params: UvParams, ctx: MethodContext): UvReport {
 	const out = report(now, current, new Set(cubes.map((cube) => cube.uuid)));
 	if (free !== undefined) out.free = free;
 	if (smaller && !several) out.smaller = smaller;
+	if (loosened.size) out.perFace = [...loosened.keys()].map((cube) => cube.ref);
 	if (!named && locked.size) out.skipped = before.cubes.filter((cube) => locked.has(cube.uuid)).map((cube) => cube.ref);
 	return out;
 }
@@ -606,7 +616,7 @@ function runPaint(params: PaintParams, ctx: MethodContext): PaintReport {
 		const shining = readBitmap(liveTexture(mask));
 		if ([...touched].some((at) => readPixel(shining, at)[3])) notes.push(`Some of these pixels are also in the glow mask ${mask.ref}. Run bb_texture with action glow again so that it matches.`);
 	}
-	for (const cube of scene.cubes) if (hasFraction(cube)) notes.push(`${cube.ref} has a fractional size, so its paint does not line up exactly. Round it to whole pixels.`);
+	for (const cube of scene.cubes) if (hasFraction(cube)) notes.push(`${cube.ref} has a fractional size, so its paint does not line up exactly. ${scene.snapshot.project.optionalBoxUv ? 'bb_uv pack gives it per-face UV' : 'Round it to whole pixels'}.`);
 	const used = countColors(bitmap);
 	const overlaps = uvProblems([...scene.cubes, ...snapshot.cubes.filter((cube) => [...also].some((label) => label.startsWith(`${cube.ref}.`)))], sheet, scene.uses).filter((p) => p.kind === 'overlap').map((p) => p.message);
 	if (params.show !== false && touched.size) attachFaces(ctx, scene, bitmap, params.steps);

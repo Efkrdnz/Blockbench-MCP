@@ -41,8 +41,12 @@ export function sideSurface(side: Side, parts: readonly { surface: Surface; plot
 	const seen: { at: number; u: number; v: number; label: string; hidden: boolean; thin: boolean }[] = [], more: { at: number; u: number; v: number; label: string }[] = [];
 	const covered = (from: Vec3, way: Vec3) => form.blocked(from, way, FAR, only);
 	const behind = toward.map((v) => -v) as Vec3;
+	const best = new Map<string, number>();
+	for (const { plot } of parts) best.set(plot.cube.uuid, Math.max(best.get(plot.cube.uuid) ?? 0, Math.abs(dot(plot.out, toward))));
 	for (const { surface, plot } of parts) {
-		const facing = dot(plot.out, toward);
+		const real = dot(plot.out, toward);
+		// The front of a cube turned by 22.5 or 30 degrees shows a sliver to the left, but it is still its front. At 45 it belongs to both.
+		const facing = Math.abs(real) < 0.55 && best.get(plot.cube.uuid)! > Math.abs(real) + 0.01 ? 0 : real;
 		const size = plot.cube.to.map((v, i) => v - plot.cube.from[i]);
 		const thin = Math.min(...size) * density <= 1.01;
 		const wall = !!walls && Math.abs(facing) < 0.2, far = !!both && facing <= -0.2;

@@ -29,6 +29,8 @@ Everything that touches pixels happens here.
 - `light` moves pixels along their ramp. Run twice it darkens twice: undo first.
 - `light` on a whole `bb_paint` call reaches only pixels that got a new colour in it. Hand-drawn ones fall into contact shadow by one shade at most, so a drawing keeps its order.
 - `fringe` throws its shadow at once: paint and light what lies below first, thin out the shell before it.
+- `bb_uv pack` takes cubes with a size that is not whole out of box UV where the format allows both. Box UV rounds sizes down, so a slice of 0.4 got faces of no width. Formats with box UV only still ask for whole sizes.
+- With `side`, a face belongs to the side it looks at most. The front of a cube turned by 22.5 or 30 degrees is left out of `left` and `right`; at 45 degrees it belongs to both.
 - With `side`, an erased shell still lies in front and takes the paint: leave it out of `on` to draw on the part behind it.
 - Shells (inflate up to 1) cast no shadow and do not count as cover, because they are usually torn open.
 - The guide's recipes (`packages/server/features/guide/materials.ts`) name these steps. Change both together.

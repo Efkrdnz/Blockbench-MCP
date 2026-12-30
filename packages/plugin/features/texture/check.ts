@@ -9,12 +9,12 @@ export interface UvProblem {
 type Uses = (cube: Cube, face: FaceName) => boolean;
 
 /** Technical faults only. Islands that lie exactly on top of each other are shared on purpose. */
-export function uvProblems(cubes: readonly Cube[], sheet: Sheet, uses: Uses = () => true): UvProblem[] {
+export function uvProblems(cubes: readonly Cube[], sheet: Sheet, uses: Uses = () => true, optionalBoxUv = false): UvProblem[] {
 	const out: UvProblem[] = [];
 	const rects: { label: string; cube: Cube; x: number; y: number; w: number; h: number }[] = [];
 	for (const cube of cubes) {
 		const outside: string[] = [], off: string[] = [];
-		if (hasFraction(cube)) out.push({ kind: 'fraction', refs: [cube.ref], message: `${cube.ref}: box UV needs whole sizes, this cube is ${cube.to.map((v, i) => round(v - cube.from[i])).join('x')}. Paint would not line up. Round the size and use inflate for the rest` });
+		if (hasFraction(cube)) out.push({ kind: 'fraction', refs: [cube.ref], message: `${cube.ref}: box UV needs whole sizes, this cube is ${cube.to.map((v, i) => round(v - cube.from[i])).join('x')}. Paint would not line up. ${optionalBoxUv ? 'Action pack gives it per-face UV, which holds any size' : 'Round the size and use inflate for the rest'}` });
 		for (const face of FACES) {
 			if (!cube.faces[face].enabled || !uses(cube, face)) continue;
 			const [du, dv] = faceDensity(cube, face);
