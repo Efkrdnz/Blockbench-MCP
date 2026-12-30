@@ -69,6 +69,21 @@ describe('tiles', () => {
 	});
 });
 
+describe('sides', () => {
+	const faces = (side: Side, turn: number) => painter(model({ from: [-4, 0, -4], to: [4, 8, 4], rotation: [0, turn, 0] })).seenFrom(side, ['c1.all']).faces!.map((face) => face.split('.').at(-1)!).sort();
+	test('a cube turned a little keeps its front out of a drawing on its side', () => {
+		for (const turn of [0, 22.5, -22.5, 30]) {
+			expect(faces('left', turn)).toHaveLength(1);
+			expect(faces('right', turn)).toHaveLength(1);
+			expect(faces('left', turn)).not.toEqual(faces('front', turn));
+		}
+	});
+	test('at 45 degrees a face belongs to both sides', () => {
+		expect(faces('left', 45)).toHaveLength(2);
+		expect(faces('front', 45)).toHaveLength(2);
+	});
+});
+
 describe('material', () => {
 	test('drawings run on over cubes that lie in one plane', () => {
 		const one = model({ from: [0, 0, 0], to: [16, 10, 6] }), two = model({ from: [0, 0, 0], to: [7, 10, 6] }, { from: [7, 0, 0], to: [16, 10, 6] });

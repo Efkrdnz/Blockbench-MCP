@@ -27,6 +27,7 @@ function describeUv(report: UvReport, detail: boolean): string {
 	}
 	if (detail && report.cubes.length > shown) lines.push(`… ${report.cubes.length - shown} more cubes`);
 	if (report.shared.length) lines.push(`Share the same pixels: ${report.shared.map((group) => group.join(' = ')).join('; ')}`);
+	if (report.perFace?.length) lines.push(`${report.perFace.length} cube${report.perFace.length > 1 ? 's have' : ' has'} a size that is not whole, which box UV cannot hold, and now ${report.perFace.length > 1 ? 'have' : 'has'} per-face UV: ${list(report.perFace, 6)}. The shape is unchanged`);
 	if (report.skipped?.length) lines.push(`Locked by the user, left in place: ${list(report.skipped)}`);
 	if (report.problems.length) lines.push('Problems:', ...report.problems.slice(0, 12).map((p) => `  ${p.message}`), ...(report.problems.length > 12 ? [`  … ${report.problems.length - 12} more`] : []));
 	else lines.push(`${report.cubes.length} cubes laid out. No overlaps, everything inside the texture, one texture pixel per model pixel.${detail ? '' : ' Exact places: action view.'}`);
@@ -38,7 +39,7 @@ const uv = defineTool({
 	title: 'Lay out UVs',
 	description: [
 		'Decides which texture pixels each face shows. Do it when the shape is settled and before painting. Paint that exists moves along with pack.',
-		'pack: gives every cube its own place at one texture pixel per model pixel, in the smallest texture that fits. share "mirrored" lets left/right twins use one drawing (vanilla does this for arms and legs; it saves space but then both sides look the same).',
+		'pack: gives every cube its own place at one texture pixel per model pixel, in the smallest texture that fits. Cubes with sizes such as 0.4 or 2.5 leave box UV for per-face UV where the format allows it: do not round a shape for its UV. share "mirrored" lets left/right twins use one drawing (vanilla does this for arms and legs; it saves space but then both sides look the same).',
 		'project: block models only. Each face takes the part of a 16x16 picture that lies behind it, like vanilla stairs or slabs, so an ordinary block texture fits.',
 		'trim: block and item models only. Switches off every face that other cubes cover completely; do it before pack. set: exact values for single cubes or faces. view: the current layout and its faults.',
 	].join('\n'),

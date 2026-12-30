@@ -71,6 +71,53 @@ test('pack into a bigger texture resizes the picture, and undo brings the small 
 	expect((await shot('grow-undo')).equals(picture)).toBe(true);
 });
 
+test.each(['geckolib4.item', 'geckolib4.entity'])('%s: pack gives cubes with broken sizes per-face UV and leaves their shape alone', async (target) => {
+	await rig.tool('bb_project', { action: 'new', name: 'blade', target, texture_size: [64, 64] });
+	await rig.tool('bb_build', { label: 'blade', exact: true, cubes: [
+		{ name: 'grip', from: [-1, 0, -1], size: [2, 6, 2] },
+		{ name: 'slice', from: [-2, 6, -0.2], size: [4.3, 5, 0.4], pivot: [0, 6, 0], rotation: [0, 0, 17.5] },
+		{ name: 'thorn_a', from: [1.5, 1, -0.25], size: [2.5, 0.6, 0.5] },
+		{ name: 'thorn_b', from: [-4, 1, -0.25], size: [2.5, 0.6, 0.5] },
+	] });
+	const before = await read();
+	expect(before.cubes.every((cube) => cube.boxUv)).toBe(true);
+	expect((await rig.tool('bb_uv', { action: 'view' })).text).toMatch(/Action pack gives it per-face UV/);
+	const { text } = await rig.tool('bb_uv', { action: 'pack', share: 'mirrored' });
+	expect(text).toMatch(/3 cubes have a size that is not whole/);
+	expect(text).not.toMatch(/Round|Problems/);
+	const after = await read();
+	const by = (snapshot: Snapshot, name: string) => snapshot.cubes.find((cube) => cube.name === name)!;
+	expect(after.cubes.map((cube) => [cube.name, cube.boxUv])).toEqual([['grip', true], ['slice', false], ['thorn_a', false], ['thorn_b', false]]);
+	for (const cube of after.cubes) {
+		const { from, to, rotation } = by(before, cube.name);
+		expect([cube.from, cube.to, cube.rotation]).toEqual([from, to, rotation]);
+		for (const face of FACES) {
+			const [x1, y1, x2, y2] = cube.faces[face].uv;
+			expect(Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1))).toBeGreaterThan(0.2);
+		}
+	}
+	const [a, b] = [by(after, 'thorn_a').faces.north.uv, by(after, 'thorn_b').faces.north.uv];
+	expect(b).toEqual([a[2], a[1], a[0], a[3]]);
+	await rig.tool('bb_undo');
+	expect((await read()).cubes).toEqual(before.cubes);
+	await rig.tool('bb_undo', { direction: 'redo' });
+	expect((await read()).cubes).toEqual(after.cubes);
+});
+
+test('paint on a cube stays in place when pack takes it out of box UV', async () => {
+	await rig.tool('bb_project', { action: 'new', name: 'slab', target: 'geckolib4.item', texture_size: [32, 32] });
+	await rig.tool('bb_build', { label: 'slab', cubes: [{ name: 'slab', from: [-3, 0, -2], size: [6, 5, 3] }] });
+	await rig.tool('bb_uv', { action: 'pack', size: [32, 32] });
+	await rig.tool('bb_texture', { action: 'create', name: 'slab', color: '#806040' });
+	await rig.tool('bb_paint', { label: 'marks', steps: [{ op: 'dots', on: 'slab.north', color: '#ff0000', points: [[0, 0], [2, 3]] }, { op: 'dots', on: 'slab.east', color: '#00ff00', points: [[0, 1]] }] });
+	const before = faces(await read());
+	await rig.tool('bb_edit', { label: 'wider', exact: true, change: [{ ref: 'slab', size: [6.5, 5, 3] }] });
+	expect((await rig.tool('bb_uv', { action: 'pack', size: [32, 32] })).text).toMatch(/1 cube has a size/);
+	const after = faces(await read());
+	for (const face of ['slab.east', 'slab.west']) expect(after[face]).toEqual(before[face]);
+	expect(after['slab.north'].match(/255,0,0,255/g)).toHaveLength(2);
+});
+
 test('mirrored twins share one drawing and look like mirror images', async () => {
 	await rig.open('creature');
 	const { text } = await rig.tool('bb_uv', { action: 'pack', share: 'mirrored' });

@@ -80,6 +80,8 @@ export interface CubeUv {
 	/** Box UV cubes. */
 	offset?: Vec2;
 	mirror?: boolean;
+	/** Leaves box UV first. */
+	perFace?: boolean;
 	/** Other cubes. */
 	faces?: Partial<Record<FaceName, Vec4>>;
 }
