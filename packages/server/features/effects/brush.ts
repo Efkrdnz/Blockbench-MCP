@@ -84,24 +84,3 @@ export function trace(points: readonly Vec2[]): { x: number; y: number; t: numbe
 	}
 	return out;
 }
-
-/** A tongue: thick near its root, pointed at its tip. Widths in pixels at the root, the middle and the tip. */
-export function tongue(layer: Layer, points: readonly Vec2[], widths: readonly number[], hot: number): void {
-	const line: { x: number; y: number; r: number }[] = [];
-	const steps = 24;
-	for (let k = 0; k <= steps; k++) {
-		const t = (k / steps) * (points.length - 1), i = Math.min(points.length - 2, Math.floor(t)), f = t - i;
-		const s = (k / steps) * (widths.length - 1), j = Math.min(widths.length - 2, Math.floor(s));
-		line.push({ x: points[i][0] + (points[i + 1][0] - points[i][0]) * f, y: points[i][1] + (points[i + 1][1] - points[i][1]) * f, r: (widths[j] + (widths[j + 1] - widths[j]) * (s - j)) / 2 });
-	}
-	const reach = Math.max(...line.map(({ r }) => r)) + 1;
-	const [x1, x2] = [Math.min(...line.map((p) => p.x)) - reach, Math.max(...line.map((p) => p.x)) + reach], [y1, y2] = [Math.min(...line.map((p) => p.y)) - reach, Math.max(...line.map((p) => p.y)) + reach];
-	for (let y = Math.floor(y1); y <= y2; y++) for (let x = Math.floor(x1); x <= x2; x++) {
-		let deep = -Infinity;
-		for (const p of line) deep = Math.max(deep, p.r - Math.hypot(x + 0.5 - p.x, y + 0.5 - p.y));
-		if (deep > 0) layer.put(x, y, deep > hot * 2 ? 3 : deep > hot ? 2 : 1);
-	}
-	// The last pixels are thinner than one.
-	const tip = line.filter(({ r }) => r < 0.75);
-	for (const p of tip) if (p.r > 0.12) layer.put(p.x, p.y, 1);
-}

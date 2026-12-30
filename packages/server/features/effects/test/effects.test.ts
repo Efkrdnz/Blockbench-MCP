@@ -6,6 +6,7 @@ import { applied } from '../../modeling/test/help.ts';
 import { limitsOf } from '../../modeling/snap.ts';
 import { z } from '../../../core/api.ts';
 import { inside, measure } from '../body.ts';
+import { SPREAD } from '../gas.ts';
 import { animate, type Style } from '../kinds.ts';
 import { planEffects } from '../plan.ts';
 import { input, KINDS } from '../schema.ts';
@@ -25,8 +26,9 @@ const beast = (make = gecko) => with_(make({
 
 function planes(snapshot: Snapshot, style: Partial<Style> = {}, reach = 5, fine = 1): { plane: Plane; frames: Uint8Array[] }[] {
 	const body = measure(snapshot, ['*'], undefined);
-	return around(body, reach, style.kind !== 'aura', 6, { limits: limitsOf(snapshot), fine, order: snapshot.project.eulerOrder })
-		.map((plane, i) => ({ plane, frames: animate(plane, { kind: 'electric', strength: 'normal', frames: 8, reach: reach * fine, flow: [0, -1], courses: [], seed: `s${i}`, ...style }) }));
+	const burns = style.kind === 'aura' || style.kind === 'flame' ? { flow: [0, 1, 0] as Vec3, spread: reach * SPREAD, lee: style.kind === 'aura' } : undefined;
+	return around(body, reach, !burns, 6, { limits: limitsOf(snapshot), fine, order: snapshot.project.eulerOrder }, burns)
+		.map((plane, i) => ({ plane, frames: animate(plane, { kind: 'electric', strength: 'normal', frames: 8, seconds: 0.8, reach: reach * fine, flow: [0, -1], courses: [], seed: `s${i}`, ...style }) }));
 }
 const spots = ({ plane, frames }: { plane: Plane; frames: Uint8Array[] }) => frames.flatMap((frame, f) => [...frame].flatMap((level, i) => (level ? [{ f, level, x: i % plane.w, y: Math.floor(i / plane.w), at: pointAt(plane, (i % plane.w) + 0.5, Math.floor(i / plane.w) + 0.5) }] : [])));
 
@@ -80,11 +82,70 @@ test('a strike has a bright core with a coloured side, and dies out in pieces', 
 	expect(levels[2]).toBeGreaterThan(levels[3] * 0.5);
 	expect(levels[1]).toBeGreaterThan(20);
 });
+/* ---------- fire ---------- */
+
+/** The blade without the borders of a block. */
+const free = () => with_(gecko({ cubes: steps }));
+test('fire on a blade is held at both edges, by two sheets each that lean to opposite sides', () => {
+	const sheets = planes(free(), { kind: 'flame', frames: 16, seconds: 1.6 }, 6);
+	expect(sheets.map(({ plane }) => plane.role)).toEqual(['lean', 'lean', 'lean', 'lean']);
+	const sides_: number[] = [];
+	for (const one of sheets) {
+		const all = spots(one), low = all.filter(({ at }) => Math.abs(at[2] - 8) < 1.2), z = all.map(({ at }) => at[2] - 8);
+		// It starts at the edge, in the middle of the blade, and ends in front of it or behind it.
+		expect(low.length).toBeGreaterThan(100);
+		expect(Math.max(...z.map(Math.abs))).toBeGreaterThan(2);
+		sides_.push(Math.sign(z.reduce((sum, v) => sum + v, 0)));
+	}
+	expect([...sides_].sort()).toEqual([-1, -1, 1, 1]);
+	// A blade that lies flat burns upwards only.
+	const lying = with_(gecko({ cubes: [cube(1, 'bar', { from: [-10, 4, 7], to: [20, 10, 9] })] }));
+	expect(planes(lying, { kind: 'flame' }, 6)).toHaveLength(2);
+	expect(planes(lying, { kind: 'aura' }, 6)).toHaveLength(4);
+});
+test('fire is broad and bright at its root and thin and dark at its end, not a cord of one width', () => {
+	const bar = with_(gecko({ cubes: [cube(1, 'bar', { from: [-20, 0, 7], to: [20, 4, 9] })] }));
+	for (const fine of [1, 2]) for (const one of planes(bar, { kind: 'flame', frames: 16, seconds: 1.6 }, 8, fine)) {
+		const rows = new Map<number, number>(), heights = [0, 0, 0, 0, 0, 0].map(() => [0, 0]);
+		for (const { level, at } of spots(one)) {
+			const up = Math.floor((at[1] - 4) / 3);
+			rows.set(up, (rows.get(up) ?? 0) + 1);
+			heights[level] = [heights[level][0] + at[1], heights[level][1] + 1];
+		}
+		const [first, second, third, fourth] = [0, 1, 2, 3].map((row) => rows.get(row) ?? 0), mean = heights.map(([sum, n]) => sum / n);
+		expect(first + second).toBeGreaterThan((third + fourth) * 2);
+		expect(third).toBeGreaterThan(fourth);
+		expect(mean[5]).toBeLessThan(mean[3]);
+		expect(mean[3]).toBeLessThan(mean[1]);
+	}
+});
+test('fire moves without a jump where the loop closes', () => {
+	const [{ frames }] = planes(free(), { kind: 'flame', frames: 16, seconds: 1.6 }, 6);
+	const change = frames.map((frame, f) => frame.reduce((sum, level, i) => sum + Number(level !== frames[(f + 1) % 16][i]), 0)), inside_ = change.slice(0, 15);
+	expect(change[15]).toBeLessThan(Math.max(...inside_) * 1.15);
+	expect(Math.min(...change)).toBeGreaterThan(20);
+});
+test('at the border of the format fire goes out instead of being cut', () => {
+	for (const { plane, frames } of planes(with_(block({ cubes: steps.slice(0, 4) })), { kind: 'flame', frames: 16, seconds: 1.6 }, 8)) {
+		if (!plane.ends[2]) continue;
+		const row = (y: number) => frames.reduce((sum, frame) => sum + frame.subarray(y * plane.w, (y + 1) * plane.w).filter(Boolean).length, 0);
+		expect(row(0)).toBeLessThan(row(6) * 0.6);
+	}
+});
 test('an aura goes with the flow and stays within its reach', () => {
-	const [rim] = planes(blade(), { kind: 'aura' }, 6);
-	const all = spots(rim), top = all.filter(({ at }) => at[1] > 30).length, below = all.filter(({ at }) => at[1] < 0).length;
+	const all = planes(free(), { kind: 'aura', frames: 16, seconds: 1.6 }, 6).flatMap(spots), top = all.filter(({ at }) => at[1] > 30).length, below = all.filter(({ at }) => at[1] < 0).length;
 	expect(top).toBeGreaterThan(below * 2);
-	expect(all.every(({ at }) => at[1] <= 32 && at[1] > -8)).toBe(true);
+	expect(all.every(({ at }) => at[1] <= 30 + 6 * SPREAD + 1 && at[1] > -8)).toBe(true);
+});
+test('a line burns by itself: a ribbon to the side of the flow, a ring outwards on one plane', () => {
+	const ring = Array.from({ length: 9 }, (_, i): Vec3 => [8 + Math.cos((i * Math.PI) / 4) * 8, 12 + Math.sin((i * Math.PI) / 4) * 8, 8]);
+	const ask = (points: Vec3[], kind: 'flame' | 'aura') => planEffects(with_(gecko({ cubes: [] })), parse({ effects: [{ name: 'fire', kind, courses: [{ points }], reach: 5 }] }));
+	expect(ask(ring, 'aura').scene.create).toHaveLength(1);
+	expect(ask([[0, 8, 8], [8, 12, 8], [16, 8, 8]], 'flame').scene.create).toHaveLength(2);
+	const { picture } = ask(ring, 'aura').sprites[0], middle = (Math.floor(picture.h / 2) * picture.w + Math.floor(picture.w / 2)) * 4;
+	expect(picture.w).toBeGreaterThan(20);
+	expect([picture.data, ...picture.more!].every((frame) => !frame[middle + 3])).toBe(true);
+	expect(() => planEffects(blade(), parse({ effects: [{ name: 'fire', kind: 'flame', around: ['*'], courses: [{ points: ring }] }] }))).toThrow(/either around or courses/);
 });
 test('what stands on the ground has no effect below it, also when its bone is turned', () => {
 	const snapshot = beast();
@@ -179,7 +240,7 @@ test('entities of the game itself: one picture per frame, one painted side, whol
 	expect(() => planEffects(model, parse({ effects: [{ name: 'fog', kind: 'smoke', around: ['body'] }] }))).toThrow(/either all of them glow or none/);
 });
 test('a second effect steps aside from the planes of the first', () => {
-	const first = after(blade(), { effects: [{ ...zap, name: 'glow', kind: 'aura' }] });
+	const first = after(blade(), { effects: [{ ...zap, name: 'glow', kind: 'sparks' }] });
 	const both = after(first, { effects: [zap] }), rims = both.cubes.filter(({ name }) => /_1$/.test(name) && !name.startsWith('blade'));
 	expect(new Set(rims.map(({ from }) => from[2])).size).toBe(2);
 });
@@ -213,6 +274,6 @@ test('says what is missing', () => {
 	expect(refuse({ kind: 'aura', at: [0, 0, 0] })).toThrow(/needs a body/);
 	expect(refuse({ around: ['sword'] })).toThrow(/No cube or bone matches/);
 	expect(refuse({ kind: 'slash', around: ['blade_0'] })).toThrow(/stands by itself/);
-	expect(refuse({ kind: 'flame', around: ['blade_0'], courses: [{ points: [[0, 0, 0], [0, 9, 0]] }] })).toThrow(/courses belong to electric/);
+	expect(refuse({ kind: 'sparks', around: ['blade_0'], courses: [{ points: [[0, 0, 0], [0, 9, 0]] }] })).toThrow(/courses belong to electric/);
 	expect(() => planEffects({ ...beast(), textures: [] }, parse({ effects: [{ ...zap, around: ['body'] }] }))).toThrow(/no texture yet/);
 });

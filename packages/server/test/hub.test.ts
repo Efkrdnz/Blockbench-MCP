@@ -102,6 +102,17 @@ test('Blockbench closing in the middle of a call is an answer, not a hang', asyn
 	expect(await call).toMatchObject({ ok: false, error: { code: 'NO_BLOCKBENCH', next: expect.stringContaining('bb_context') } });
 });
 
+test('textures that are too large to send are named, instead of a window that seems to have closed', async () => {
+	open.push(await Hub.listen(port, TOKEN, 1024 * 1024));
+	const client = link('ai'), window = await raw(plugin());
+	await client.ready();
+	window.socket.on('message', (data) => {
+		const message = decode(data.toString());
+		if (message.t === 'req') window.socket.send(encode({ t: 'res', id: message.id, ok: true, result: 1, files: [{ mime: 'x/y', data: new Uint8Array(2 * 1024 * 1024) }] }));
+	});
+	expect(await client.request({ instance: 'window-1', method: 'x.large', params: {} })).toMatchObject({ ok: false, error: { message: expect.stringContaining('too large'), next: expect.stringContaining('Fewer frames') } });
+});
+
 test('without Blockbench the message says why', async () => {
 	const client = link('ai', 200);
 	await until(() => client.hosting);

@@ -1,5 +1,6 @@
 import type { Vec2 } from '@bbmcp/contract';
-import { dice, jagged, Layer, tongue, trace, type Dice } from './brush.ts';
+import { dice, jagged, Layer, trace, type Dice } from './brush.ts';
+import { burn, type Root } from './gas.ts';
 import type { EffectKind, Strength } from './schema.ts';
 import type { Plane } from './sheets.ts';
 
@@ -7,6 +8,8 @@ export interface Style {
 	kind: EffectKind;
 	strength: Strength;
 	frames: number;
+	/** How long all frames together play. */
+	seconds: number;
 	/** Plane pixels. */
 	reach: number;
 	/** On this plane, y down. */
@@ -33,13 +36,13 @@ const between = (roll: Dice, low: number, high: number) => low + (high - low) * 
 /** Every frame of an effect on one plane. */
 export function animate(plane: Plane, style: Style): Uint8Array[] {
 	const { w, h, role } = plane;
-	const closed = plane.block.map((v, i) => Number(v || ((role === 'rim' || role === 'spine') && plane.shape[i])));
+	const closed = plane.block.map((v, i) => Number(v || (role !== 'free' && role !== 'skin' && plane.shape[i])));
 	const layers = Array.from({ length: style.frames }, () => new Layer(w, h, closed));
 	const roll = dice(style.seed);
 	const edges = role === 'free' || role === 'skin' ? [] : outline(plane);
 	const scene: Scene = { plane, style, layers, roll, edges };
 	if (style.kind === 'electric') electric(scene);
-	else if (style.kind === 'aura' || style.kind === 'flame') edges.length ? tongues(scene) : fire(scene);
+	else if (style.kind === 'aura' || style.kind === 'flame') style.courses.length ? alight(scene) : edges.length ? tongues(scene) : fire(scene);
 	else if (style.kind === 'sparks') sparks(scene);
 	else if (style.kind === 'smoke') smoke(scene);
 	else slash(scene);
@@ -207,70 +210,57 @@ function middle(shape: Uint8Array, w: number, h: number): Middle | null {
 	};
 }
 
-/* ---------- tongues ---------- */
+/* ---------- fire ---------- */
 
-/** Energy that licks off an outline: tongues grow, lean with the flow, tear off and shrink. A broken rim holds them together. */
-function tongues(scene: Scene): void {
-	const { plane: { role, fine, w, h, shape, grounded }, style, layers, roll, edges } = scene, by = BY[style.strength], hot = style.kind === 'flame';
-	const [fx, fy] = style.flow, flows = Math.hypot(fx, fy);
-	// Nothing starts on the lee side: it would have to go through the body.
-	const roots = edges.filter(({ nx, ny }) => nx * fx + ny * fy > (hot ? 0.1 : -0.45) * Math.max(0.2, flows));
-	if (!roots.length) return;
-	const wide = clamp(style.reach * (hot ? 0.95 : 0.62), 2 * fine, 7 * fine), slots = clamp(Math.round((roots.length / wide) * 0.62 * by), 2, 40);
-	const order = Array.from({ length: slots }, (_, i) => (i * 7) % slots);
-	lives(scene, slots, style.frames, (slot) => {
-		// Spread over the outline, never evenly.
-		const own = order[slot] ?? slot, root = roots[Math.floor((((own + between(roll, 0.1, 0.9)) / slots) * roots.length) % roots.length)];
-		let [dx, dy] = [root.nx * 0.55 + fx * 1.1, root.ny * 0.55 + fy * 1.1];
-		const long = Math.hypot(dx, dy) || 1, high = style.reach * between(roll, 0.65, 1.35), thick = wide * between(roll, 0.7, 1.2), sway = between(roll, -0.5, 0.5);
-		[dx, dy] = [dx / long, dy / long];
-		return (layer, age) => {
-			const grown = Math.min(1, age / 0.4), gone = Math.max(0, (age - 0.55) / 0.45);
-			const from = high * (gone * 0.75) - fine, to = high * (0.3 + 0.7 * grown + gone * 0.35), bend = sway * high * (0.4 + age);
-			const point = (s: number): Vec2 => [root.x + dx * (from + (to - from) * s) - dy * bend * s * s, root.y + dy * (from + (to - from) * s) + dx * bend * s * s];
-			const size = thick * (0.45 + 0.55 * grown) * (1 - gone * 0.75);
-			tongue(layer, [0, 0.33, 0.66, 1].map(point), gone > 0 ? [size * 0.4, size, size * 0.55, 0.1] : [size, size * 0.85, size * 0.5, 0.1], (hot ? 0.62 : 0.8) * fine);
-		};
+/** Energy or fire that licks off an outline. */
+function tongues({ plane: { role, fine, w, h, shape, grounded, fuel, ends }, style, layers, roll, edges }: Scene): void {
+	const flame = style.kind === 'flame', [fx, fy] = style.flow, flows = Math.max(0.2, Math.hypot(fx, fy));
+	const roots = edges.map((edge): Root => {
+		const lee = (edge.nx * fx + edge.ny * fy) / flows;
+		// Fire does not burn downwards. Energy does, but less, and not under something that stands on the ground.
+		return { ...edge, fuel: fuel && !fuel[Math.floor(edge.y) * w + Math.floor(edge.x)] ? 0 : lee > -0.35 ? 1 : flame || grounded ? 0 : 0.6 };
 	});
-	// The rim: next to the body, with gaps that wander along it. On a plane across the body it would be a stripe over the flat side.
-	if (role === 'spine') return;
-	const near = (x: number, y: number, r: number) => { for (let k = 1; k <= r; k++) for (const [a, b] of [[k, 0], [-k, 0], [0, k], [0, -k]]) if (x + a >= 0 && y + b >= 0 && x + a < w && y + b < h && shape[(y + b) * w + x + a]) return true; return false; };
-	const [p1, p2, p3] = [roll() * 6.28, roll() * 6.28, roll() * 6.28];
-	layers.forEach((layer, f) => {
-		const turn = (f / layers.length) * Math.PI * 2;
-		for (const { x, y, nx, ny } of edges) {
-			const wave = Math.sin((x * 0.42) / fine + p1 + turn) + Math.sin((y * 0.37) / fine + p2 - turn) + Math.sin(((x + y) * 0.23) / fine + p3 + turn * 2);
-			const lee = nx * fx + ny * fy < -0.45 * Math.max(0.2, flows);
-			if (wave < (lee ? (grounded ? 9 : 1) : -0.7) - (by - 1) * 0.4) continue;
-			for (let k = 0; k < fine; k++) layer.put(x + nx * k, y + ny * k, wave > 0.7 || hot ? 2 : 1);
-			if (wave > 1.3 && near(Math.floor(x), Math.floor(y), 1)) layer.put(x + nx * fine, y + ny * fine, 1);
-		}
+	burn(layers, roots, (x, y) => x >= 0 && y >= 0 && x < w && y < h && !!shape[y * w + x], {
+		reach: style.reach, fine, flow: style.flow, seconds: style.seconds, by: BY[style.strength], ends, roll,
+		// Across a body a low fire along the whole edge would be a stripe over its flat side.
+		...(flame ? { low: role === 'spine' ? 0.25 : 0.42, apart: 2, wide: 0.8, split: 0.25, hot: 1 } : { low: role === 'spine' ? 0 : 0.28, apart: 1.9, wide: 0.7, split: 0.3, hot: 0.95 }),
 	});
 }
 
-/** Fire that stands by itself: a few tongues that never leave, and licks that tear off. */
-function fire(scene: Scene): void {
-	const { plane: { fine, w, h, origin }, style, layers, roll } = scene, by = BY[style.strength];
-	const foot = Math.min(h, origin[1]), wide = w * 0.8, high = foot * 0.92;
-	const count = clamp(Math.round(3 * (0.7 + by * 0.3)) + (w > 14 * fine ? 1 : 0), 2, 6), two = Math.PI * 2;
-	const own = Array.from({ length: count }, (_, i) => {
-		const x = ((i + 0.5) / count - 0.5) * wide * 0.72 + between(roll, -0.06, 0.06) * w;
-		return { x, high: high * (1 - Math.abs(x / wide) * 1.25) * between(roll, 0.72, 0.95), thick: (wide / count) * between(roll, 1.5, 2), a: roll() * two, b: roll() * two, turns: roll() < 0.5 ? 1 : 2 };
-	});
-	layers.forEach((layer, f) => {
-		const turn = (f / layers.length) * two;
-		for (const { x, high, thick, a, b, turns } of own) {
-			const tall = high * (0.84 + 0.16 * Math.sin(turn * turns + a)), sway = w * 0.11;
-			const point = (s: number): Vec2 => [origin[0] + x * (1 - s * 0.35) + Math.sin(turn + b - s * 3.2) * sway * s, foot - tall * s];
-			tongue(layer, [0, 0.25, 0.5, 0.75, 1].map(point), [thick * 0.9, thick * 1.15, thick * 0.95, thick * 0.5, 0.2], Math.max(fine * 0.8, thick * 0.13));
-		}
-	});
-	lives(scene, clamp(Math.round(2 * by), 1, 4), style.frames / 2, () => {
-		const x = origin[0] + between(roll, -0.3, 0.3) * w, from = between(roll, 0.55, 0.75) * high, lean = between(roll, -0.25, 0.25);
-		return (layer, age) => {
-			const y = foot - from - age * high * 0.35, size = Math.max(1.2 * fine, w * 0.17 * (1 - age));
-			tongue(layer, [[x + lean * age * w * 0.5, y], [x + lean * (age + 0.3) * w * 0.5, y - size * 1.6]], [size, 0.3], Math.max(1, size * 0.4));
-		};
+/** Fire along a line that was drawn: a ribbon, or a corona where the line comes back to its start. */
+function alight({ plane: { fine, w, h, block, ends }, style, layers, roll }: Scene): void {
+	const [fx, fy] = style.flow, roots: Root[] = [];
+	for (const { points } of style.courses) {
+		const [a, b] = [points[0], points.at(-1)!], ring = points.length > 3 && Math.hypot(a[0] - b[0], a[1] - b[1]) < 2 * fine;
+		const line = trace(curve(points, ring)), middle = [0, 1].map((k) => line.reduce((sum, p) => sum + (k ? p.y : p.x), 0) / line.length);
+		line.forEach(({ x, y, t }, i) => {
+			const [p, q] = [line[Math.max(0, i - 3 * fine)], line[Math.min(line.length - 1, i + 3 * fine)]], long = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+			let [nx, ny] = [-(q.y - p.y) / long, (q.x - p.x) / long];
+			// A ring burns outwards. Anything else burns to the side the flow goes to.
+			if (ring ? nx * (x - middle[0]) + ny * (y - middle[1]) < 0 : nx * fx + ny * fy < 0) [nx, ny] = [-nx, -ny];
+			roots.push({ x: x + 0.5, y: y + 0.5, nx, ny, fuel: ring ? 1 : Math.min(1, 0.35 + 4 * Math.min(t, 1 - t)) });
+		});
+	}
+	const flame = style.kind === 'flame';
+	burn(layers, roots, (x, y) => x >= 0 && y >= 0 && x < w && y < h && !!block[y * w + x], { reach: style.reach, fine, flow: style.flow, seconds: style.seconds, by: BY[style.strength], line: true, ends, roll, low: flame ? 0.5 : 0.4, apart: 1.8, wide: 0.8, split: 0.25, hot: flame ? 1 : 0.95 });
+}
+/** A smooth way through the points. */
+function curve(points: readonly Vec2[], ring: boolean): Vec2[] {
+	const n = points.length - 1, at = (i: number) => (ring ? points[((i % n) + n) % n] : points[Math.max(0, Math.min(n, i))]), out: Vec2[] = [];
+	for (let i = 0; i < n; i++) for (let k = 0; k < 8; k++) {
+		const t = k / 8, [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+		out.push([0, 1].map((j) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t ** 3)) as Vec2);
+	}
+	return [...out, points[n]];
+}
+
+/** Fire that stands by itself on its foot. */
+function fire({ plane: { fine, w, h, origin, ends }, style, layers, roll }: Scene): void {
+	const foot = Math.min(h, origin[1]), half = w * 0.38, roots: Root[] = [];
+	for (let x = Math.max(0, Math.round(origin[0] - half)); x < Math.min(w, origin[0] + half); x++) roots.push({ x: x + 0.5, y: foot - 0.5, nx: 0, ny: -1, fuel: 1 - 0.45 * Math.abs((x + 0.5 - origin[0]) / half) ** 1.6 });
+	burn(layers, roots, () => false, {
+		reach: foot * 0.62, fine, flow: [0, -0.2], seconds: style.seconds, by: BY[style.strength], ends, roll,
+		pull: { x: origin[0], y: foot, by: 0.8 }, low: 0.6, apart: 0.8, wide: 0.6, split: 0.25, hot: 1.15,
 	});
 }
 
