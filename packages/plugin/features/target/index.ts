@@ -1,6 +1,7 @@
 import { ToolError, type DisplayValues } from '@bbmcp/contract';
 import { BBAnimation, defineFeature, defineMethod, readDisplay, toTicks } from '../../core/api.ts';
 import { drawDisplay, type DisplayView } from './display.ts';
+import { keepHeld } from './held.ts';
 
 type Slots = Record<string, Partial<DisplayValues> | null>;
 
@@ -30,6 +31,7 @@ function effects(): Record<string, object> {
 
 export default defineFeature({
 	id: 'target',
+	setup: keepHeld,
 	methods: {
 		/** Blockbench's own export, as data. Nothing is written and no window opens. */
 		'target.compile': defineMethod<{ what: 'java_block' | 'geo' | 'effects' }, unknown>({
