@@ -84,7 +84,7 @@ function gecko(kind: 'Entity' | 'Block' | 'Item' | 'Armor'): TargetProfile {
 		label: `GeckoLib 4 ${kind.toLowerCase()} (Forge 1.20.1, NeoForge and Fabric 1.21.1)`,
 		format: 'geckolib_model',
 		needsPlugin: 'geckolib',
-		projectSettings: { geckolib_model_type: kind.toUpperCase() },
+		projectSettings: { geckolib_model_type: kind },
 		boxUv: true,
 		singleTexture: true,
 		bones: true,
