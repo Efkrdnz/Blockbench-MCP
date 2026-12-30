@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { openRig, type Rig } from '../harness/rig.ts';
 
@@ -104,4 +105,52 @@ test('a GeckoLib item gets its display file', async () => {
 	const answer = await rig.tool('bb_export', { folder: 'out', mod_id: 'frogs' });
 	expect(answer.text).toContain('staff.item.json · item model with the display values');
 	expect(answer.text).toContain('equal to the model');
+});
+
+test('how a GeckoLib item is held survives saving and reopening', async () => {
+	const held = { rotation: [0, -90, 55], translation: [0, 4, 0.5], scale: [1.25, 1.25, 1.25] };
+	const state = () => rig.bb.eval(() => ({ type: (Project as any).geckolib_model_type, display: !!Format.display_mode }));
+	const exported = async (folder: string, minecraft: string) => {
+		const answer = await rig.tool('bb_export', { folder, mod_id: 'frogs', minecraft });
+		expect(answer.text).toContain('equal to the model');
+		const path = (what: string) => {
+			const file = readdirSync(join(rig.folder, folder), { recursive: true }).map(String).find((name) => name.endsWith(what));
+			expect(file, `${what} in ${folder}`).toBeDefined();
+			return JSON.parse(readFileSync(join(rig.folder, folder, file!), 'utf8'));
+		};
+		const geo = path('blade.geo.json');
+		expect(geo.format_version).toBe('1.12.0');
+		expect(JSON.stringify(geo)).not.toContain('item_display_transforms');
+		expect(path('blade.item.json').display.thirdperson_righthand).toEqual(held);
+	};
+
+	await rig.tool('bb_project', { action: 'new', name: 'blade', target: 'geckolib4.item', texture_size: [64, 64] });
+	expect(await state()).toEqual({ type: 'Item', display: true });
+	await rig.tool('bb_build', { label: 'Blade', bones: [{ name: 'root', pivot: [0, 0, 0] }], cubes: [{ name: 'blade', bone: 'root', from: [-1, 0, -1], size: [2, 16, 2] }] });
+	await rig.tool('bb_texture', { action: 'create' });
+	await rig.tool('bb_display', { slots: { thirdperson_righthand: held }, views: ['thirdperson'] });
+	await exported('before', '1.21.1');
+
+	await rig.tool('bb_project', { action: 'save', path: 'blade.bbmodel' });
+	const file = join(rig.folder, 'blade.bbmodel');
+	const saved = JSON.parse(readFileSync(file, 'utf8'));
+	expect(saved.geckolib_model_type).toBe('Item');
+	expect(saved.display.thirdperson_righthand).toMatchObject(held);
+
+	// Files saved up to 0.1.0 name the type in capitals.
+	for (const type of ['Item', 'ITEM']) {
+		await rig.reset();
+		writeFileSync(file, JSON.stringify({ ...saved, geckolib_model_type: type }));
+		await rig.tool('bb_project', { action: 'open', path: 'blade.bbmodel' });
+		expect(await state()).toEqual({ type: 'Item', display: true });
+		await exported(`${type}-21`, '1.21.1');
+		await exported(`${type}-20`, '1.20.1');
+	}
+
+	// Blockbench's own export, which the user may press, stays readable for the game as well.
+	expect(await rig.bb.eval(() => Codecs.bedrock.compile({ raw: true }).format_version)).toBe('1.12.0');
+
+	// Other GeckoLib models have no display values, also with an item open beside them.
+	await rig.tool('bb_project', { action: 'new', name: 'frog', target: 'geckolib4.entity', texture_size: [64, 64] });
+	expect(await state()).toEqual({ type: 'Entity', display: false });
 });
