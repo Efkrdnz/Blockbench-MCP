@@ -42,6 +42,15 @@ describe('clean models', () => {
 		expect(make('ahşap kalkan', 6)).toEqual([expect.stringMatching(/^geo.flat_body grip/)]);
 		expect(make('a thing').length).toBeGreaterThan(0);
 	});
+	test('a broken size is only rounded where the format has nothing but box UV', () => {
+		const s = goodSword(), blade = s.cubes[0], ask = (optionalBoxUv: boolean) => { s.project.optionalBoxUv = optionalBoxUv; return review(s, { stage: 'final', rules: ['geo.subpixel'] }).findings.map(({ fix }) => fix); };
+		blade.boxUv = true;
+		blade.to[1] = blade.from[1] + 7.4;
+		expect(ask(false)).toEqual([expect.stringMatching(/^Use whole sizes/)]);
+		expect(ask(true)).toEqual([expect.stringMatching(/^bb_uv pack/)]);
+		blade.boxUv = false;
+		expect(ask(true)).toEqual([]);
+	});
 	test('a low square pommel is looked at along the weapon, not along itself', () => {
 		const s = goodClub();
 		s.meta.brief!.forms = [{ part: 'collar', section: 'square' }];
