@@ -5,9 +5,9 @@ import { cornersOf, inside, shadow, type Body } from './body.ts';
 
 /**
  * rim: through the middle of the body, drawn on outside its outline. skin: close over a flat side. spine: across a thin body, for the view
- * from its edge. free: nothing to go around.
+ * from its edge. lean: held at an edge of a thin body and tilted out of its plane, always in pairs, so that fire has depth. free: nothing to go around.
  */
-export type Role = 'rim' | 'skin' | 'spine' | 'free';
+export type Role = 'rim' | 'skin' | 'spine' | 'lean' | 'free';
 
 /** One plane, with its own pixel grid. */
 export interface Plane {
@@ -28,10 +28,14 @@ export interface Plane {
 	block: Uint8Array;
 	/** How far in front of the plane or behind it the body is, where `shape` is set. An outline far away floats when seen from the side. */
 	depth?: Uint8Array;
+	/** Where something may start to burn. Left out: everywhere on the outline. */
+	fuel?: Uint8Array;
 	/** The body stands on the ground. */
 	grounded: boolean;
 	/** So many model pixels on one side lie where the format allows no cube. */
 	lost: number;
+	/** Which borders of the grid are the end of the format and not of the effect: left, right, top, bottom. */
+	ends: [boolean, boolean, boolean, boolean];
 }
 export const pointAt = ({ facing, at, turn, origin, fine }: Plane, x: number, y: number): Vec3 => {
 	const { right, up } = FRAMES[facing];
@@ -68,7 +72,7 @@ function plane(role: Role, facing: FaceName, at: Vec3, turn: Matrix, points: rea
 		[y1, y2] = free(y1, y2, up);
 	}
 	const [w, h] = [Math.max(1, x2 - x1) * fine, Math.max(1, y2 - y1) * fine];
-	return { role, facing, at, turn, rotation: anglesOf(turn, order), origin: [-x1 * fine, y2 * fine], w, h, fine, shape: new Uint8Array(w * h), block: new Uint8Array(w * h), grounded: false, lost: Math.max(...[x1, x2, y1, y2].map((v, i) => Math.abs(v - wish[i]))) };
+	return { role, facing, at, turn, rotation: anglesOf(turn, order), origin: [-x1 * fine, y2 * fine], w, h, fine, shape: new Uint8Array(w * h), block: new Uint8Array(w * h), grounded: false, lost: Math.max(...[x1, x2, y1, y2].map((v, i) => Math.abs(v - wish[i]))), ends: [x1 !== wish[0], x2 !== wish[1], y2 !== wish[3], y1 !== wish[2]] };
 }
 
 /** Marks what lies on, in and behind the plane. */
@@ -79,7 +83,7 @@ function read(plane: Plane, body: Body): Plane {
 	for (let y = 0; y < plane.h; y++) for (let x = 0; x < plane.w; x++) {
 		const p = pointAt(plane, x + 0.5, y + 0.5), i = y * plane.w + x;
 		plane.block[i] = Number(inside(body.all, p, 0.02) || (ground !== null && apply(body.world, p)[1] < ground));
-		plane.shape[i] = Number(plane.role === 'rim' ? shadow(body.own, p, out) : plane.role === 'skin' ? inside(body.own, add(p, under), 0.01) : plane.role === 'spine' ? inside(body.own, p, 0.02) : 0);
+		plane.shape[i] = Number(plane.role === 'rim' || plane.role === 'lean' ? shadow(body.own, p, out) : plane.role === 'skin' ? inside(body.own, add(p, under), 0.01) : plane.role === 'spine' ? inside(body.own, p, 0.02) : 0);
 		if (plane.depth && plane.shape[i]) while (plane.depth[i] < 12 && !inside(body.own, add(p, scale(out, plane.depth[i])), 0.5) && !inside(body.own, add(p, scale(out, -plane.depth[i])), 0.5)) plane.depth[i]++;
 	}
 	return plane;
@@ -104,17 +108,32 @@ export function formOf({ min, max }: Body): { form: BodyForm; order: number[] } 
 	return { order, form: large >= 3 * middle && middle < 2.5 * small + 1 ? 'rod' : small <= 0.4 * middle ? 'thin' : 'bulky' };
 }
 
+/** Fire: which way it goes, how far it spreads from the edge, and whether it burns against that way too. */
+export interface Burns {
+	flow: Vec3;
+	spread: number;
+	lee: boolean;
+}
 /** Planes for an effect around a body, the most important ones first. `crawl`: the effect also runs over the surface. */
-export function around(body: Body, reach: number, crawl: boolean, most: number, room: Room): Plane[] {
+export function around(body: Body, reach: number, crawl: boolean, most: number, room: Room, burns?: Burns): Plane[] {
 	const { min, max } = body, corners = Array.from({ length: 8 }, (_, i): Vec3 => [i & 4 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 1 ? max[2] : min[2]]);
 	// On whole pixels, so that the pixels of the effect continue those of the body.
 	const middle = min.map((v, i) => Math.round(v + max[i]) / 2) as Vec3;
 	const grid = (n: number): Vec3 => middle.map((v, i) => (i === n ? v : Math.round(v - min[i]) + min[i])) as Vec3;
 	const { form, order } = formOf(body), [n] = order;
-	const rim = (axis: number, angle = 0) => read(plane('rim', FACING[axis], grid(axis), turnAbout([0, 1, 0], angle), corners, reach + 1, room), body);
+	const rim = (axis: number, angle = 0) => read(plane('rim', FACING[axis], grid(axis), turnAbout([0, 1, 0], angle), corners, burns?.spread ?? reach + 1, room), body);
+	if (form === 'rod' && burns && most > 1 && Math.abs(burns.flow[order[2]]) < 0.6 * Math.hypot(...burns.flow)) {
+		// A stick that lies: seen from the side that shows it lengthwise and the way the fire goes.
+		const [axis] = order.slice(0, 2).sort((a, b) => Math.abs(burns.flow[a]) - Math.abs(burns.flow[b])), pairs = leaning(body, rim(axis), axis, burns, most, room);
+		if (pairs.length) return pairs;
+	}
 	if (form === 'rod') return [rim(order[0]), rim(order[1])].slice(0, most);
 	if (form === 'thin') {
 		const main = rim(n), out: Plane[] = [main];
+		const pairs = burns && most > 1 ? leaning(body, main, n, burns, most, room) : [];
+		if (pairs.length) return pairs;
+		// A plane across the blade would be a patch of fire on its flat side.
+		if (burns) return out;
 		if (crawl) for (const side of [-1, 1]) {
 			const at = grid(n);
 			at[n] = side < 0 ? min[n] - LIFT : max[n] + LIFT;
@@ -128,14 +147,65 @@ export function around(body: Body, reach: number, crawl: boolean, most: number, 
 	return [...out, ...(crawl ? [...skins.slice(0, Math.max(0, most - 2)), ...between] : between)].slice(0, most);
 }
 
+/** The shape on a plane as a long thing: its longer direction, and for every step along it where it begins and ends across. */
+function lengthwise(main: Plane) {
+	const cells: Vec2[] = [];
+	for (let y = 0; y < main.h; y++) for (let x = 0; x < main.w; x++) if (main.shape[y * main.w + x]) cells.push([(x + 0.5 - main.origin[0]) / main.fine, (main.origin[1] - y - 0.5) / main.fine]);
+	const mean = [0, 1].map((k) => cells.reduce((sum, c) => sum + c[k], 0) / cells.length) as Vec2;
+	const [xx, xy, yy] = cells.reduce(([a, b, c], [x, y]) => [a + (x - mean[0]) ** 2, b + (x - mean[0]) * (y - mean[1]), c + (y - mean[1]) ** 2], [0, 0, 0]);
+	const lean = Math.atan2(2 * xy, xx - yy) / 2, [cos, sin] = [Math.cos(lean), Math.sin(lean)];
+	const along = ([x, y]: Vec2) => (x - mean[0]) * cos + (y - mean[1]) * sin, across = ([x, y]: Vec2) => (y - mean[1]) * cos - (x - mean[0]) * sin;
+	const ts = cells.map(along), low = Math.min(...ts), high = Math.max(...ts);
+	return { cells, mean, lean, along, across, low, high };
+}
+
+/** For each edge that burns, two sheets that are held there and lean to opposite sides. A bent edge is cut into straight pieces. */
+function leaning(body: Body, main: Plane, n: number, { flow, spread, lee }: Burns, most: number, room: Room): Plane[] {
+	const { cells, mean, lean, along, across, low, high } = lengthwise(main), { right, up } = FRAMES[main.facing];
+	const count = Math.max(4, Math.round((high - low) / 2)), bins = Array.from({ length: count }, () => [Infinity, -Infinity]);
+	const slot = (t: number) => Math.max(0, Math.min(count - 1, Math.floor(((t - low) / (high - low + 1e-6)) * count)));
+	for (const cell of cells) { const bin = bins[slot(along(cell))], a = across(cell); [bin[0], bin[1]] = [Math.min(bin[0], a), Math.max(bin[1], a)]; }
+	const way = ([x, y]: Vec2): Vec3 => add(scale(right, x), scale(up, y)), ahead = way([Math.cos(lean), Math.sin(lean)]), aside = way([-Math.sin(lean), Math.cos(lean)]);
+	// Pieces burn a little into each other, or there is a gap between them.
+	const over = spread * 0.2, strong = Math.hypot(...flow) || 1, sides = [1, -1].filter((side) => lee || (dot(aside, flow) * side) / strong > -0.35);
+	/** The straight line next to a piece of an edge, along a cube axis where the format turns around nothing else. */
+	const line = (side: number, from: number, to: number) => {
+		const part = bins.flatMap((bin, i): Vec2[] => { const t = low + ((i + 0.5) / count) * (high - low); return bin[0] <= bin[1] && t >= from && t <= to ? [[t, bin[side > 0 ? 1 : 0]]] : []; });
+		const [mt, ma] = [0, 1].map((i) => part.reduce((sum, p) => sum + p[i], 0) / (part.length || 1));
+		let slope = part.reduce((sum, [t, a]) => sum + (t - mt) * (a - ma), 0) / (part.reduce((sum, [t]) => sum + (t - mt) ** 2, 0) || 1), axis = add(ahead, scale(aside, slope));
+		if (room.limits.angles) {
+			const i = [0, 1, 2].filter((k) => k !== n).sort((a, b) => Math.abs(axis[b]) - Math.abs(axis[a]))[0];
+			axis = scale(UNIT[i], Math.sign(axis[i]) || 1);
+			slope = dot(axis, aside) / (dot(axis, ahead) || 1);
+		}
+		return { from, to, side, axis: scale(axis, 1 / Math.hypot(...axis)), middle: [mt, ma] as Vec2, off: part.map(([t, a]) => Math.abs(a - ma - slope * (t - mt))).sort((a, b) => a - b)[Math.floor(part.length * 0.9)] ?? 0 };
+	};
+	let pieces: ReturnType<typeof line>[] = [];
+	for (let parts = 1; parts === 1 || parts * sides.length * 2 <= most; parts++) {
+		pieces = sides.flatMap((side) => Array.from({ length: parts }, (_, k) => line(side, low + (k / parts) * (high - low), low + ((k + 1) / parts) * (high - low))));
+		if (Math.max(...pieces.map(({ off }) => off)) < 3 || parts === 3) break;
+	}
+	// Held further from the edge, it would stand in the air beside the blade.
+	if (Math.max(...pieces.map(({ off }) => off)) > 8) return [];
+	return pieces.flatMap(({ from, to, side, axis, middle: [t0, a0] }, i) => [1, -1].map((to_, k): Plane => {
+		const place = (t: number, a: number): Vec3 => add(main.at, way([mean[0] + t * Math.cos(lean) - a * Math.sin(lean), mean[1] + t * Math.sin(lean) + a * Math.cos(lean)]));
+		const hinge = place(t0, a0), turn = turnAbout(axis, to_ * allowedLean((k + i) % 2 ? 24 : 18, room));
+		// Each point of the edge, where the leaning plane has it.
+		const points = bins.flatMap((bin, b) => { const t = low + ((b + 0.5) / count) * (high - low); return bin[0] <= bin[1] && t >= from - 1 && t <= to + 1 ? [add(hinge, turnVector(turn, add(place(t, bin[side > 0 ? 1 : 0]), scale(hinge, -1))))] : []; });
+		const sheet = read(plane('lean', main.facing, hinge.map((v, axis) => (axis === n ? v : Math.round(v))) as Vec3, turn, points, spread, room), body);
+		sheet.fuel = new Uint8Array(sheet.w * sheet.h);
+		for (let y = 0; y < sheet.h; y++) for (let x = 0; x < sheet.w; x++) {
+			const p = add(pointAt(sheet, x + 0.5, y + 0.5), scale(main.at, -1)), cell: Vec2 = [dot(p, right), dot(p, up)], t = along(cell), [a, b] = bins[slot(t)];
+			sheet.fuel[y * sheet.w + x] = Number(t >= from - (from === low ? 9 : over) && t < to + (to === high ? 9 : over) && (a > b || (across(cell) - (a + b) / 2) * side >= 0));
+		}
+		return sheet;
+	})).filter(({ shape }) => shape.some(Boolean));
+}
+const allowedLean = (angle: number, room: Room) => (room.limits.angles ? Math.min(...room.limits.angles.filter((v) => v > 0)) : angle);
+
 /** The middle line of a thin body, cut into straight pieces, each with a plane that stands across it. */
 function spines(body: Body, main: Plane, n: number, reach: number, most: number, room: Room): Plane[] {
-	const cells: Vec2[] = [], own = FRAMES[main.facing];
-	for (let y = 0; y < main.h; y++) for (let x = 0; x < main.w; x++) if (main.shape[y * main.w + x]) cells.push([(x + 0.5 - main.origin[0]) / main.fine, (main.origin[1] - y - 0.5) / main.fine]);
-	const mean = [0, 1].map((k) => cells.reduce((sum, c) => sum + c[k], 0) / cells.length);
-	const [xx, xy, yy] = cells.reduce(([a, b, c], [x, y]) => [a + (x - mean[0]) ** 2, b + (x - mean[0]) * (y - mean[1]), c + (y - mean[1]) ** 2], [0, 0, 0]);
-	const lean = Math.atan2(2 * xy, xx - yy) / 2, along = ([x, y]: Vec2) => (x - mean[0]) * Math.cos(lean) + (y - mean[1]) * Math.sin(lean), across = ([x, y]: Vec2) => (y - mean[1]) * Math.cos(lean) - (x - mean[0]) * Math.sin(lean);
-	const ts = cells.map(along), [low, high] = [Math.min(...ts), Math.max(...ts)];
+	const own = FRAMES[main.facing], { cells, mean, lean, along, across, low, high } = lengthwise(main), ts = cells.map(along);
 	const slot = (t: number, count: number) => Math.min(count - 1, Math.floor(((t - low) / (high - low + 1e-6)) * count));
 	const bins = Array.from({ length: Math.max(4, Math.round(high - low)) }, () => ({ sum: 0, count: 0 }));
 	cells.forEach((cell, i) => { const bin = bins[slot(ts[i], bins.length)]; bin.sum += across(cell); bin.count++; });

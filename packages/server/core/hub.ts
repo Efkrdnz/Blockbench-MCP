@@ -4,7 +4,8 @@ import { CONTRACT_VERSION, decode, encode, sameMajor, type ClientInfo, type Mess
 import { helloSchema } from '@bbmcp/contract/schemas';
 import { WebSocketServer, type WebSocket } from 'ws';
 
-const MAX_FRAME = 64 * 1024 * 1024;
+/** A snapshot carries every texture unpacked. An animated sheet of 1024x8960 with its glow mask is 74 MB. */
+export const MAX_FRAME = 256 * 1024 * 1024;
 const HELLO_TIMEOUT = 5000;
 
 interface PluginConnection {
@@ -25,18 +26,22 @@ export class Hub {
 	readonly #http: Server;
 	readonly #ws: WebSocketServer;
 	readonly #token: string;
+	readonly #limit: number;
 	readonly #plugins = new Map<string, PluginConnection>();
 	readonly #clients = new Map<WebSocket, ClientInfo>();
 	readonly #waiting = new Map<number, Waiting>();
+	/** Closed because one message was larger than the limit. */
+	readonly #flooded = new WeakSet<WebSocket>();
 	#next = 1;
 	#refused: string | undefined;
 
-	private constructor(token: string) {
+	private constructor(token: string, limit: number) {
 		this.#token = token;
+		this.#limit = limit;
 		this.#http = createServer((_request, response) => {
 			response.writeHead(426, { 'content-type': 'text/plain' }).end('Blockbench MCP hub. WebSocket only.\n');
 		});
-		this.#ws = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME });
+		this.#ws = new WebSocketServer({ noServer: true, maxPayload: limit });
 		this.#http.on('upgrade', (request, socket, head) => {
 			if (!allowed(request)) {
 				socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
@@ -47,8 +52,8 @@ export class Hub {
 	}
 
 	/** Rejects with EADDRINUSE when another process already hosts the hub. */
-	static listen(port: number, token: string): Promise<Hub> {
-		const hub = new Hub(token);
+	static listen(port: number, token: string, limit = MAX_FRAME): Promise<Hub> {
+		const hub = new Hub(token, limit);
 		return new Promise((resolve, reject) => {
 			hub.#http.once('error', reject);
 			hub.#http.listen({ port, host: '127.0.0.1', exclusive: true }, () => {
@@ -66,7 +71,10 @@ export class Hub {
 
 	#accept(socket: WebSocket): void {
 		const timer = setTimeout(() => socket.terminate(), HELLO_TIMEOUT);
-		socket.on('error', () => socket.terminate());
+		socket.on('error', (error) => {
+			if ((error as NodeJS.ErrnoException).code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') this.#flooded.add(socket);
+			socket.terminate();
+		});
 		socket.once('message', (data, binary) => {
 			clearTimeout(timer);
 			let hello;
@@ -121,7 +129,9 @@ export class Hub {
 			if (this.#plugins.get(instance)?.socket !== socket) return;
 			this.#plugins.delete(instance);
 			for (const [id, waiting] of this.#waiting) {
-				if (waiting.instance === instance) this.#fail(id, 'Blockbench closed or reloaded while the call was running.', 'The change may or may not have been made: call bb_context before repeating it.');
+				if (waiting.instance !== instance) continue;
+				if (this.#flooded.has(socket)) this.#fail(id, `The textures of this project are too large to send: more than ${Math.round(this.#limit / 1024 / 1024)} MB unpacked.`, 'Fewer frames, or a smaller texture. The change itself may have been made: call bb_context.');
+				else this.#fail(id, 'Blockbench closed or reloaded while the call was running.', 'The change may or may not have been made: call bb_context before repeating it.');
 			}
 			this.#announce();
 		});

@@ -12,6 +12,7 @@ import { cubeAngles, limitsOf, Snaps, type Limits } from '../modeling/snap.ts';
 import { tidy } from '../modeling/space.ts';
 import { glowMasks, mainTexture } from '../target/glow.ts';
 import { measure, type Body } from './body.ts';
+import { HEATS, SPREAD } from './gas.ts';
 import { animate } from './kinds.ts';
 import { along, around, boxOf, normalOf, onPlane, single, upright, type Plane, type Room } from './sheets.ts';
 import type { EffectInput, EffectKind, Input } from './schema.ts';
@@ -19,7 +20,7 @@ import type { EffectInput, EffectKind, Input } from './schema.ts';
 const COLORS: Record<EffectKind, string[]> = {
 	electric: ['#2b4fb0', '#6fb4ff', '#f2fbff'],
 	aura: ['#2b4fb0', '#5f9bf0', '#c4e4ff'],
-	flame: ['#b3341c', '#f08a24', '#fde07a'],
+	flame: ['#8e2416', '#cf4a1c', '#f28c26', '#fdc850', '#fff4be'],
 	sparks: ['#d4641c', '#ffb43c', '#fff3c4'],
 	smoke: ['#3c3a40', '#5a575e', '#7d7a80'],
 	slash: ['#6f7f9c', '#b9c8de', '#ffffff'],
@@ -46,6 +47,8 @@ export interface EffectPlan {
 	yaw: number;
 }
 
+/** Drawn as moving gas. It needs more frames than what jumps. */
+const burns = (kind: EffectKind) => kind === 'flame' || kind === 'aura';
 /** `lightning_3` belongs to lightning. */
 const partOf = (name: string) => new RegExp(`^${name}_\\d+$`);
 const bare = (texture: Pick<Texture, 'name'>) => texture.name.replace(/\.png$/i, '');
@@ -89,14 +92,14 @@ class Planner {
 		const freed = this.#clear(effects), before = notesOf(this.#snapshot), main = this.#java ? undefined : this.#main();
 		// One texture for everything means one rhythm for everything.
 		const busy = main && (main.frames > 1 || Object.keys(before).some((name) => !names.has(name)));
-		const pace = (effect: EffectInput) => ({ frames: effect.frames ?? 8, frametime: effect.frametime ?? (effect.kind === 'electric' ? 2 : 3) });
+		const pace = ({ kind, frames, frametime }: EffectInput) => ({ frames: frames ?? (burns(kind) ? 16 : 8), frametime: frametime ?? (kind === 'electric' || burns(kind) ? 2 : 3) });
 		const common = main && (busy ? { frames: main.frames, frametime: main.frametime } : pace(effects[0]));
 		const notes: Record<string, EffectNote> = Object.fromEntries(Object.entries(before).filter(([name]) => !names.has(name) && this.#draft.cubes.some((cube) => partOf(name).test(cube.name))));
 		const made = effects.map((effect, i): Made => {
 			const { frames, frametime } = common ?? pace(effect), glow = effect.glow ?? effect.kind !== 'smoke';
 			for (const key of ['frames', 'frametime'] as const) if (common && effect[key] && effect[key] !== common[key]) this.#snaps.note(effect.name, key, effect[key], common[key]);
 			notes[effect.name] = { kind: effect.kind, frames, frametime, glow };
-			return { effect, glow, frames, frametime, skins: this.#skins(effect, i, frames, main?.fine ?? this.#density(effect)) };
+			return { effect, glow, frames, frametime, skins: this.#skins(effect, i, frames, frametime, main?.fine ?? this.#density(effect)) };
 		});
 		if (this.#oneSided && new Set(Object.values(notes).map(({ glow }) => glow)).size > 1) throw new ToolError('TARGET_LIMIT', 'On an entity of the game itself one layer plays all effects of a model, so either all of them glow or none.', 'Give them the same glow, or use a GeckoLib target.');
 		const { strips, size } = main ? this.#onMain(main, made, freed) : { strips: made.map((one) => this.#own(one, notes[one.effect.name])), size: undefined };
@@ -138,11 +141,13 @@ class Planner {
 
 	/* ---------- planes ---------- */
 
-	#skins(effect: EffectInput, index: number, frames: number, fine: number): Skin[] {
+	#skins(effect: EffectInput, index: number, frames: number, frametime: number, fine: number): Skin[] {
 		const { name, kind, courses, at, strength, seed } = effect, wrong = (what: string, next?: string) => new ToolError('BAD_INPUT', `"${name}": ${what}`, next);
-		if (courses && kind !== 'electric') throw wrong('courses belong to electric.');
+		if (courses && kind !== 'electric' && !burns(kind)) throw wrong('courses belong to electric, flame and aura.');
+		if (courses && burns(kind) && effect.around) throw wrong('fire takes either around or courses.', 'around for the outline of parts, courses for a line of its own.');
 		if (effect.around && at) throw wrong('give either around or at.');
 		if (!effect.around && !courses && !at) throw wrong('nothing says where it is.', 'Pass around with the parts it plays on, or at and size.');
+		if (at && courses) throw wrong('give either at or courses.');
 		if (at && kind === 'aura') throw wrong('an aura needs a body.', 'Pass around.');
 		if (at && kind === 'electric') throw wrong('a bolt needs a way.', 'Pass courses with its points, or around.');
 		if (kind === 'slash' && !at) throw wrong('a slash stands by itself.', 'Pass at and size, best in a project of its own or with sprites.');
@@ -150,7 +155,7 @@ class Planner {
 		const bone = effect.bone ? this.#draft.bone(effect.bone) : undefined;
 		const body = measure(this.#snapshot, effect.around, bone && this.#snapshot.bones.find(({ uuid }) => uuid === bone.uuid)!.ref);
 		const room: Room = { limits: this.#limits, fine, order: this.#snapshot.project.eulerOrder };
-		const reach = effect.reach ?? (effect.around ? ownReach(body) : 4), most = effect.planes ?? 6;
+		const reach = effect.reach ?? (!effect.around ? 4 : burns(kind) ? burnReach(body, kind) : ownReach(body)), most = effect.planes ?? (burns(kind) ? 8 : 6);
 		const size = effect.size ?? (kind === 'slash' ? [32, 32] : [12, 16]) as Vec2;
 		const flow = effect.flow ?? [0, 1, 0], strong = Math.hypot(...flow) || 1;
 		const straight: Vec3 = turnBack(body, scale(flow, 1 / strong));
@@ -161,19 +166,19 @@ class Planner {
 		if (kind === 'slash') planes = [single(at!, size, body, room)];
 		else if (at) planes = upright(at, size, body, effect.planes ? most : 2, room);
 		else {
-			planes = effect.around ? around(body, reach, kind === 'electric', most, room) : [];
-			if (lines.length) this.#courses(name, lines, body, reach, planes, own, room);
+			planes = effect.around ? around(body, reach, kind === 'electric', most, room, burns(kind) ? { flow: straight, spread: Math.ceil(reach * SPREAD), lee: kind === 'aura' } : undefined) : [];
+			if (lines.length) this.#courses(name, lines, body, burns(kind) ? Math.ceil(reach * SPREAD) : reach, planes, own, room);
 			if (lines.length) planes = planes.filter((plane) => plane.role !== 'skin' || own.has(plane)).slice(0, Math.max(most, lines.length * 2));
 		}
 
 		const colors = effect.ramp ? this.#colors.ramp(effect.ramp).map(({ color }) => color) : (effect.colors ?? COLORS[kind]).map((color) => parseHex(color)!);
-		const shades = [1, 2, 3].map((level) => colors[Math.round(((level - 1) / 2) * (colors.length - 1))]);
+		const shades = burns(kind) ? spread(colors, HEATS.length) : [1, 2, 3].map((level) => colors[Math.round(((level - 1) / 2) * (colors.length - 1))]);
 		const skins: Skin[] = [], roles: Plane['role'][] = [];
 		let best: Picture | undefined, largest = 0;
 		planes.forEach((plane, k) => {
 			const { right, up } = FRAMES[plane.facing];
 			const layers = animate(plane, {
-				kind, strength, frames, reach: reach * fine, flow: [dot(straight, turnVector(plane.turn, right)), -dot(straight, turnVector(plane.turn, up))],
+				kind, strength, frames, seconds: (frames * frametime) / 20, reach: reach * fine, flow: [dot(straight, turnVector(plane.turn, right)), -dot(straight, turnVector(plane.turn, up))],
 				courses: (own.get(plane) ?? []).map(({ points, branches }) => ({ branches, points: points.map((p): Vec2 => { const { x, y } = onPlane(plane, p); return [x, y]; }) })),
 				seed: `${name}/${index}/${seed}/${k}`,
 			});
@@ -196,8 +201,9 @@ class Planner {
 		});
 		if (!skins.length) throw wrong('there was no room to draw anything.', 'Give it more reach, or name other parts.');
 		if (best) this.#sprites.push({ name, picture: best });
-		const count = (role: Plane['role']) => roles.filter((r) => r === role).length, words = { rim: 'through the middle, drawn outside the outline', skin: 'close over the surface', spine: 'across, for the view from the edge', free: 'standing free' };
-		this.#lines.push(`${name}: ${skins.length} plane${skins.length > 1 ? 's' : ''} (${(['rim', 'skin', 'spine', 'free'] as const).filter(count).map((role) => `${count(role)} ${words[role]}`).join(', ')}), ${frames} frames, reaches ${reach} px.`);
+		const count = (role: Plane['role']) => roles.filter((r) => r === role).length, words = { rim: 'through the middle, drawn outside the outline', skin: 'close over the surface', spine: 'across, for the view from the edge', lean: 'held at the edges, leaning to both sides', free: 'standing free' };
+		this.#lines.push(`${name}: ${skins.length} plane${skins.length > 1 ? 's' : ''} (${(['rim', 'skin', 'spine', 'lean', 'free'] as const).filter(count).map((role) => `${count(role)} ${words[role]}`).join(', ')}), ${frames} frames, reaches ${reach} px.`);
+		if (burns(kind) && effect.around && reach * fine < 8) this.#lines.push(`${name}: flames of ${reach * fine} pixels are coarse. ${this.#java ? 'density 2' : 'A texture created with density 2'} or more reach gives them points.`);
 		const lost = Math.max(...planes.filter(({ role }) => role !== 'skin').map((plane) => plane.lost), 0);
 		if (lost > 1) this.#lines.push(`${name}: the format allows nothing beyond ${this.#limits.bounds!.min[0]}..${this.#limits.bounds!.max[0]}, so up to ${lost} px of it are cut off at the border. Keep the model that far away from it: build it smaller and enlarge it with bb_display.`);
 		return skins;
@@ -228,10 +234,12 @@ class Planner {
 				for (const plane of near) own.set(plane, [...(own.get(plane) ?? []), line]);
 				continue;
 			}
-			const pair = along(line.points, reach, body, room);
+			const pair = along(line.points, reach, body, room), [a, b] = [line.points[0], line.points.at(-1)!];
+			// A ring is flat. Across it there would only be a stroke.
+			if (line.points.length > 3 && Math.hypot(...a.map((v, i) => v - b[i])) < 2) pair.planes.length = 1;
 			for (const plane of pair.planes) own.set(plane, [line]);
 			planes.push(...pair.planes);
-			if (pair.off > 1.5) this.#lines.push(`${name}: this format has few angles, so a bolt misses its points by up to ${Math.round(pair.off * 10) / 10} px.`);
+			if (pair.off > 1.5) this.#lines.push(`${name}: this format has few angles, so it misses its points by up to ${Math.round(pair.off * 10) / 10} px.`);
 		}
 	}
 
@@ -312,9 +320,21 @@ const YAW: Partial<Record<FaceName, number>> = { north: 0, west: 90, south: 180,
 
 /** A direction of the model as the bone that holds the effect sees it. */
 const turnBack = ({ world: m }: Body, [x, y, z]: Vec3): Vec3 => [m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z, m[2] * x + m[6] * y + m[10] * z];
+/** Fire has more steps between its edge and its core than people name colours. */
+function spread(colors: readonly Rgba[], count: number): Rgba[] {
+	return Array.from({ length: count }, (_, i): Rgba => {
+		const at = (i / (count - 1)) * (colors.length - 1), a = colors[Math.floor(at)], b = colors[Math.ceil(at)];
+		return a.map((v, k) => Math.round(v + (b[k] - v) * (at % 1))) as unknown as Rgba;
+	});
+}
 function ownReach({ min, max }: Body): number {
 	const [, middle] = max.map((v, i) => v - min[i]).sort((a, b) => a - b);
 	return Math.max(3, Math.min(8, Math.round(middle * 0.35)));
+}
+/** Flames are as high as half of what they burn on is wide, or nobody sees what they are. */
+function burnReach({ min, max }: Body, kind: EffectKind): number {
+	const [, middle] = max.map((v, i) => v - min[i]).sort((a, b) => a - b);
+	return Math.max(5, Math.min(kind === 'aura' ? 10 : 14, Math.round(middle * 0.5)));
 }
 /** What is painted in any frame, out to whole model pixels: x1, y1, x2, y2. */
 function crop(layers: readonly Uint8Array[], { w, h, fine }: Plane): Vec4 | null {

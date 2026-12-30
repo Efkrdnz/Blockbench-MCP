@@ -64,7 +64,7 @@ const effect = defineTool({
 		'Lightning, auras, flames, sparks, smoke and slashes as glowing pixel drawings that move, on a few flat planes around the model. Never build such things from cubes and do not paint them onto the body.',
 		'Say what plays (kind), on which parts (around: the blade, not the grip), in which colours (dark edge to bright core) and how strong. The tool measures the parts, puts planes through the middle, close over the flat sides and across them, draws every frame new, leaves out what would lie inside the body, and sets up texture, frames and glow for the target. No other tool is needed.',
 		'- electric: bolts crawl over the body, arcs jump off its outline. courses gives them a way, also freely from one point to another.',
-		'- aura: tongues of energy off the outline, flow says where they go. flame: around a burning part, or with at and size as a fire of its own. sparks, smoke: few and small.',
+		'- flame: fire off the edges of the parts, or with at and size a fire of its own. aura: the same as energy, cooler and also downwards. flow says where they go. courses let a line burn, a ring becomes a corona. sparks, smoke: few and small.',
 		'- slash: plays once. A texture in a model repeats for ever, so use sprites and play it as a particle.',
 		`Do it last, when the model is painted. One effect per model carries more than three. bb_guide "effects" has the craft and what each target can show.`,
 		'Example: {"label":"purple lightning","effects":[{"name":"lightning","kind":"electric","around":["blade*"],"colors":["#4a1a8c","#a64dff","#f4e2ff"]}]}',

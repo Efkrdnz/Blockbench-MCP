@@ -1,7 +1,7 @@
 import { CONTRACT_VERSION, decode, encode, ToolError, type ClientInfo, type Message, type OpenProject, type Peer, type Request, type Response } from '@bbmcp/contract';
 import { WebSocket } from 'ws';
 import type { Config } from './config.ts';
-import { Hub } from './hub.ts';
+import { Hub, MAX_FRAME } from './hub.ts';
 
 export type OutgoingRequest = Omit<Request, 't' | 'id' | 'client'>;
 export interface Bridge {
@@ -76,7 +76,7 @@ export class Link implements Bridge {
 			}
 			if (this.#closed) return void this.#hub?.close();
 		}
-		const socket = new WebSocket(`ws://127.0.0.1:${this.#config.port}`, { maxPayload: 64 * 1024 * 1024 });
+		const socket = new WebSocket(`ws://127.0.0.1:${this.#config.port}`, { maxPayload: MAX_FRAME });
 		this.#socket = socket;
 		socket.on('open', () => {
 			socket.send(encode({ t: 'hello', role: 'client', contract: CONTRACT_VERSION, token: this.#config.token, client: this.#client }));
