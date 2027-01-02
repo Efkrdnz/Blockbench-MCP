@@ -98,10 +98,11 @@ export class Runner {
 			if (output.snapped?.length) envelope.snapped = output.snapped;
 			if (output.next) envelope.next = output.next;
 			if (envelope.changed) {
-				await this.#review(call, ctx, envelope);
+				if (tool.review !== false) await this.#review(call, ctx, envelope);
 				// The checks read the model again. What the user did meanwhile counts as told, so it has to be in this answer.
 				const { rev, reset, userEdits, externalEdits, peerEdits } = this.#envelope(collected);
 				Object.assign(envelope, JSON.parse(JSON.stringify({ rev, reset, userEdits, externalEdits, peerEdits })));
+				if (output.quiet) delete envelope.changed;
 			}
 			return envelope;
 		} catch (thrown) {

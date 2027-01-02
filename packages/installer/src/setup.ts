@@ -14,6 +14,8 @@ export interface Setup {
 	app: string;
 	server: string;
 	plugin: string;
+	/** The weapon kit with its Python. The server looks for it beside itself. */
+	kit: string;
 	/** The installer itself, kept for later checks. */
 	tool: string;
 	/** The extension for Claude Desktop, to double-click. */
@@ -25,7 +27,7 @@ export interface Setup {
 export function setupOf(env: Env, port: number, node = process.execPath): Setup {
 	const home = env.BBMCP_HOME || join(homedir(), '.blockbench-mcp');
 	const app = join(home, 'app');
-	return { home, port, app, node, server: join(app, 'server.mjs'), plugin: join(app, 'blockbench_mcp.js'), tool: join(app, 'blockbench-mcp.mjs'), desktop: join(app, 'Blockbench-MCP.mcpb') };
+	return { home, port, app, node, server: join(app, 'server.mjs'), plugin: join(app, 'blockbench_mcp.js'), kit: join(app, 'kit.pack'), tool: join(app, 'blockbench-mcp.mjs'), desktop: join(app, 'Blockbench-MCP.mcpb') };
 }
 
 /** Pairs the plugin with this machine's server: both marks appear exactly once in the built file. */
@@ -37,11 +39,12 @@ export function bake(plugin: string, token: string, port: number): string {
 	return plugin;
 }
 
-export function writeProgram(setup: Setup, payload: { server: string; plugin: string; desktop: string }, self: string, version: string): void {
+export function writeProgram(setup: Setup, payload: { server: string; plugin: string; desktop: string; kit: string }, self: string, version: string): void {
 	mkdirSync(setup.app, { recursive: true });
 	writeFileSync(setup.server, payload.server);
 	writeFileSync(setup.plugin, bake(payload.plugin, loadToken(setup.home), setup.port), { mode: 0o600 });
 	writeFileSync(setup.desktop, Buffer.from(payload.desktop, 'base64'));
+	writeFileSync(setup.kit, Buffer.from(payload.kit, 'base64'));
 	if (self !== setup.tool) copyFileSync(self, setup.tool);
 	if (process.platform !== 'win32') return;
 	// Something to double-click later. %~dp0 is the folder of the script itself, so no path with letters cmd cannot read.

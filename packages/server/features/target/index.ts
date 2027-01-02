@@ -109,6 +109,8 @@ async function destination(ctx: ToolContext, snapshot: Snapshot, target: TargetI
 function targetOf(snapshot: Snapshot): TargetId {
 	const { target } = snapshot.meta;
 	if (target) return target;
+	const { weapon } = (snapshot.meta.ext ?? {}) as { weapon?: { name: string } };
+	if (weapon) throw new ToolError('BAD_INPUT', 'This weapon was made with bb_weapon, which writes its own files for the game.', `bb_weapon with name ${weapon.name} and run: "game", or "game --mod FOLDER".`);
 	const fitting = Object.values(TARGETS).filter((profile) => profile.format === snapshot.project.format).map((profile) => profile.id);
 	throw new ToolError('BAD_INPUT', 'This project has no target yet.', fitting.length ? `Set one with bb_target: ${fitting.join(', ')}.` : 'Its format fits no Minecraft target. Create a project for one with bb_project.');
 }

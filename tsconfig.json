@@ -18,5 +18,5 @@
     "noEmit": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["packages/*/src/**/*.ts", "packages/*/core/**/*.ts", "packages/*/features/**/*.ts", "packages/*/fixtures/*.ts", "packages/*/test/**/*.ts", "tests/**/*.ts", "*.config.ts"]
+  "include": ["packages/*/src/**/*.ts", "packages/kit/*.ts", "packages/*/core/**/*.ts", "packages/*/features/**/*.ts", "packages/*/fixtures/*.ts", "packages/*/test/**/*.ts", "tests/**/*.ts", "*.config.ts"]
 }

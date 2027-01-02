@@ -69,6 +69,8 @@ export interface ToolOutput {
 	text?: string;
 	/** The text is a thing to be read to its end and has a sensible length: never cut it. Default: long texts are cut and say so. */
 	whole?: boolean;
+	/** The text says what this call changed: leave the list of hundreds of cubes out. */
+	quiet?: boolean;
 	images?: Attachment[];
 	snapped?: Snap[];
 	next?: string;
@@ -87,6 +89,8 @@ export interface ToolDefinition<S extends Shape = Shape> {
 	scope: 'project' | 'global';
 	/** `write` tools also get a `rev` argument for optimistic locking. `destructive` additionally warns the client. */
 	effect: 'read' | 'write' | 'destructive';
+	/** false: the tool checks its work by rules of its own, so the usual review of every change stays out. */
+	review?: boolean;
 	/** Hide the tool unless this returns true. */
 	enabled?: (config: { script: boolean }) => boolean;
 	run(input: z.infer<z.ZodObject<S>>, ctx: ToolContext): Promise<ToolOutput>;

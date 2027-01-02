@@ -26,6 +26,8 @@ export const review = defineTool({
 	async run(input, ctx) {
 		const rules = input.rules && matching(input.rules);
 		const wants = (area: string) => !rules || RULES.some((rule) => rule.area === area && rules.includes(rule.id));
+		const { meta } = await ctx.snapshot();
+		if (meta.ext?.weapon) return { text: 'This weapon was made with bb_weapon, which has rules of its own: free angles, fine texels, hundreds of cubes. These checks are not for it.', next: `bb_weapon with name ${(meta.ext.weapon as { name: string }).name} and run: "check".` };
 		const snapshot = await ctx.snapshot({ pixels: wants('texture') || wants('uv') || undefined, motion: wants('animation') || undefined });
 		const report = judge(snapshot, { stage: input.stage, rules });
 		if (input.parts) {

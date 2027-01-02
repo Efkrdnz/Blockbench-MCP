@@ -4,9 +4,12 @@ import { readdirSync, existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, context } from 'esbuild';
+import { writePack } from '../packages/kit/pack.mjs';
 
 export const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const SERVER = join(ROOT, 'packages/server/dist/server.mjs');
+/** The weapon kit with its Python. The server looks for it beside itself. */
+export const KIT = join(ROOT, 'packages/server/dist/kit.pack');
 export const PLUGIN = join(ROOT, 'packages/plugin/dist/blockbench_mcp.js');
 const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 
@@ -58,17 +61,18 @@ const plugin = {
 
 /**
  * @param {{ watch?: boolean, outdir?: string }} [options]
- * With `outdir` both files go there, so that test runs side by side do not overwrite each other. Returns the two paths.
+ * With `outdir` both files go there, so that test runs side by side do not overwrite each other. Returns the paths.
  */
 export async function buildAll({ watch = false, outdir } = {}) {
 	if (outdir) {
-		const paths = { server: join(outdir, 'server.mjs'), plugin: join(outdir, 'blockbench_mcp.js') };
+		const paths = { server: join(outdir, 'server.mjs'), plugin: join(outdir, 'blockbench_mcp.js'), kit: writePack(join(outdir, 'kit.pack')) };
 		await Promise.all([build({ ...server, outfile: paths.server }), build({ ...plugin, outfile: paths.plugin })]);
 		return paths;
 	}
+	writePack(KIT);
 	if (!watch) {
 		await Promise.all([build(server), build(plugin)]);
-		return { server: SERVER, plugin: PLUGIN };
+		return { server: SERVER, plugin: PLUGIN, kit: KIT };
 	}
 	const contexts = await Promise.all([context(server), context(plugin)]);
 	await Promise.all(contexts.map((c) => c.watch()));
@@ -78,5 +82,5 @@ export async function buildAll({ watch = false, outdir } = {}) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	const watch = process.argv.includes('--watch');
 	await buildAll({ watch });
-	console.log(watch ? 'Watching…' : `Built\n  ${SERVER}\n  ${PLUGIN}`);
+	console.log(watch ? 'Watching…' : `Built\n  ${SERVER}\n  ${PLUGIN}\n  ${KIT}`);
 }

@@ -19,8 +19,10 @@ export interface Config {
 	patience: number;
 }
 
+export const homeOf = (env: NodeJS.ProcessEnv = process.env): string => env.BBMCP_HOME || join(homedir(), '.blockbench-mcp');
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-	const home = env.BBMCP_HOME || join(homedir(), '.blockbench-mcp');
+	const home = homeOf(env);
 	const port = env.BBMCP_PORT ? Number(env.BBMCP_PORT) : DEFAULT_PORT;
 	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`BBMCP_PORT is not a port number: ${env.BBMCP_PORT}`);
 	const separator = process.platform === 'win32' ? ';' : ':';

@@ -1,0 +1,10 @@
+kit.pack holds software by others, unchanged apart from left out parts:
+
+Pyodide 314.0.8 (loader.mjs, engine.mjs, engine.wasm), Mozilla Public License 2.0
+  Source: https://github.com/pyodide/pyodide   Licence: https://www.mozilla.org/MPL/2.0/
+Python 3.14 standard library (stdlib.zip, and compiled into engine.wasm), Python Software Foundation License 2
+  Source: https://github.com/python/cpython   Licence: https://docs.python.org/3/license.html
+NumPy 2.6.0 (numpy.zip), BSD 3-Clause. Its licence texts are inside numpy.zip.
+  Source: https://github.com/numpy/numpy
+
+Everything else in kit.pack belongs to Blockbench MCP, MIT licence.

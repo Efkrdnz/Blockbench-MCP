@@ -122,12 +122,16 @@ error finding stands. Everything else is advice.
 | bb_guide | craft notes, everybody |
 | bb_effect (`effects.apply`) | effects, round 3. `ext.effects[name] = {kind, frames, frametime, glow, texture?}`, cubes are called `<name>_<number>` |
 | bb_reference, bb_trace, bb_skin, bb_match | pictures, round 3. `ext.reference` |
+| bb_weapon (`weapon.begin`, `weapon.fetch`, `weapon.place`) | weapons and tools from a file, `packages/kit`. `ext.weapon` holds the files and what the model looked like when it was built |
 | bb_mesh, bb_cast | 3D files (GLB, FBX, OBJ, STL, PLY), round 3. `ext.mesh` |
 
 `features/context`, `features/vision` and `features/modeling` hold thin first versions for the end-to-end test. Their owners
 replace them completely, keeping the tool names.
 
 ## Changes since 1.0
+
+1.1, with bb_weapon: a tool may say `review: false` (its work is checked by rules of its own) and an answer `quiet` (its text says what changed, so the
+list of changes stays out).
 
 1.1 only adds: older plugins and servers still understand each other.
 

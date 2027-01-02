@@ -29,7 +29,7 @@ export async function buildInstaller(outdir = join(HERE, 'dist')) {
 	const work = mkdtempSync(join(tmpdir(), 'bbmcp-installer-'));
 	try {
 		const paths = await buildAll({ outdir: work });
-		const payload = { server: readFileSync(paths.server, 'utf8'), plugin: readFileSync(paths.plugin, 'utf8'), skill: readFileSync(join(ROOT, 'skills/blockbench-modeling/SKILL.md'), 'utf8').replaceAll('\r\n', '\n'), desktop: desktopExtension(version).toString('base64') };
+		const payload = { server: readFileSync(paths.server, 'utf8'), plugin: readFileSync(paths.plugin, 'utf8'), skill: readFileSync(join(ROOT, 'skills/blockbench-modeling/SKILL.md'), 'utf8').replaceAll('\r\n', '\n'), desktop: desktopExtension(version).toString('base64'), kit: readFileSync(paths.kit).toString('base64') };
 		const { outputFiles } = await build({
 			entryPoints: [join(HERE, 'src/main.ts')],
 			bundle: true,

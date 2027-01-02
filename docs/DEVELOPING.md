@@ -12,7 +12,7 @@ The first run downloads the official Blockbench 5.2.4 and the GeckoLib plugin 4.
 
 | | |
 |---|---|
-| `npm test` | logic without Blockbench, 2 seconds |
+| `npm test` | logic without Blockbench, half a minute |
 | `npm run live -- texture` | live tests whose path contains "texture" |
 | `npm run check` | types |
 | `npm run bb -- start creature` | a Blockbench that stays open, with a fixture loaded |
@@ -38,6 +38,17 @@ Several `npm run live -- <name>` can run side by side: each has its own Blockben
   - `rig.open('creature')`, `rig.reset()`, `rig.another()` for a second AI session.
   - `rig.bb.errors` and `rig.bb.dialogs` should stay empty.
 - Prove a test can fail: break the code once and watch it.
+
+## The weapon kit
+
+`packages/kit` is what `bb_weapon` runs: Python (`python/`, commands in `run.py`), the pages an AI gets (`pages/`), the renderer for the game
+(`game/`), and the slow loops in JavaScript (`fast.js`). `npm run build` puts all of it with Pyodide and NumPy into `kit.pack` beside the
+server; the first build fetches the NumPy wheel (checksum pinned). In Blockbench it runs in a worker inside a sandboxed frame.
+`packages/kit/test/python.ts` runs the same thing in Node, without Blockbench.
+
+- What changes a picture or a page is only proven by a fresh session that makes a weapon from one short sentence. Look at its films.
+- While somebody works on a weapon, `live=True` paint stands still (`CFG['still']`); `film` and `game` build it whole.
+- A step that takes longer than 42 seconds answers "Still at work"; the same command again gets its result.
 
 ## Things that cost time once
 

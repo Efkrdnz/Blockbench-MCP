@@ -1,0 +1,15 @@
+Animated weapon for Minecraft 1.21.4. No other mod needed.
+
+1. Once per mod: put AnimatedWeapons.java into your mod and set the "package" line at its top. Nothing else changes.
+   MCreator: make a custom code element called AnimatedWeapons, replace its text, keep MCreator's package line.
+2. Copy animated_weapons/NAME (weapon.json, texture.png) to src/main/resources/assets/<modid>/animated_weapons/NAME/
+3. An item whose id is NAME. MCreator: a sword or tool element with that name, any texture.
+
+ITEM
+   public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems("<modid>");      (once per mod; ITEMS.register(modBus) in its constructor)
+   ITEMS.registerItem("NAME", p -> new SwordItem(ToolMaterial.NETHERITE, 3, -2.4F, p));
+   Not ITEMS.register("NAME", () -> new SwordItem(...)): 1.21.4 answers "Item id not set". No assets/<modid>/items/NAME.json needed.
+   So that it can be enchanted: data/minecraft/tags/item/swords.json with {"values": ["<modid>:NAME"]}
+
+Not to be seen? Search logs/latest.log for "AnimatedWeapons". It names the weapons it found, or what is missing.
+This AnimatedWeapons.java is for 1.21.4 only.

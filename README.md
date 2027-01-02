@@ -5,6 +5,7 @@ Your AI builds Minecraft models, textures and animations in your own Blockbench 
 ![A raven warrior, a giant moth and a river otter, all made with these tools](docs/images/models.gif)
 
 - **Works next to you.** It sees what you select, move and paint, and keeps your changes. Every step of the AI is one Ctrl+Z.
+- **Weapons that do not look generated.** A short wish becomes a detailed weapon with an idle motion, its own hold and a chain of attacks, for NeoForge 1.21.1 without any other mod.
 - **Made for mods.** Blocks, items, creatures and GeckoLib animations for Forge 1.20.1, NeoForge 1.21.1 and Fabric 1.21.1, exported into the right folders of your project.
 - **Avoids the AI look.** It settles the shape first, paints materials instead of noise, and checks its own work for the usual mistakes of AI models.
 - **Starts from what you have.** A sentence, a picture, a sprite or a model you began.
@@ -47,6 +48,17 @@ The *AI Assistant* panel in Blockbench shows what the AI did. There you can paus
 
 When the model is done, ask the AI to export it into your mod. It uses its own tool for that, `bb_export`, which compares the files with the model before it writes them. The export menus of Blockbench and GeckoLib skip that check.
 
+## Weapons
+
+> Make me a frost scythe with cool attacks.
+
+![The scythe that came out of this sentence: a breaking wave on an oar, with a lantern in the ice](docs/images/weapon.png)
+
+The AI draws three ideas, builds the best one in your Blockbench, paints and animates it, and looks at every step itself. You get the model, short films, and the files for NeoForge 1.21.1, NeoForge 1.21.4 or Forge 1.20.1: one Java class that draws and animates all your weapons, no GeckoLib. Change something with a word, or change the model by hand and say so.
+
+- One weapon per session gives the best result and costs the least. A detailed one takes about 20 minutes.
+- Included are an idle loop, a swing, a hold for one or two hands and a chain of left click cuts, in first and third person. Inspect animations, special attacks on other keys and finishers are **not** included.
+
 ## Update, check, uninstall
 
 | | Windows | macOS and Linux |
@@ -71,4 +83,4 @@ The chat of Claude Desktop needs one more step, and this part has **not been tri
 
 [How it is built and tested](docs/DEVELOPING.md) · [Contract between server, plugin and features](docs/CONTRACT.md) · [Installer and release](packages/installer/README.md)
 
-MIT licence. Blockbench itself is GPL-3.0 and is not part of this repository. No Minecraft assets are included.
+MIT licence. The weapon kit brings its own Python: Pyodide (MPL-2.0), Python (PSF) and NumPy (BSD), see [their notes](packages/kit/THIRD-PARTY.txt). It runs closed off inside Blockbench, without network and files. Blockbench itself is GPL-3.0 and is not part of this repository. No Minecraft assets are included.

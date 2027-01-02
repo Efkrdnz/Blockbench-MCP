@@ -147,8 +147,9 @@ async function doctor(): Promise<void> {
 	if (binary) good(`Blockbench: ${binary}`);
 	else bad('Blockbench was not found.', 'Install it from https://www.blockbench.net/downloads.');
 
-	if (![setup.server, setup.plugin].every((file) => existsSync(file))) return bad(`Nothing is installed in ${setup.app}.`, 'Run the installer.');
+	if (![setup.server, setup.plugin, setup.kit].every((file) => existsSync(file))) return bad(`Nothing is installed in ${setup.app}.`, 'Run the installer.');
 	if (readFileSync(setup.server, 'utf8') !== payload.server) bad('The server is not the one that came with this version.', 'Run the installer again.');
+	if (readFileSync(setup.kit).toString('base64') !== payload.kit) bad('The weapon kit is not the one that came with this version.', 'Run the installer again.');
 	if (readFileSync(setup.plugin, 'utf8') !== bake(payload.plugin, loadToken(setup.home), setup.port)) bad('The plugin does not belong to this server.', 'Run the installer again.');
 	else good('Server and plugin belong together');
 	report([checkClaude(setup, env), checkCodex(setup, env)].filter((state): state is ClientState => !!state));

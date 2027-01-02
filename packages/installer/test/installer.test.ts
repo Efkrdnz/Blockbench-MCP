@@ -22,11 +22,12 @@ const plugin = 'const token = "__BBMCP_TOKEN__", port = "__BBMCP_PORT__";';
 test('the plugin is paired with the token the server reads', () => {
 	const self = join(root, 'installer.mjs');
 	writeFileSync(self, '// installer');
-	writeProgram(setup, { server: '// server', plugin, desktop: 'UEs=' }, self, '1.2.3');
+	writeProgram(setup, { server: '// server', plugin, desktop: 'UEs=', kit: 'S0lU' }, self, '1.2.3');
 	const token = readFileSync(join(setup.home, 'token'), 'utf8').trim();
 	expect(token.length).toBeGreaterThan(20);
 	expect(readFileSync(setup.plugin, 'utf8')).toBe(`const token = "${token}", port = "39741";`);
 	expect(existsSync(setup.tool)).toBe(true);
+	expect(readFileSync(setup.kit, 'utf8')).toBe('KIT');
 	expect(existsSync(join(setup.app, 'Check.cmd'))).toBe(process.platform === 'win32');
 	expect(() => bake('no marks', 'x', 1)).toThrow('__BBMCP_TOKEN__');
 

@@ -1,17 +1,20 @@
 {
   "name": "blockbench-mcp-workspace",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "MCP tools for Blockbench: Minecraft models, textures and animations built with live context.",
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "workspaces": [
     "packages/contract",
     "packages/server",
     "packages/plugin",
     "packages/quality",
-    "packages/installer"
+    "packages/installer",
+    "packages/kit"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -33,6 +36,7 @@
     "@types/node": "22.19.1",
     "@types/ws": "8.18.1",
     "esbuild": "0.28.2",
+    "pyodide": "314.0.8",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }

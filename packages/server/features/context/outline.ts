@@ -69,6 +69,8 @@ export function headLines(snapshot: Snapshot, view: View, active: boolean): stri
 		const size = box.max.map((v, i) => num(v - box.min[i]));
 		lines.push(`Size ${size.join('x')} px (x ${num(box.min[0])}..${num(box.max[0])}, y ${num(box.min[1])}..${num(box.max[1])}, z ${num(box.min[2])}..${num(box.max[2])}), bone rotations included`);
 	}
+	const { weapon } = (meta.ext ?? {}) as { weapon?: { name: string } };
+	if (weapon) lines.push(`Made with bb_weapon from a file: change it there, name ${weapon.name}, file weapon.py. Changes made here with other tools are lost when it is built again.`);
 	if (meta.brief?.idea) lines.push(`Idea: ${clip(meta.brief.idea.replace(/\s+/g, ' '), 200)}`);
 
 	if (view.paused) lines.push('The user PAUSED you: read, but do not change anything until they resume.');

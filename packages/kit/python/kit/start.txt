@@ -1,0 +1,17 @@
+from kit import *
+# Outlines only. u along the weapon (0 = pommel, tip = right), v up, cutting edge down. Parts are joined with |, cut out with -.
+# The whole weapon is LENGTH units long. At least three ideas that differ in their SHAPE.
+IDEAS = {
+    'one': poly([(0, -2), (34, -2), (34, 2), (0, 2)]) | poly([(34, -5), (100, -4), (120, 0), (100, 4), (34, 5)]),
+    'two': poly([(0, -2), (34, -2), (34, 2), (0, 2)]) | stroke(curve([(34, 0), (70, -6), (120, 10)]), lambda t: 11 * (1 - t)**.5),
+}
+=====
+from kit import *
+weapon('NAME', kind='KIND', grip=(GRIPU, 0))          # LENGTH units long, tip to the right, cutting edge down
+# ---- colours, dark to light
+ramp('S', '#10141c', '#1f2733', '#36424f', '#566570', '#7d8c93', '#a9b6b6', '#d9e2da', '#fbfff2')
+# ---- shapes
+
+# ---- motion
+i = idle(6)
+s = swing()
